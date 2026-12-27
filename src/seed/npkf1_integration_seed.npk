@@ -4,9 +4,11 @@ mod:npkf1_integration_seed;
 pub fixed uint32:THEME_ANVIL_DARK   = 1u32;
 pub fixed uint32:THEME_ANVIL_LIGHT  = 2u32;
 
+// npksvg's `SvgPaintSlot.kind` numbers.
 pub fixed uint8:SVG_PAINT_LITERAL       = 0u8;
 pub fixed uint8:SVG_PAINT_CURRENT_COLOR = 1u8;
-pub fixed uint8:SVG_PAINT_VAR_ACCENT    = 2u8;
+pub fixed uint8:SVG_PAINT_THEME_VAR     = 2u8; // any `var(--name)`: the slot's `var_index` picks the variable
+pub fixed uint8:SVG_PAINT_NONE          = 3u8; // paints nothing
 
 pub fixed int64:EXEC_VK_SPIRV_1_6   = 1i64;
 pub fixed int64:EXEC_FB_CPU_SIMD    = 2i64;
@@ -19,19 +21,24 @@ pub func:map_portal_color_scheme = uint32(uint32:portal_u32, uint32:default_them
     pass default_theme;
 };
 
-// 2. `O(1)` Runtime Recoloring of Pre-Compiled `npksvg` Vector Assets (`currentColor` & `var(--npk-accent)`) Without Re-Parsing XML!
-pub func:resolve_svg_paint_slot = uint32(uint8:slot_kind, uint32:literal_bgra, uint32:theme_fg_bgra, uint32:theme_accent_bgra) pure never fails {
+// 2. `O(1)` Runtime Recoloring of Pre-Compiled `npksvg` Vector Assets (`currentColor` & `var(--name)`) Without Re-Parsing XML.
+// `theme_var_bgra` is the colour the `ThemeSlotPalette` holds for the slot's `var_index`, for any custom property name and not
+// only the accent; when the host left that variable unbound the caller passes the colour of the slot's fallback instead.
+// Kind `3` (`None`) paints nothing, which in premultiplied BGRA is `0`.
+pub func:resolve_svg_paint_slot = uint32(uint8:slot_kind, uint32:literal_bgra, uint32:theme_fg_bgra, uint32:theme_var_bgra) pure never fails {
     if (slot_kind == 1u8) { pass theme_fg_bgra; }
-    if (slot_kind == 2u8) { pass theme_accent_bgra; }
+    if (slot_kind == 2u8) { pass theme_var_bgra; }
+    if (slot_kind == 3u8) { pass 0u32; }
     pass literal_bgra;
 };
 
-// 3. Routes `npkshader` Custom Shaders Across `npkvulkan` and `npkrender-fb` Live Hot-Failover (`@gui_fragment` SIMD Fallback!).
-pub func:route_custom_shader_backend = int64(int64:active_render_backend, bool:has_cpu_simd_kernel) pure never fails {
-    if (active_render_backend == 1i64) {
+// 3. Routes an `npkshader` custom shader: the GPU pipeline (`1`) when the GPU backend is active and the pipeline is ready,
+//    otherwise the fallback page filled by the generated CPU kernel (`2`), otherwise nothing (`0`).
+pub func:route_custom_shader_backend = int64(int64:active_render_backend, bool:pipeline_ready, bool:has_cpu_simd_kernel) pure never fails {
+    if ((active_render_backend == 1i64) && pipeline_ready) {
         pass 1i64;
     }
-    if ((active_render_backend == 2i64) && has_cpu_simd_kernel) {
+    if (((active_render_backend == 1i64) || (active_render_backend == 2i64)) && has_cpu_simd_kernel) {
         pass 2i64;
     }
     pass 0i64;
@@ -46,11 +53,18 @@ pub func:nikos_proof_harness = int32() never fails {
     // 2. SVG `currentColor` slot swaps dynamically when XDG Portal signals dark->light theme change
     if ((raw resolve_svg_paint_slot(1u8, 100u32, 4294967295u32, 255u32)) != 4294967295u32) { pass 4i32; }
     if ((raw resolve_svg_paint_slot(2u8, 100u32, 4294967295u32, 255u32)) != 255u32) { pass 5i32; }
+    //    A literal slot (`0`) keeps its own colour, and a `None` slot (`3`) paints nothing whatever the theme holds
+    if ((raw resolve_svg_paint_slot(0u8, 100u32, 4294967295u32, 255u32)) != 100u32) { pass 9i32; }
+    if ((raw resolve_svg_paint_slot(3u8, 100u32, 4294967295u32, 255u32)) != 0u32) { pass 10i32; }
 
-    // 3. `@gui_fragment` shader runs on SPIR-V (`1`) under Vulkan and seamlessly switches to CPU SIMD (`2`) on Framebuffer failover!
-    if ((raw route_custom_shader_backend(1i64, true)) != 1i64) { pass 6i32; }
-    if ((raw route_custom_shader_backend(2i64, true)) != 2i64) { pass 7i32; }
-    if ((raw route_custom_shader_backend(2i64, false)) != 0i64) { pass 8i32; }
+    // 3. A `@gui_fragment` shader draws through its pipeline (`1`) on the GPU backend once the pipeline is ready, and through
+    //    the CPU kernel's page (`2`) on the framebuffer and while the pipeline is still being created
+    if ((raw route_custom_shader_backend(1i64, true, true)) != 1i64) { pass 6i32; }
+    if ((raw route_custom_shader_backend(2i64, true, true)) != 2i64) { pass 7i32; }
+    if ((raw route_custom_shader_backend(2i64, false, false)) != 0i64) { pass 8i32; }
+    if ((raw route_custom_shader_backend(1i64, false, true)) != 2i64) { pass 11i32; }
+    if ((raw route_custom_shader_backend(1i64, false, false)) != 0i64) { pass 12i32; }
+    if ((raw route_custom_shader_backend(3i64, true, true)) != 0i64) { pass 13i32; }
 
     pass 0i32;
 };

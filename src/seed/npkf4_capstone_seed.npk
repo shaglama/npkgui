@@ -1,4 +1,4 @@
-// Phase-0 Executable Seed & NIKOS Formal Soundness Harness for Wave-F4 Capstone (npktest-ui + nitpick-ide across all 17 Linux repos).
+// Phase-0 Executable Seed & NIKOS Formal Soundness Harness for Wave-F4 Capstone (npktest-ui + npkforge across all 18 Linux repos).
 mod:npkf4_capstone_seed;
 
 pub fixed int64:DAP_TRAP_NONE       = 0i64; // not a failsafe exit code
@@ -8,14 +8,17 @@ pub fixed int64:DAP_TRAP_CONTRACT   = 3i64; // Unreachable(95), DecreasesViolate
 pub fixed int64:DAP_TRAP_MEMORY_DRV = 4i64; // HeapBadRequest(91), HeapOom(92), WildLeak(96), DriverLeak(103), StackExhausted(106), MachineFault(107), StaleHandle(110)
 pub fixed int64:DAP_TRAP_OTHER      = 5i64; // wildcard arm(99): trapped, but the exit code does not say how
 
-// 1. Deterministic `FakeAsync` Virtual-Clock Stepper (`0` sleep() calls; advances UI animations, terminal watchdogs & A/V sync lockstep!).
+// 1. Deterministic `FakeAsync` Virtual-Clock Stepper (`0` sleep() calls; advances UI animations, terminal watchdogs & A/V sync lockstep).
+// The time contract is npktest-ui's section 2.4: an out-of-range advance is an error, never a silent clamp. A `now_us` outside
+// `[0, 86,400,000,000]` (24 h, the default `HarnessConfig.max_virtual_us`), a negative `delta_us`, or a target past that limit
+// returns `-1` (`ETuiClockRange`), and the caller leaves its clock unchanged.
 pub func:virtual_clock_advance_us = int64(int64:now_us, int64:delta_us) pure never fails {
-    int64:cur = is (now_us < 0i64) : 0i64 : (is (now_us > 86400000000i64) : 86400000000i64 : now_us);
-    int64:step = is (delta_us < 0i64) : 0i64 : (is (delta_us > 60000000i64) : 60000000i64 : delta_us);
-    pass (cur + step);
+    if ((now_us < 0i64) || (now_us > 86400000000i64)) { pass (0i64 - 1i64); }
+    if ((delta_us < 0i64) || (delta_us > (86400000000i64 - now_us))) { pass (0i64 - 1i64); }
+    pass (now_us + delta_us);
 };
 
-// 2. Nitpick `failsafe` Exit Status -> `nitpick-ide` DAP Exception Category Classifier.
+// 2. Nitpick `failsafe` Exit Status -> `npkforge` DAP Exception Category Classifier.
 // The codes are the nitpick-libs PLAYBOOK section 3 convention, not a runtime guarantee: each program writes its own `failsafe`.
 // Use this only as a post-mortem hint; a live debugger breaks in `failsafe` and reads the `Error` value itself.
 pub func:classify_dap_failsafe_exit = int64(int32:exit_code) pure never fails {
@@ -45,8 +48,12 @@ pub func:next_shrunk_pair_count = int64(int64:current_pairs) pure never fails {
 };
 
 pub func:nikos_proof_harness = int32() never fails {
-    // 1. Virtual clock advances 16,667 us (60 Hz frame) deterministically without wall-clock jitter
+    // 1. Virtual clock advances 16,667 us (60 Hz frame) deterministically without wall-clock jitter;
+    //    a negative advance and a target past 24 h are range errors (-1), not clamps, and the last microsecond of the range is reachable
     if ((raw virtual_clock_advance_us(1000000i64, 16667i64)) != 1016667i64) { pass 1i32; }
+    if ((raw virtual_clock_advance_us(1000000i64, (0i64 - 1i64))) != (0i64 - 1i64)) { pass 9i32; }
+    if ((raw virtual_clock_advance_us(86400000000i64, 1i64)) != (0i64 - 1i64)) { pass 10i32; }
+    if ((raw virtual_clock_advance_us(86399999999i64, 1i64)) != 86400000000i64) { pass 11i32; }
 
     // 2. Exit 93 (IntOverflow) -> Arithmetic(1); 94 (OutOfBounds) -> Bounds(2); 103 (DriverLeak) -> Memory/Drv(4); 108 (DecreasesViolated) and 99 (wildcard) stay distinct
     if ((raw classify_dap_failsafe_exit(93i32)) != 1i64) { pass 2i32; }

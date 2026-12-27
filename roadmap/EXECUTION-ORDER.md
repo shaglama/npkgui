@@ -1,6 +1,6 @@
-# Execution Order: the 17-Repository Nitpick GUI Stack
+# Execution Order: the 18-Repository Nitpick GUI Stack
 
-This is the order to build the stack in, as a list to tick off. It has `612` work packages from the 22 blueprints. The blueprints stay the source of truth: when this file and a blueprint disagree, the blueprint is right and this file is regenerated. Counts and seed numbers are in `roadmap/STACK-MANIFEST.md`.
+This is the order to build the stack in, as a list to tick off. It has `639` work packages from the 23 blueprints. The blueprints stay the source of truth: when this file and a blueprint disagree, the blueprint is right and this file is regenerated. Counts and seed numbers are in `roadmap/STACK-MANIFEST.md`.
 
 How to use it:
 
@@ -18,7 +18,8 @@ Each has a recommendation; the plans are written as if the recommendation is tak
 
 Stack-wide:
 
-- [ ] Glyph rasterization, colour-glyph compositing, the Slug compiler and the glyph cache live in `npkrender-gui` (`WP-RGUI-29..36`), and `npkgui` Phase 1 is text layout only. This was a restructuring made in the third review pass, because a renderer in a lower tier could not import a rasterizer from `npkgui`. Recommended: keep.
+- [ ] Three rendering repositories, one job each. `npkvulkan` is the Vulkan binding and holds no shader. `npkrender-gpu` is the GPU renderer, the twin of `npkrender-fb`: instance records, the built-in shaders, the closed pipeline set, pages, targets. `npkrender-gui` is the scene layer over the two: scene, batching, glyph and asset caches, lowering to each renderer, failover. A later Metal, Direct3D 12 or OpenGL path is a device inside `npkrender-gpu`, and nothing above it changes. The alternative, folding `npkrender-gui` into `npkrender-gpu`, was not taken: a repository named for the GPU would then hold the CPU failover and the scene layer. Recommended: keep. The name `npkrender-gui` is historical; if it still causes confusion, rename it (to `npkrender-scene`, say) before any code lands, since after that the rename costs every import.
+- [ ] Glyph rasterization, colour-glyph compositing, the Slug packer and the glyph cache live in `npkrender-gui` (`WP-RGUI-29..36`), and `npkgui` Phase 1 is text layout only. This was a restructuring made in the third review pass, because a renderer in a lower tier could not import a rasterizer from `npkgui`. Recommended: keep.
 - [ ] Threads: one UI thread owns all toolkit state, and a `WorkPool` built from thread functions and channels (`npkgui` master blueprint, section 2.5) takes file reads, decoding and scanning. Libraries export thread bodies and the application starts them. Recommended: keep. The framebuffer renderer stays on one thread until its benchmark exists.
 - [ ] Reference machine for every timing gate. Recommended: one sentence used everywhere ("x86-64 desktop core of 2020 or later, `-O2`, median of five runs"), recorded with the machine's name in `roadmap/PERF-BASELINE.md` by the first work package that measures anything; CI compares against its own recorded baseline with a 25% allowance.
 - [ ] Bundled fonts (`WP-25`): pick one UI sans and one monospace family under the SIL Open Font License, and STIX Two Math for `npkdocview` (needs CFF outlines in `npktext-shape`). The embedded fallback is a Latin subset of the UI sans of at most `96 KiB`.
@@ -34,12 +35,22 @@ Foundations (`npkcompress`, `npkimg`, `npktext-bidi`, `npktext-shape`):
 - [ ] Complex-script shapers (Indic, Universal Shaping Engine, Myanmar, Khmer, Thai) do not block the first release: consumers integrate at `npktext-shape` `WP-27` with a flagged default fallback. Recommended: yes.
 - [ ] Shaping and font-data references are fontTools and a pinned `hb-shape` build; font files are read onto the heap (no mapping); `avar` version 2 is deferred. Recommended: yes to all three.
 
-Rendering (`npkvulkan`, `npkrender-fb`, `npkrender-gui`):
+Rendering (`npkvulkan`, `npkrender-gpu`, `npkrender-fb`, `npkrender-gui`):
 
 - [ ] Driver watchdog deadlines of `2 s` / `10 s` / `30 s` instead of `50 ms`, so a first shader compile cannot kill the driver. The cost is slower failover after a hang (a crash is still immediate). Recommended: keep.
 - [ ] Explicit sync (`linux-drm-syncobj-v1`) deferred; the retained shadow frame on by default in `npkrender-fb` (`7.9 MiB` at 1080p, `31.6 MiB` at 4K per window). Recommended: accept both.
-- [ ] Built-in shaders: the plan hand-assembles them with `SpirvBuilder` until `npkshader` is ready (`PORT-F1I-01`). The reviewer recommends generating them from `npkshader` from the start; that makes `npkshader` a prerequisite of `npkvulkan`'s pipeline work.
+- [ ] Built-in shaders: the plan hand-assembles them in `npkrender-gpu` with `npkvulkan`'s `SpirvBuilder` until `npkshader` is ready (`PORT-F1I-01`). The alternative is to generate them from `npkshader` from the start; that makes `npkshader` a prerequisite of `npkrender-gpu`'s shader work (`WP-GPU-06..09`).
+- [ ] GPU bring-up is sliced: the first frames are drawn by the framebuffer, then one device creation and one pipeline compile per call run between frames until the GPU renderer is ready. A compile thread inside the C driver would remove the remaining hitch (one compile on a cold cache) and is deferred until a measurement asks for it. Recommended: accept.
+- [ ] On a software Vulkan device (`lavapipe`) or an X11 present path that copies, the renderer stays on the framebuffer unless forced. Recommended: keep.
+- [ ] Gradients on both renderers read one 1,024-entry ramp, so smooth gradients agree across renderers and hard stops are checked per renderer. Luminance masks are deferred: an SVG luminance mask is drawn as an alpha mask and reported. Recommended: accept both.
 - [ ] Lowest priority, candidates to cut: the fbdev backend (`WP-FB-13`) and VP9.
+
+Vector assets and shaders (`npksvg`, `npkshader`):
+
+- [ ] One SPIR-V validator, kept in `npkvulkan`; `npkshader`'s emitter checks a subset of it on its own output. Recommended: keep.
+- [ ] Custom-shader CPU kernels are `Q16.16` fixed point, with a parity bound stated per shader class instead of one bound for all. Recommended: keep.
+- [ ] `npkshader` bundles default to the `scalar` block layout (needs `scalarBlockLayout`), with `--layout=std` for devices without it. MSL and HLSL output are deferred to Wave F2. Recommended: accept.
+- [ ] `npksvg` refuses internal DTD subsets and supports markers in the first release (`WP-SVG-28`). Recommended: keep.
 
 Desktop services and media (`npkbus`, `npkaudio`, `npkvideo`):
 
@@ -50,25 +61,25 @@ Desktop services and media (`npkbus`, `npkaudio`, `npkvideo`):
 - [ ] Shipping H.264 and HEVC header parsers is a patent question for the owner; the code is isolated so it can be left out. AV1 and VP9 need no decision.
 - [ ] Video decode runs inside the renderer's driver process; HDR sources play dim and flagged. Recommended: accept both for the first release.
 
-Applications (`npkterm`, `npkdocview`, `npktest-ui`, `nitpick-ide`):
+Applications (`npkterm`, `npkdocview`, `npktest-ui`, `npkforge`):
 
 - [ ] The terminal starts its child through a small trampoline executable (`npkterm-ptyexec`), which needs no runtime change. Ask the compiler team for an opt-out of `NO_NEW_PRIVS` in `clone_exec` for terminal children; without it `sudo` and `su` fail inside the terminal.
 - [ ] `npkdocview` takes media through host hooks and no longer depends on `npkvideo`; `npktest-ui` depends on neither `npkvideo` nor `npkdocview`. Recommended: keep. This is why Step 8 can come before Step 9.
-- [ ] Golden frames are stored from the framebuffer backend and compared exactly; the Vulkan backend is compared against the framebuffer, never stored. Recommended: keep.
+- [ ] Golden frames are stored from the framebuffer backend and compared exactly; the GPU backend is compared against the framebuffer, never stored. Recommended: keep.
 - [ ] IDE proof data comes from `nitpickd` (the language server serves the proof methods), not from a second runner built into the IDE. Recommended: yes; it is a request to the `npkide` maintainers.
 - [ ] UI tests are run from the IDE by a separate tool (`ide.test.run_ui`) that asks a human, not through the gated build action. Lexers live in `npkdocview`. An untrusted workspace starts no child process. Machine-driven reads of dotfiles and ignored files need a human grant. Recommended: yes to all four.
 
-### 0.2 Requests outside the 17 repositories
+### 0.2 Requests outside the 18 repositories
 
 Work in the stack waits on these. Each is named where it blocks something.
 
-- [ ] Compiler and runtime: `spawn_driver` cannot pass an environment; `recv_fd` does not set close-on-exec; no `clz`/`ctz` builtins; `simd` has no lane-wise min, max or select; `clone_exec` has no `setsid`/controlling-terminal step and always sets `NO_NEW_PRIVS`; no debug information is emitted (blocks source-level debugging and `WP-IDE-20`); `[dependencies]` in `nitpick.toml` resolves nothing yet, so packages import siblings by relative path; `nsys` has no `mmap` wrapper; a pointer to an `atomic<T>` cannot cross a spawn, which the audio ring design needs over shared memory.
-- [ ] Toolchain: the twelve prerequisites `EXT-IDE-01..12` in the `nitpick-ide` blueprint, section 1.1 (the linker, assembler and prover are research notes today; `npkmake` has one-job rules; the language server does not serve the proof methods).
+- [ ] Compiler and runtime: `spawn_driver` cannot pass an environment; `recv_fd` does not set close-on-exec; no `clz`/`ctz` builtins; `simd` has no lane-wise min, max or select; `clone_exec` has no `setsid`/controlling-terminal step and always sets `NO_NEW_PRIVS`; no debug information is emitted (blocks source-level debugging and `WP-IDE-20`); `[dependencies]` in `nitpick.toml` resolves nothing yet, so packages import siblings by relative path; `nsys` has no `mmap` wrapper; a pointer to an `atomic<T>` cannot cross a spawn, which the audio ring design needs over shared memory; and `D-180` (borrows across a spawn) is open, which decides whether a renderer may lend a slice of its frame to band workers.
+- [ ] Toolchain: the twelve prerequisites `EXT-IDE-01..12` in the `npkforge` blueprint, section 1.1 (the linker, assembler and prover are research notes today; `npkmake` has one-job rules; the language server does not serve the proof methods).
 - [ ] CI image: `lavapipe`, `VK_LAYER_KHRONOS_validation`, `spirv-val`, a headless Wayland compositor, `Xvfb`, `vkms`, `uinput`, a D-Bus daemon, fontTools, a pinned HarfBuzz build and the reference C libraries the throughput gates compare against. Gates that need one print `SKIPPED` without it.
 
 ### 0.3 Baseline
 
-- [ ] `scripts/verify_seed.sh --require-nikos` passes in all 17 repositories (23 seeds). It did on 2026-12-27 with `npkc` `2ab8d2c`, LLVM 20.1 and NIKOS.
+- [ ] `scripts/verify_seed.sh --require-nikos` passes in all 18 repositories (24 seeds). It did on 2026-12-27 with `npkc` `2ab8d2c`, LLVM 20.1 and NIKOS.
 - [ ] Every repository's `WP-00` / `WP-xxx-01` and `-02` (manifest, build script, contracts) is done before other work in that repository starts. These are the first rounds below.
 
 ## Step 1. Foundations without dependencies (side by side)
@@ -305,48 +316,54 @@ Round 1:
 Round 2 (these can run side by side):
 - [ ] `WP-SVG-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-SVG-02`
 - [ ] `WP-SVG-03` `src/xml/svgz_inflate.npk` — `AT-SVG-03`
-- [ ] `WP-SVG-06` `src/style/css_color_vars.npk` — `AT-SVG-07`
-- [ ] `WP-SVG-08` `src/geom/path_arc_parser.npk` — `AT-SVG-09`, `AT-SVG-10`
-- [ ] `WP-SVG-09` `src/geom/viewbox_affine.npk` — `AT-SVG-11`
 - [ ] `WP-SVG-15` `src/lower/text_image_hooks.npk` — `AT-SVG-17`
+- [ ] `WP-SVG-30` `src/geom/fixed_math.npk`, `tests/test_fixed_math.npk` (+2) — `AT-SVG-26`
 
 Round 3 (these can run side by side):
 - [ ] `WP-SVG-04` `src/xml/xml_tokenizer.npk` — `AT-SVG-04`, `AT-SVG-05`
-- [ ] `WP-SVG-10` `tests/test_path_arc_w3c.npk` — `AT-SVG-09..11`
-- [ ] `WP-SVG-11` `src/geom/dash_stepper.npk` — `AT-SVG-12`
-- [ ] `WP-SVG-14` `src/lower/gradient_clip_mask.npk` — `AT-SVG-15`, `AT-SVG-16`
+- [ ] `WP-SVG-06` `src/style/css_color_vars.npk` — `AT-SVG-07`
+- [ ] `WP-SVG-08` `src/geom/path_arc_parser.npk` — `AT-SVG-09`, `AT-SVG-10`
+- [ ] `WP-SVG-09` `src/geom/viewbox_affine.npk` — `AT-SVG-11`
 
 Round 4 (these can run side by side):
 - [ ] `WP-SVG-05` `tests/test_xml_use_bombs_cve.npk` — `AT-SVG-03..05`
 - [ ] `WP-SVG-07` `src/style/cascade_defs.npk` — `AT-SVG-06`, `AT-SVG-08`
-- [ ] `WP-SVG-12` `src/geom/stroke_dash_expand.npk` — `AT-SVG-13`, `AT-SVG-14`
+- [ ] `WP-SVG-10` `tests/test_path_arc_w3c.npk` — `AT-SVG-09..11`
+- [ ] `WP-SVG-11` `src/geom/dash_stepper.npk` — `AT-SVG-12`
+- [ ] `WP-SVG-14` `src/lower/gradient_clip_mask.npk` — `AT-SVG-15`, `AT-SVG-16`
 - [ ] `WP-SVG-24` `tests/test_nikos_svg_proofs.sh` — `AT-SVG-02`
+- [ ] `WP-SVG-28` `src/lower/marker_expand.npk`, `tests/test_markers.npk` — `AT-SVG-24`
 
-Round 5 (these can run side by side):
-- [ ] `WP-SVG-13` `tests/test_stroke_dash_joins.npk` — `AT-SVG-12..14`
-- [ ] `WP-SVG-16` `src/lower/scene_emitter.npk` — `AT-SVG-18`, `AT-SVG-19`
+Round 5:
+- [ ] `WP-SVG-12` `src/geom/stroke_dash_expand.npk` — `AT-SVG-13`, `AT-SVG-14`
 
-Round 6 (these can run side by side):
-- [ ] `WP-SVG-17` `src/lower/binary_svg_cache.npk` — `AT-SVG-20`
-- [ ] `WP-SVG-19` `tests/test_nested_data_uri_bomb.npk` — `AT-SVG-06`, `AT-SVG-17`
-- [ ] `WP-SVG-20` `tests/test_svg_zoom_invariance.npk` — `AT-SVG-19`
-- [ ] `WP-SVG-21` `tests/test_svg_fuzz_50k.npk` — `AT-SVG-22`
-- [ ] `WP-SVG-22` `src/lower/hit_test_svg.npk` — `AT-SVG-21`
+Round 6:
+- [ ] `WP-SVG-16` `src/lower/scene_emitter.npk`, `src/lower/asset_space.npk` — `AT-SVG-16`, `AT-SVG-18`, `AT-SVG-23`
 
 Round 7 (these can run side by side):
-- [ ] `WP-SVG-18` `tests/test_lucide_tabler_theme_golden.npk`, `scripts/run_resvg_corpus.sh` — `AT-SVG-18..20`
-- [ ] `WP-SVG-23` `tools/npksvgc_cli.npk` — `AT-SVG-20`
+- [ ] `WP-SVG-17` `src/lower/binary_svg_cache.npk` — `AT-SVG-20`
+- [ ] `WP-SVG-19` `tests/test_nested_data_uri_bomb.npk` — `AT-SVG-06`, `AT-SVG-17`
+- [ ] `WP-SVG-22` `src/lower/hit_test_svg.npk` — `AT-SVG-21`
+- [ ] `WP-SVG-27` `tests/support/ref_coverage_raster.npk`, `tests/corpus/` (+4) — `AT-SVG-23`
 
-Round 8:
-- [ ] `WP-SVG-25` `roadmap/MILESTONES.md` — `AT-SVG-01..22`
+Round 8 (these can run side by side):
+- [ ] `WP-SVG-13` `tests/test_stroke_dash_joins.npk` — `AT-SVG-12..14`
+- [ ] `WP-SVG-18` `tests/test_lucide_tabler_theme_golden.npk`, `scripts/run_resvg_corpus.sh` — `AT-SVG-19`
+- [ ] `WP-SVG-20` `tests/test_svg_zoom_invariance.npk` — `AT-SVG-14`, `AT-SVG-23`
+- [ ] `WP-SVG-21` `tests/test_svg_fuzz_50k.npk` — `AT-SVG-20`, `AT-SVG-22`
+- [ ] `WP-SVG-23` `tools/npksvgc_cli.npk` — `AT-SVG-20`
+- [ ] `WP-SVG-29` `tests/bench_svg_compile.npk`, `roadmap/PERF-BASELINE.md` — `AT-SVG-18`, `AT-SVG-25`
 
 Round 9:
-- [ ] `WP-SVG-26` `README.md` — `AT-SVG-22`
+- [ ] `WP-SVG-25` `roadmap/MILESTONES.md` — `AT-SVG-01..26`
+
+Round 10:
+- [ ] `WP-SVG-26` `README.md` — `AT-SVG-23`
 
 
-## Step 4. Transports and the two renderers (side by side)
+## Step 4. Transports, the Vulkan binding and the two renderers
 
-`npkrender-fb`, `npkvulkan` and `npkbus` do not depend on one another. `npkrender-fb` is on the shortest path to pixels on a screen; start it first if agents are scarce.
+`npkrender-fb`, `npkvulkan` and `npkbus` do not depend on one another and run side by side. `npkrender-gpu` needs `npkvulkan`, but its first rounds (contracts, the frame plan and validation) need nothing from it and can start at once. `npkrender-fb` is on the shortest path to pixels on a screen; start it first if agents are scarce.
 
 ### npkrender-fb
 
@@ -418,7 +435,7 @@ Round 3 (these can run side by side):
 Round 4 (these can run side by side):
 - [ ] `WP-VK-05` `driver/npkvk_drv.c`, `scripts/build_driver.sh` — `AT-VK-05`, `AT-VK-06`
 - [ ] `WP-VK-07` `src/bridge/shm_arena.npk` — `AT-VK-07`
-- [ ] `WP-VK-13` `src/spirv/builtin_shaders.npk` — `AT-VK-13`
+- [ ] `WP-VK-14` `tests/test_spirv_val.npk`, `tests/fixtures_spv.npk` — `AT-VK-11`, `AT-VK-12`, `AT-VK-13`
 - [ ] `WP-VK-16` `src/sync_graph/render_graph.npk` — `AT-VK-15`
 - [ ] `WP-VK-19` `src/encode/pipeline_cache.npk` — `AT-VK-17`
 - [ ] `WP-VK-20` `src/encode/descriptor_table.npk` — `AT-VK-18`
@@ -426,9 +443,7 @@ Round 4 (these can run side by side):
 
 Round 5 (these can run side by side):
 - [ ] `WP-VK-09` `src/memory/upload_ring.npk` — `AT-VK-10`
-- [ ] `WP-VK-14` `tests/test_spirv_val.npk` — `AT-VK-12`, `AT-VK-13`
 - [ ] `WP-VK-17` `tests/test_sync2_barriers.npk` — `AT-VK-14`, `AT-VK-15`
-- [ ] `WP-VK-27` `src/encode/dual_source_lcd.npk` — `AT-VK-17`
 - [ ] `WP-VK-31` `src/contracts/video_opcodes.npk`, `driver/npkvk_video_abi.h` (+5) — `AT-VK-26`
 - [ ] `WP-VK-33` `driver/npkvk_wsi.c` — `AT-VK-19`, `AT-VK-20`, `AT-VK-21`
 
@@ -453,6 +468,53 @@ Round 10:
 
 Round 11:
 - [ ] `WP-VK-30` `README.md` — `AT-VK-24`
+
+
+### npkrender-gpu
+
+The GPU renderer. Its shader, pipeline, resource and frame rounds need `npkvulkan`'s facade (`WP-VK-23`).
+
+Round 1:
+- [ ] `WP-GPU-01` `nitpick.toml`, `src/contracts/gpu_types.npk` (+2) — `AT-GPU-01`, `AT-GPU-02`
+
+Round 2 (these can run side by side):
+- [ ] `WP-GPU-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-GPU-02`, `AT-GPU-19`
+- [ ] `WP-GPU-03` `src/plan/frame_validate.npk` — `AT-GPU-05`
+- [ ] `WP-GPU-06` `src/vulkan/shaders_quad.npk` — `AT-GPU-03`, `AT-GPU-04`
+- [ ] `WP-GPU-07` `src/vulkan/shaders_shadow_blur.npk` — `AT-GPU-03`, `AT-GPU-04`
+- [ ] `WP-GPU-08` `src/vulkan/shaders_text.npk` — `AT-GPU-03`, `AT-GPU-04`, `AT-GPU-11`
+- [ ] `WP-GPU-09` `src/vulkan/shaders_slug.npk` — `AT-GPU-03`, `AT-GPU-04`, `AT-GPU-10`
+
+Round 3 (these can run side by side):
+- [ ] `WP-GPU-04` `src/plan/frame_plan.npk` — `AT-GPU-06`
+- [ ] `WP-GPU-10` `tests/test_shader_reflect.npk`, `scripts/run_spirv_val.sh` — `AT-GPU-03`, `AT-GPU-04`
+- [ ] `WP-GPU-11` `src/vulkan/pipelines.npk` — `AT-GPU-08`
+- [ ] `WP-GPU-12` `src/vulkan/lcd_blend.npk` — `AT-GPU-11`
+- [ ] `WP-GPU-14` `src/vulkan/pages.npk` — `AT-GPU-09`
+- [ ] `WP-GPU-17` `src/vulkan/targets.npk` — `AT-GPU-14`, `AT-GPU-15`
+- [ ] `WP-GPU-25` `src/device/future_devices.npk` (deferred: skip for the first release) — `AT-GPU-19`
+
+Round 4 (these can run side by side):
+- [ ] `WP-GPU-05` `tests/test_frame_plan.npk` — `AT-GPU-05`, `AT-GPU-06`
+- [ ] `WP-GPU-13` `src/vulkan/custom_pipelines.npk` — `AT-GPU-08`, `AT-GPU-12`
+- [ ] `WP-GPU-16` `src/vulkan/external_relay.npk` — `AT-GPU-16`
+- [ ] `WP-GPU-18` `src/vulkan/frame_encode.npk` — `AT-GPU-07`, `AT-GPU-08`, `AT-GPU-15`
+
+Round 5 (these can run side by side):
+- [ ] `WP-GPU-19` `src/vulkan/layers_blur.npk` — `AT-GPU-12`, `AT-GPU-13`
+- [ ] `WP-GPU-20` `src/vulkan/vulkan_device.npk` — `AT-GPU-17`, `AT-GPU-20`
+
+Round 6:
+- [ ] `WP-GPU-21` `src/api/gpu_renderer.npk` — `AT-GPU-17`, `AT-GPU-19`
+
+Round 7 (these can run side by side):
+- [ ] `WP-GPU-15` `tests/test_pages_retire.npk` — `AT-GPU-09`
+- [ ] `WP-GPU-22` `tests/test_gpu_golden.npk`, `scripts/run_lavapipe_golden.sh` (+1) — `AT-GPU-07`, `AT-GPU-10..16`, `AT-GPU-18`
+- [ ] `WP-GPU-23` `tests/test_gpu_loss_recovery.npk` — `AT-GPU-17`
+- [ ] `WP-GPU-24` `tests/bench_gpu_ide_frame.npk`, `roadmap/PERF-BASELINE.md` — `AT-GPU-20`
+
+Round 8:
+- [ ] `WP-GPU-26` `roadmap/MILESTONES.md`, `README.md` — `AT-GPU-01..20`
 
 
 ### npkbus
@@ -510,19 +572,19 @@ Round 10:
 Checkpoints:
 
 - [ ] `R1` framebuffer cutover: headless `FbRenderer` renders the 16 reference scenes and writes PNG and QOI snapshots through `npkimg` and `npkcompress`.
-- [ ] `R2` Vulkan cutover: `VulkanContext` starts its driver, renders offscreen on `lavapipe` and exports snapshots.
+- [ ] `R2` GPU cutover: `VulkanContext` starts its driver, and `npkrender-gpu` renders its 16 golden scenes offscreen on `lavapipe` and exports snapshots.
 
-## Step 5. The scene renderer and audio (side by side)
+## Step 5. The scene layer and audio (side by side)
 
 ### npkrender-gui
 
-Needs Step 4's renderers. The glyph work packages (`WP-RGUI-29..36`) need `npktext-shape`'s outline and colour ports and `npkimg`.
+Needs Step 4's two renderers, `npkrender-gpu` and `npkrender-fb`. Its framebuffer path does not wait for the GPU renderer. The glyph work packages (`WP-RGUI-29..36`) need `npktext-shape`'s outline and colour ports and `npkimg`.
 
 Round 1:
 - [ ] `WP-RGUI-01` `nitpick.toml`, `src/contracts/ids_caps.npk` (+1) — `AT-RGUI-01`, `AT-RGUI-02`, `AT-RGUI-30`
 
 Round 2 (these can run side by side):
-- [ ] `WP-RGUI-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-RGUI-03`
+- [ ] `WP-RGUI-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-RGUI-03`, `AT-RGUI-17`
 - [ ] `WP-RGUI-03` `src/scene/scene_builder.npk` — `AT-RGUI-04`, `AT-RGUI-05`
 - [ ] `WP-RGUI-04` `src/scene/bounds_rtree.npk` — `AT-RGUI-06`
 - [ ] `WP-RGUI-06` `src/assets/asset_ledger.npk` — `AT-RGUI-07`
@@ -532,17 +594,15 @@ Round 2 (these can run side by side):
 
 Round 3 (these can run side by side):
 - [ ] `WP-RGUI-05` `tests/test_hidpi_edge_snap.npk`, `tests/test_rtree_batching.npk` — `AT-RGUI-02`, `AT-RGUI-06`
-- [ ] `WP-RGUI-09` `src/adapters/vulkan_instancing.npk` — `AT-RGUI-10`
+- [ ] `WP-RGUI-09` `src/adapters/gpu_lowering.npk` — `AT-RGUI-10`
 - [ ] `WP-RGUI-11` `src/adapters/fb_lowering.npk` — `AT-RGUI-13`
 - [ ] `WP-RGUI-13` `src/supervisor/failover_engine.npk` — `AT-RGUI-15`, `AT-RGUI-16`
-- [ ] `WP-RGUI-14` `src/traits/future_slots.npk` (deferred: skip for the first release) — `AT-RGUI-17`
 - [ ] `WP-RGUI-30` `src/glyph/ftgrays_aa.npk`, `tools/gen_ft_reference.py` (+1) — `AT-RGUI-23`
 - [ ] `WP-RGUI-34` `src/glyph/slug_gpu_compiler.npk` — `AT-RGUI-27`
 
 Round 4 (these can run side by side):
 - [ ] `WP-RGUI-31` `src/glyph/ftgrays_aa.npk` — `AT-RGUI-24`
 - [ ] `WP-RGUI-32` `src/glyph/colr_compositor.npk` — `AT-RGUI-25`
-- [ ] `WP-RGUI-35` `src/glyph/slug_gpu_compiler.npk` — `AT-RGUI-27`
 - [ ] `WP-RGUI-36` `src/glyph/glyph_cache.npk` — `AT-RGUI-08`, `AT-RGUI-28`
 
 Round 5:
@@ -553,38 +613,39 @@ Round 6:
 
 Round 7 (these can run side by side):
 - [ ] `WP-RGUI-08` `src/assets/svg_icon_path.npk` — `AT-RGUI-09`
-- [ ] `WP-RGUI-10` `src/adapters/vulkan_backend.npk` — `AT-RGUI-11`, `AT-RGUI-12`
+- [ ] `WP-RGUI-10` `src/adapters/gpu_backend.npk` — `AT-RGUI-11`, `AT-RGUI-12`
 - [ ] `WP-RGUI-12` `src/adapters/fb_backend.npk` — `AT-RGUI-14`
 
 Round 8:
 - [ ] `WP-RGUI-17` `src/api/gui_renderer.npk` — `AT-RGUI-19`, `AT-RGUI-29`
 
 Round 9 (these can run side by side):
-- [ ] `WP-RGUI-18` `src/api/external_surface_mux.npk` — `AT-RGUI-17`
+- [ ] `WP-RGUI-18` `src/api/external_surface_mux.npk` — `AT-RGUI-31`
 - [ ] `WP-RGUI-19` `src/api/theme_lut_cache.npk` — `AT-RGUI-09`
-- [ ] `WP-RGUI-20` `tests/test_vk_fb_parity.npk`, `scripts/run_backend_parity.sh` — `AT-RGUI-18`, `AT-RGUI-20`
-- [ ] `WP-RGUI-22` `tests/test_no_vulkan_graceful_boot.npk` — `AT-RGUI-15`
+- [ ] `WP-RGUI-20` `tests/test_gpu_fb_parity.npk`, `scripts/run_backend_parity.sh` — `AT-RGUI-18`, `AT-RGUI-20`
+- [ ] `WP-RGUI-22` `tests/test_no_gpu_graceful_boot.npk` — `AT-RGUI-15`
 - [ ] `WP-RGUI-23` `tests/test_timed_transform_idle.npk` — `AT-RGUI-05`, `AT-RGUI-22`
 - [ ] `WP-RGUI-24` `tests/test_atlas_thrash_pinning.npk` — `AT-RGUI-08`
-- [ ] `WP-RGUI-25` `tests/test_window_alpha_caps.npk` — `AT-RGUI-17`
+- [ ] `WP-RGUI-25` `tests/test_window_alpha_caps.npk` — `AT-RGUI-32`
 - [ ] `WP-RGUI-26` `tests/bench_ide_workspace_scene.npk` — `AT-RGUI-06`, `AT-RGUI-22`
+- [ ] `WP-RGUI-37` `src/api/custom_shader_mux.npk` — `AT-RGUI-33`
 
 Round 10:
 - [ ] `WP-RGUI-21` `tests/test_live_hot_failover.npk` — `AT-RGUI-15`, `AT-RGUI-16`, `AT-RGUI-21`
 
 Round 11:
-- [ ] `WP-RGUI-27` `roadmap/MILESTONES.md` — `AT-RGUI-01..22`
+- [ ] `WP-RGUI-27` `roadmap/MILESTONES.md` — `AT-RGUI-01..33`
 
 Round 12:
 - [ ] `WP-RGUI-28` `README.md` — `AT-RGUI-22`
 
 
-### npkrender-gui integration (seven repositories)
+### npkrender-gui integration (eight repositories)
 
 Runs alongside the later rounds above.
 
 Round 1:
-- [ ] `WP-RINT-01` `integration/workspace_manifest.toml`, `scripts/build_7repo_stack.sh` — `AT-RINT-01`, `AT-RINT-02`
+- [ ] `WP-RINT-01` `integration/workspace_manifest.toml`, `scripts/build_render_stack.sh` — `AT-RINT-01`, `AT-RINT-02`
 
 Round 2 (these can run side by side):
 - [ ] `WP-RINT-02` `integration/contracts/golden_corpus_spec.npk` — `AT-RINT-03`
@@ -608,7 +669,7 @@ Round 4 (these can run side by side):
 
 Round 5 (these can run side by side):
 - [ ] `WP-RINT-15` `integration/bench/full_stack_ide_trace.npk` — `AT-RINT-20`
-- [ ] `WP-RINT-16` `integration/tests/test_nikos_contracts_all7.sh` — `AT-RINT-02`
+- [ ] `WP-RINT-16` `integration/tests/test_nikos_contracts_all.sh` — `AT-RINT-02`
 
 Round 6:
 - [ ] `WP-RINT-18` `scripts/run_r1_to_r5_ci.sh` — `AT-RINT-01..20`
@@ -622,8 +683,8 @@ Round 8:
 
 Checkpoints:
 
-- [ ] `R3` typography on both backends: shaped multi-script text and colour glyphs render through the glyph bridge on Vulkan and on the framebuffer.
-- [ ] `R4` parity and failover: the 16-scene Vulkan-against-framebuffer comparison passes, and killing the driver in mid-animation loses no frame.
+- [ ] `R3` typography on both backends: shaped multi-script text and colour glyphs render through the glyph bridge on the GPU renderer and on the framebuffer.
+- [ ] `R4` parity and failover: the 16-scene GPU-against-framebuffer comparison passes, and killing the driver in mid-animation loses no frame.
 - [ ] `R5` surface handoff: every transport switch passes against the recording mock `SurfaceTransport`; the live Wayland, X11 and KMS checks are the toolkit's (`AT-TK-04`, `AT-TK-07`, `AT-TK-08`).
 
 ### npkaudio
@@ -672,7 +733,7 @@ Round 7:
 
 Round 8 (these can run side by side):
 - [ ] `WP-AUD-24` Real-Time Priority Request & Device Hot-Plug Events — `AT-AUD-20`
-- [ ] `WP-AUD-25` `npkgui` Accessibility Earcons & `nitpick-ide` Build/Test Notification Cues — `AT-AUD-20`
+- [ ] `WP-AUD-25` `npkgui` Accessibility Earcons & `npkforge` Build/Test Notification Cues — `AT-AUD-20`
 
 Round 9:
 - [ ] `WP-AUD-26` NIKOS & `npkprove` Formal Soundness Gate Across All Ports — `AT-AUD-21`
@@ -798,14 +859,14 @@ Round 14:
 - [ ] `WP-TK-36` `README.md` — `AT-TK-26`
 
 
-First thing on a real screen: a window with text needs `npktext-bidi`, `npktext-shape` to `WP-27`, `npkrender-fb` to `WP-FB-17`, `npkrender-gui`'s framebuffer path with its glyph work packages (`WP-RGUI-01..07`, `11..13`, `17`, `29..33`, `36`), Phase 1 above, and from this table the contracts, the reactor, one host (Wayland is the best specified) and one widget that shows text. Aim agents at that path before widening; it exercises almost every port between the repositories while little has been built on top of them.
+First thing on a real screen: a window with text needs `npktext-bidi`, `npktext-shape` to `WP-27`, `npkrender-fb` to `WP-FB-17`, `npkrender-gui`'s framebuffer path with its glyph work packages (`WP-RGUI-01..07`, `11..13`, `17`, `29..34`, `36`), Phase 1 above, and from this table the contracts, the reactor, one host (Wayland is the best specified) and one widget that shows text. Aim agents at that path before widening; it exercises almost every port between the repositories while little has been built on top of them.
 
 ## Step 7. Wave F1: desktop services, icons and shaders into the toolkit
 
 Needs `npkbus`, `npksvg`, `npkshader` and the toolkit's hooks (`PORT-TK-15`, `WP-TK-39`).
 
 Round 1:
-- [ ] `WP-F1I-01` `integration_f1/workspace_11repo.toml`, `scripts/build_11repo_stack.sh` — `AT-F1I-01`, `AT-F1I-02`
+- [ ] `WP-F1I-01` `integration_f1/workspace_f1.toml`, `scripts/build_f1_stack.sh` — `AT-F1I-01`, `AT-F1I-02`
 
 Round 2 (these can run side by side):
 - [ ] `WP-F1I-02` `integration_f1/contracts/f1_bridge_types.npk` — `AT-F1I-03`
@@ -828,10 +889,10 @@ Round 5 (these can run side by side):
 - [ ] `WP-F1I-11` `integration_f1/tests/test_portal_a11y_e2e.npk` — `AT-F1I-12..15`
 
 Round 6:
-- [ ] `WP-F1I-14` `integration_f1/tests/test_11repo_anvil_chaos.npk` — `AT-F1I-17`, `AT-F1I-18`
+- [ ] `WP-F1I-14` `integration_f1/tests/test_f1_anvil_chaos.npk` — `AT-F1I-17`, `AT-F1I-18`
 
 Round 7:
-- [ ] `WP-F1I-15` `scripts/verify_all_11_nikos.sh` — `AT-F1I-02`
+- [ ] `WP-F1I-15` `scripts/verify_f1_nikos.sh` — `AT-F1I-02`
 
 Round 8:
 - [ ] `WP-F1I-16` `scripts/run_f1_m1_to_m4_ci.sh` — `AT-F1I-01..18`
@@ -848,13 +909,13 @@ Checkpoints:
 - [ ] `F1-M1` shaders compiled ahead of time for both backends.
 - [ ] `F1-M2` vector icons from `npksvg` in the asset ledger.
 - [ ] `F1-M3` portals, settings and the screen-reader tree over `npkbus`.
-- [ ] `F1-M4` rootless KMS through logind, and the 11-repository failover test.
+- [ ] `F1-M4` rootless KMS through logind, and the 12-repository failover test.
 
 ## Step 8. npkvideo and npktest-ui (side by side)
 
 ### npkvideo
 
-Needs `npkrender-gui`, `npkvulkan`, `npkaudio`, `npkimg` and `npkcompress`. It does not need `npkgui`.
+Needs `npkrender-gui` (and through it `npkrender-gpu`'s decode relay), type definitions from `npkvulkan` and `npkaudio`, `npkimg` and `npkcompress`. It does not need `npkgui`.
 
 Round 1:
 - [ ] `WP-VID-01` `nitpick.toml`, `src/contracts/media_types.npk` — `AT-VID-01`
@@ -941,7 +1002,7 @@ Round 5 (these can run side by side):
 - [ ] `WP-TUI-16` WCAG 2.2 SC 2.5.8 (`24x24` + Circle Spacing) & SC 2.5.5 (`44x44`) Solver — `AT-TUI-14`
 
 Round 6 (these can run side by side):
-- [ ] `WP-TUI-05` Dual-Backend (`npkrender-fb` <-> `lavapipe` `npkvulkan`) Lockstep Harness — `AT-TUI-04`, `AT-TUI-11`
+- [ ] `WP-TUI-05` Dual-Backend (`npkrender-fb` <-> `npkrender-gpu` on `lavapipe`) Lockstep Harness — `AT-TUI-04`, `AT-TUI-11`
 - [ ] `WP-TUI-09` Declarative `(Locator, Action, Expect)` Scenario Step Builder — `AT-TUI-06`, `AT-TUI-19`
 - [ ] `WP-TUI-14` `openat2` Confined Golden Store & 3-Panel Heatmap Writer — `AT-TUI-12`, `AT-TUI-19`, `AT-TUI-25`
 - [ ] `WP-TUI-17` WCAG 2.2 SC 2.4.7 / 2.4.11 / 2.4.12 Focus Rules & SC 2.4.13 `2px`-Perimeter Auditor — `AT-TUI-15`
@@ -1018,7 +1079,7 @@ Round 9:
 - [ ] `WP-TRM-22` `TerminalAnvil` (`npkgui` Widget, `PORT-TRM-11`), `TermEvent` & Accessibility Tree — `AT-TRM-18`, `AT-TRM-19`
 
 Round 10:
-- [ ] `WP-TRM-23` Standalone `npkterm-app` Binary & Live `npkvulkan -> npkrender-fb` Failover — `AT-TRM-20`
+- [ ] `WP-TRM-23` Standalone `npkterm-app` Binary & Live `npkrender-gpu -> npkrender-fb` Failover — `AT-TRM-20`
 
 Round 11:
 - [ ] `WP-TRM-24` NIKOS & `npkprove` Formal Soundness Gate Across All 11 Ports — `AT-TRM-21`
@@ -1027,7 +1088,7 @@ Round 12:
 - [ ] `WP-TRM-25` `10,000,000`-Byte Adversarial Fuzz, Recorded `vttest` Replays & `-O0 == -O2` Gate — `AT-TRM-04`, `AT-TRM-08`, `AT-TRM-21`
 
 Round 13:
-- [ ] `WP-TRM-26` Release Packaging, `nitpick-ide` Integration Guide & `run_headless_term_ci.sh` — `AT-TRM-14`, `AT-TRM-22`
+- [ ] `WP-TRM-26` Release Packaging, `npkforge` Integration Guide & `run_headless_term_ci.sh` — `AT-TRM-14`, `AT-TRM-22`
 
 
 ### npkdocview
@@ -1063,14 +1124,14 @@ Round 5 (these can run side by side):
 - [ ] `WP-DOC-20` Confined Local Images (`npksvg`, `npkimg`) & Host Embed Slots — `AT-DOC-04`, `AT-DOC-15`
 
 Round 6 (these can run side by side):
-- [ ] `WP-DOC-12` Resolution-Independent Math Display-List Emitter (`npkvulkan` Slug + `npkrender-fb`) — `AT-DOC-10`
+- [ ] `WP-DOC-12` Resolution-Independent Math Display-List Emitter (`npkrender-gpu` Slug + `npkrender-fb`) — `AT-DOC-10`
 - [ ] `WP-DOC-18` BiDi-Aware Paragraph + Inline Math/Code Line Wrapper — `AT-DOC-14`
 
 Round 7:
 - [ ] `WP-DOC-19` Two-Pass `Q26.6` Auto-Sizing GFM Table & Callout Card Layout — `AT-DOC-14`
 
 Round 8:
-- [ ] `WP-DOC-21` Fenwick-Tree (`BIT`) `50,000`-Block Virtualized Viewport Index — `AT-DOC-16`
+- [ ] `WP-DOC-21` `50,000`-Block Virtualized Viewport Index — `AT-DOC-16`
 
 Round 9 (these can run side by side):
 - [ ] `WP-DOC-22` Semantic Light/Dark/High-Contrast Editorial Themes — `AT-DOC-15`
@@ -1089,7 +1150,7 @@ Round 13:
 - [ ] `WP-DOC-27` `100,000`-Document Adversarial Fuzz & `-O0 == -O2` Layout Determinism Suite — `AT-DOC-02`, `AT-DOC-03`, `AT-DOC-21`
 
 Round 14:
-- [ ] `WP-DOC-28` Release Packaging, `nitpick-ide` Guide & `run_headless_docview_ci.sh` Gate — `AT-DOC-04`, `AT-DOC-22`
+- [ ] `WP-DOC-28` Release Packaging, `npkforge` Guide & `run_headless_docview_ci.sh` Gate — `AT-DOC-04`, `AT-DOC-22`
 
 
 ### Wave F3: media, terminal and documents into one workbench
@@ -1097,7 +1158,7 @@ Round 14:
 Built after `npkdocview`, as a package of its own in `npkgui/src/f3_bridge/`.
 
 Round 1:
-- [ ] `WP-F3I-01` 15-Repo Workspace `nitpick.toml` & Unified `epoll` Mux — `AT-F3I-01`, `AT-F3I-02`
+- [ ] `WP-F3I-01` 16-Repo Workspace `nitpick.toml` & Unified `epoll` Mux — `AT-F3I-01`, `AT-F3I-02`
 
 Round 2 (these can run side by side):
 - [ ] `WP-F3I-02` Container Audio Feeder & `audio_master_clock_us` Lip-Sync — `AT-F3I-03`
@@ -1121,7 +1182,7 @@ Round 5 (these can run side by side):
 
 Round 6 (these can run side by side):
 - [ ] `WP-F3I-08` Safe `OSC 8` -> `npkbus` `OpenURI` Portal & Build Completion Earcons — `AT-F3I-10`
-- [ ] `WP-F3I-14` Global Theme Synchronization (`npkbus` XDG `color-scheme` Across All 15 Repos) — `AT-F3I-12`
+- [ ] `WP-F3I-14` Global Theme Synchronization (`npkbus` XDG `color-scheme` Across All 16 Repos) — `AT-F3I-12`
 
 Round 7:
 - [ ] `WP-F3I-16` Turnkey 4-Pane `npkworkbench-demo` & Simultaneous Dual-Daemon Chaos Test — `AT-F3I-05`, `AT-F3I-17`
@@ -1130,12 +1191,12 @@ Round 8:
 - [ ] `WP-F3I-17` Cross-Repo NIKOS & `npkprove` Formal Contract Verification Suite — `AT-F3I-18`
 
 Round 9:
-- [ ] `WP-F3I-18` Master 15-Repository Headless Linux CI Runner & Wave `F4` Handoff Guide — `AT-F3I-18`
+- [ ] `WP-F3I-18` Master 16-Repository Headless Linux CI Runner & Wave `F4` Handoff Guide — `AT-F3I-18`
 
 
-## Step 10. nitpick-ide, then the Wave F4 capstone
+## Step 10. npkforge, then the Wave F4 capstone
 
-### nitpick-ide
+### npkforge
 
 Its editor work starts when `npkgui`'s `WP-TK-22` and `WP-TK-23` are done, so those two are worth doing early in Step 6. Lines marked "waits on" need a toolchain prerequisite from Step 0.2.
 
@@ -1211,18 +1272,18 @@ Round 16:
 - [ ] `WP-IDE-35` NIKOS Soundness Gate, Security-Class Regression Suite & Performance Baseline — `AT-IDE-27`
 
 Round 17:
-- [ ] `WP-IDE-36` Self-Hosting Dogfood Release (`nitpick-ide` Editing & Checking Itself) & Headless CI — `AT-IDE-28`
+- [ ] `WP-IDE-36` Self-Hosting Dogfood Release (`npkforge` Editing & Checking Itself) & Headless CI — `AT-IDE-28`
 
 
 ### Wave F4 capstone
 
 Round 1:
-- [ ] `WP-F4I-01` 17-Repository Root `Npkfile` & `nitpick.toml` Lockstep Manifest — `AT-F4I-01`
+- [ ] `WP-F4I-01` 18-Repository Root `Npkfile` & `nitpick.toml` Lockstep Manifest — `AT-F4I-01`
 
 Round 2 (these can run side by side):
 - [ ] `WP-F4I-02` Unified `FakeAsync` Clock Hook Across `npkgui`, `npkterm` & Media — `AT-F4I-02`
 - [ ] `WP-F4I-07` `npkc`/`npkrt` `failsafe` -> Yama DAP -> `IdeCodeEditorAnvil` Bridge — `AT-F4I-09`
-- [ ] `WP-F4I-08` Streaming `npkmake` + `npkprove-kernel` + `NIKOS` -> `nitpick-ide` Bridge — `AT-F4I-10`
+- [ ] `WP-F4I-08` Streaming `npkmake` + `npkprove-kernel` + `NIKOS` -> `npkforge` Bridge — `AT-F4I-10`
 - [ ] `WP-F4I-09` `npkcee` (`ncc`) + `npkld` Compilation of `npkvk_drv.c` & `npkpw_drv.c` — `AT-F4I-11`
 
 Round 3:
@@ -1230,33 +1291,33 @@ Round 3:
 
 Round 4 (these can run side by side):
 - [ ] `WP-F4I-04` Ecosystem-Wide WCAG 2.2 AA & AT-SPI2 Gate — `AT-F4I-05`
-- [ ] `WP-F4I-05` Embedded `npktest-ui` Visual & `.npkreplay` Pane Inside `nitpick-ide` — `AT-F4I-06`
+- [ ] `WP-F4I-05` Embedded `npktest-ui` Visual & `.npkreplay` Pane Inside `npkforge` — `AT-F4I-06`
 
 Round 5 (these can run side by side):
 - [ ] `WP-F4I-06` MCP `ide.test.run_ui`, `nitpick.build.run_gated` & `nitpick.verify.z3` Closed Loop — `AT-F4I-07`, `AT-F4I-08`
-- [ ] `WP-F4I-10` `npkshader` AOT Build Integration in `npkmake` & Live Shader Hot-Reload in `nitpick-ide` — `AT-F4I-12`
+- [ ] `WP-F4I-10` `npkshader` AOT Build Integration in `npkmake` & Live Shader Hot-Reload in `npkforge` — `AT-F4I-12`
 
 Round 6:
-- [ ] `WP-F4I-11` `npktest-ui` Full-Workbench E2E Suite Driving `nitpick-ide` — `AT-F4I-13`
+- [ ] `WP-F4I-11` `npktest-ui` Full-Workbench E2E Suite Driving `npkforge` — `AT-F4I-13`
 
 Round 7 (these can run side by side):
 - [ ] `WP-F4I-12` Paired-Event Stateful UI Fuzzing & Multi-Daemon `SIGKILL` Chaos Matrix — `AT-F4I-14`, `AT-F4I-15`
-- [ ] `WP-F4I-13` End-to-End 2025–2026 Security Red-Team Corpus Across All 17 Repos — `AT-F4I-08`, `AT-F4I-16`
+- [ ] `WP-F4I-13` End-to-End 2025–2026 Security Red-Team Corpus Across All 18 Repos — `AT-F4I-08`, `AT-F4I-16`
 - [ ] `WP-F4I-15` `120 Hz` Full-Stack Latency & `< 35 MiB` Footprint Benchmark Gate — `AT-F4I-13`
 
 Round 8:
-- [ ] `WP-F4I-14` 17-Repository Memory, FD (`DMA-BUF`/`memfd`/`pidfd`/`inotify`) & `64 MiB` `/dev/shm` Lea… — `AT-F4I-15`
+- [ ] `WP-F4I-14` 18-Repository Memory, FD (`DMA-BUF`/`memfd`/`pidfd`/`inotify`) & `64 MiB` `/dev/shm` Lea… — `AT-F4I-15`
 
 Round 9:
-- [ ] `WP-F4I-16` 22-Blueprint / 17-Repo NIKOS & `npkprove` Formal Soundness Gate — `AT-F4I-17`
+- [ ] `WP-F4I-16` 23-Blueprint / 18-Repo NIKOS & `npkprove` Formal Soundness Gate — `AT-F4I-17`
 
 Round 10:
 - [ ] `WP-F4I-17` Reproducible Linux Desktop Packaging (`.tar.zst` via `npkcompress`, XDG `.desktop` & Ico… — `AT-F4I-18`
 
 Round 11:
-- [ ] `WP-F4I-18` Master `run_all_17_repos_linux_capstone_ci.sh` Gate & Self-Hosting Signoff — `AT-F4I-18`
+- [ ] `WP-F4I-18` Master `run_capstone_linux_ci.sh` Gate & Self-Hosting Signoff — `AT-F4I-18`
 
 
 ## Done
 
-- [ ] `scripts/run_all_17_repos_linux_capstone_ci.sh` passes on a clean machine, and every `SKIPPED` line it prints is listed with the tool or device it needs.
+- [ ] `scripts/run_capstone_linux_ci.sh` passes on a clean machine, and every `SKIPPED` line it prints is listed with the tool or device it needs.
