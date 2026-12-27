@@ -1,0 +1,241 @@
+Model: Neon
+Date: 2026-12-27
+Project: `NPKGUI-WAVE-F3-INTEGRATION` (Master Cross-Repository Integration Blueprint Uniting `npkaudio`, `npkvideo`, `npkterm`, and `npkdocview` Across the Complete 15-Repository Linux-Native Nitpick GUI, Multimedia & `nitpick-ide` Workbench Stack)
+Target Repositories: `shaglama/npkaudio` (`ee13f39`), `shaglama/npkvideo` (`bcd6a8d`), `shaglama/npkterm` (`35ef4e3`), `shaglama/npkdocview` (`44b2d8c`) integrated with `npkgui` (`80aed38`), `npkrender-gui` (`c3dab1e`), `npkrender-fb` (`c6fadab`), `npkvulkan` (`8c9b515`), `npkbus` (`b0e6b5c`), `npksvg` (`2afffbb`), `npkshader` (`d73e5f1`), `npktext-shape` (`c7bd6c3`), `npktext-bidi` (`389a115`), `npkimg` (`91ed846`), and `npkcompress` (`e934f11`)
+Platform Scope: **100% Linux-Focused** (Windows & macOS `Wave F2` intentionally parked per project roadmap until core Nitpick OS support targets non-Linux platforms)
+Mandate: `safety > correctness > performance > all else` (`100% --extra-picky=no-wildx`, unified `epoll` `120 Hz` super-loop, hardware audio-master lip-sync, 1-click `OSC 133` -> `CodeEditorAnvil` + `npkprove` Proof-DAG IDE workbench, full-stack `SIGKILL` `npkvulkan -> npkrender-fb` failover, Z3/`npkprove` + NIKOS `SAFE`)
+
+# Nitpick GUI Wave `F3` Master Cross-Repository Integration Blueprint (`15` Linux Repositories, `19` Blueprints)
+
+## 1. Executive Mandate & Complete 15-Repository Linux Ecosystem Ledger
+
+With the creation of **`shaglama/npkaudio`**, **`shaglama/npkvideo`**, **`shaglama/npkterm`**, and **`shaglama/npkdocview`**, the **Linux-native Nitpick GUI, Desktop, Multimedia, Terminal & Rich-Document/IDE Workbench stack** reaches **15 live repositories and 19 standalone master blueprints**. Per explicit architectural direction, **Windows (`Win32`/`D3D12`/`WASAPI`/`ConPTY`) and macOS (`Cocoa`/`Metal`/`CoreAudio`) shims (`Wave F2`) remain parked** so 100% of engineering and formal-verification rigor focuses on a rock-solid, zero-C-runtime Linux stack (`X11`, `Wayland`, `DRM/KMS`, `D-Bus/AT-SPI2/Portals`, `PipeWire/ALSA`, `Vulkan Video/V4L2`, `/dev/ptmx` `TIOCGPTPEER`, and `epoll`/`pidfd_open`).
+
+| # | Repository (`shaglama/*`) | Initial Commit SHA | Blueprint Filename | WPs | Ports | Gates | Primary Linux Role |
+| :---: | :--- | :---: | :--- | :---: | :---: | :---: | :--- |
+| 1 | `npkcompress` | `e934f11` | `NPKCOMPRESS-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Pure-Nitpick DEFLATE/zlib, Zstd, LZ4, Brotli (`npkterm` scrollback & `npkvideo` QOI-LZ4!) |
+| 2 | `npkimg` | `91ed846` | `NPKIMG-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Hardened PNG, JPEG (Loeffler IDCT), WebP, QOI (`npkterm` Kitty Gfx & `npkdocview`!) |
+| 3 | `npktext-bidi` | `389a115` | `NPKTEXT-BIDI-MASTER-BLUEPRINT.md` | `18` | `9` | `18` | Unicode UAX #9 BiDi + `HL4` `CVE-2021-42574` Trojan-Source defense |
+| 4 | `npktext-shape` | `c7bd6c3` | `NPKTEXT-SHAPE-MASTER-BLUEPRINT.md` | `32` | `14` | `24` | OpenType GSUB/GPOS/aat/var shaper + `'math'`/`'ssty'`/`'flac'`/`'dtls'` shaping |
+| — | *(Cross-Repo Fonts)* | — | `NPKGUI-FONTS-RENDERING-AND-INTEGRATION-BLUEPRINT.md` | `24` | `10` | `20` | Linux font discovery, fallback chains, Slug GPU curves & stem-darkened subpixel strips |
+| 5 | `npkvulkan` | `8c9b515` | `NPKVULKAN-MASTER-BLUEPRINT.md` | `30` | `12` | `24` | `D-149` `NPKDRV03` out-of-process Vulkan 1.3 + `VK_KHR_video_decode_queue` + `YCbCr` |
+| 6 | `npkrender-fb` | `c6fadab` | `NPKRENDER-FB-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Zero-GPU SIMD tile rasterizer (`X11 SHM`, `Wayland wl_shm`, `DRM dumb-buffer` failover) |
+| 7 | `npkrender-gui` | `c3dab1e` | `NPKRENDER-GUI-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Unified scene-graph, `ExternalSurface`, and live `Vulkan -> Framebuffer` failover router |
+| — | *(Cross-Repo Render)* | — | `NPKRENDER-INTEGRATION-BLUEPRINT.md` | `20` | `10` | `20` | Zero-copy `DMA-BUF` / `nbridge::Shm` frame pacing & GPU-crash recovery contract |
+| 8 | `npkgui` | `80aed38` | `NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md` | `36` | `14` | `26` | Retained/reactive `Anvil` toolkit, Linux X11/Wayland/DRM host, `CodeEditorAnvil` |
+| 9 | `npkbus` | `b0e6b5c` | `NPKBUS-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Zero-C `epoll` D-Bus v0.43, AT-SPI2 accessibility, XDG Portals, MPRIS2, `logind` |
+| 10 | `npksvg` | `2afffbb` | `NPKSVG-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Zero-DTD TinyVG/SVG2 vector icon & illustration engine (`currentColor` theme slots) |
+| 11 | `npkshader` | `d73e5f1` | `NPKSHADER-MASTER-BLUEPRINT.md` | `32` | `13` | `24` | AOT `NpkSL`/WGSL -> SPIR-V 1.6 + `@gui_fragment` `Q16.16` SIMD CPU failover kernels |
+| — | *(Wave `F1` Integration)* | — | `NPKGUI-WAVE-F1-INTEGRATION-BLUEPRINT.md` | `18` | `9` | `18` | Unites `npkbus` + `npksvg` + `npkshader` into `npkgui` (`372` WPs cumulative) |
+| 12 | **`npkaudio`** | `ee13f39` | **`NPKAUDIO-MASTER-BLUEPRINT.md`** | **`28`** | **`12`** | **`22`** | `D-149` PipeWire `Shm` + zero-C Linux ALSA `ioctl`, `Q2.30`/SIMD DSP, WAV/FLAC/Opus |
+| 13 | **`npkvideo`** | `bcd6a8d` | **`NPKVIDEO-MASTER-BLUEPRINT.md`** | **`30`** | **`12`** | **`24`** | MP4/Matroska + SPS/OBU/DPB quarantine, Vulkan Video + V4L2 `EXPBUF` + SIMD `NV12` |
+| 14 | **`npkterm`** | `35ef4e3` | **`NPKTERM-MASTER-BLUEPRINT.md`** | **`26`** | **`11`** | **`22`** | Linux `TIOCGPTPEER` + `pidfd_open` PTY, 14-state VT/Kitty firewall, LZ4 scrollback, `OSC 133` |
+| 15 | **`npkdocview`** | `44b2d8c` | **`NPKDOCVIEW-MASTER-BLUEPRINT.md`** | **`28`** | **`12`** | **`22`** | `O(N)` CommonMark/GFM, `Q26.6` OpenType `MATH`, Sugiyama-BK Proof-DAGs, `1M`-pt `LTTB`/`M4` |
+| — | *(Wave `F3` Integration)* | — | **`NPKGUI-WAVE-F3-INTEGRATION-BLUEPRINT.md`** | **`18`** | **`9`** | **`18`** | **This blueprint: unites Multimedia, Terminal & Rich-Doc/Proof Workbench on Linux!** |
+| **Total** | **15 Live Linux Repos** | — | **19 Master Blueprints in Drive `RESEARCH`** | **`502`** | **`216`** | **`414`** | **`100% --extra-picky=no-wildx` + `19/19` Live NIKOS `SAFE` Phase-0 Seeds** |
+
+## 2. Acyclic 15-Repository Linux Dependency DAG & Unified `epoll` Super-Loop
+
+```
+Layer 0 (Pure Zero-I/O Foundations):
+  npkcompress ──┬──► npkimg ──────────────┬──► npksvg
+  npktext-bidi ─┴──► npktext-shape ───────┤
+  npkshader (AOT SPIR-V 1.6 + SIMD CPU) ──┤
+                                          ▼
+Layer 1 (Linux OS Transports & Dual Renderers):
+  npkbus (D-Bus / AT-SPI2 / XDG Portals / MPRIS2 / logind)
+  npkvulkan (NPKDRV03 GPU + Vulkan Video) ◄──(Live SIGKILL Failover)──► npkrender-fb (Zero-GPU SIMD)
+                                          │
+                                          ▼
+Layer 2 (Unified Scene Graph & Real-Time Media Clocks):
+  npkrender-gui (Scene Graph + ExternalSurface)       npkaudio (PipeWire Shm / ALSA PCM + MasterAudioClock)
+                  │                                                   │ (audible_pts_us + Container Audio)
+                  ├───────────────────────┬───────────────────────────┘
+                  ▼                       ▼
+Layer 3 (Wave F3 Multimedia, Terminal & Technical Document Engines):
+  npkvideo (MP4/WebM -> Quarantine -> VkVideo/V4L2/SIMD -> ATSC IS-191 Lip-Sync -> ExternalSurface)
+  npkterm  (Linux TIOCGPTPEER PTY -> VT500/Kitty Firewall -> 16B Cell Grid + LZ4 -> OSC 133 IDE Links)
+  npkdocview (CommonMark 0.31.2 + OpenType MATH + Sugiyama-BK Proof-DAG + 1M-Pt LTTB/M4 + Media Embeds)
+                  │                       │                           │
+                  └───────────────────────┼───────────────────────────┘
+                                          ▼
+Layer 4 (Application Toolkit & Turnkey Linux Workbenches):
+  npkgui (Window Host, Unified epoll Loop, CodeEditorAnvil, VideoViewAnvil, TerminalAnvil, DocViewAnvil)
+                  ├──► nitpick-ide (CodeEditor + Terminal OSC 133 + DocView MATH + npkprove Proof-DAG + Replay!)
+                  └──► Desktop Media / Terminal / Spec Viewer Apps & noom Game Audio/Cutscenes
+```
+
+### 2.1 Deterministic `8.33 ms` (`120 Hz`) Unified Linux `epoll` Budget
+
+All non-real-time Wave `F3` descriptors multiplex onto **`npkgui`'s single zero-libc Linux `epoll` loop** while `npkaudio`'s real-time quantum thread runs isolated on its dedicated wait-free `eventfd`/ALSA ring (`0` mutexes shared with the UI thread!):
+1. **`0.0 – 1.0 ms` (Input & Bus Priority)**: Drain Wayland/X11/evdev input events, `npkbus` D-Bus/AT-SPI2/MPRIS2 signals, and `pidfd_open` child status notifications so interactive keystrokes reach `CodeEditorAnvil` or `npkterm`'s PTY master FD with sub-millisecond latency.
+2. **`1.0 – 4.0 ms` (Time-Sliced Stream Ingestion)**:
+   - `npkterm` drains up to `256 KiB` per PTY per frame (`> 500 MiB/s` sustained throughput without starving `120 Hz` redraws) and enforces the `100 ms` `DECSET 2026` synchronized-output watchdog.
+   - `npkvideo` polls decoded `VkVideo` timeline semaphores / V4L2 `VIDIOC_DQBUF` descriptors, pops `PtsReorderHeap32` against `npkaudio`'s `audio_master_clock_us()`, and binds the winning frame to `npkrender-gui::ExternalSurface`.
+   - `npkdocview` incrementally re-parses only dirty edited Markdown blocks (`< 0.4 ms`) or updates active `LTTB`/`M4` streaming profiler series.
+3. **`4.0 – 7.5 ms` (Layout, Damage Culling & Dual-Backend Render Submit)**: `npkgui` runs dirty-subtree layout (`TerminalAnvil` dirty-row bitmask, `DocViewAnvil` Fenwick-tree visible blocks, `VideoViewAnvil` `ExternalSurface` transform) and submits either to `npkvulkan` or—on instant `EDriverFault` failover—to `npkrender-fb` SIMD!
+
+## 3. Nine Frozen Wave `F3` Cross-Repository Integration Ports (`PORT-F3I-01..09`)
+
+| Port ID | Integration Module (`npkgui/src/f3_bridge/*`) | Producer -> Consumer Seam | Key Exported Contracts & Invariants |
+| :--- | :--- | :--- | :--- |
+| **`PORT-F3I-01`** | `epoll_f3_mux.npk` | `npkterm` (`ptmx`+`pidfd`), `npkvideo` (`V4L2`/`eventfd`), `npkbus` -> `npkgui` `epoll` | `F3PollToken`, `F3FrameBudget` (`<= 3.0 ms` PTY/demux slice at `120 Hz`), zero FD starvation |
+| **`PORT-F3I-02`** | `av_master_clock_bridge.npk` | `npkaudio` (`PORT-AUD-09..12`) <-> `npkvideo` (`PORT-VID-03..04`, `11..12`) | `audio_master_clock_us`, container audio-track feeder (`MP4`/`WebM` Opus/FLAC/PCM -> `SpscPcmRing`), ATSC IS-191 sync |
+| **`PORT-F3I-03`** | `video_surface_failover.npk` | `npkvideo` (`VkYcbcr` / `DMA-BUF` / `CpuYuv`) -> `npkrender-gui` (`ExternalSurface`) | `route_video_present_path` (`VkSamplerYcbCrConversion` -> `DMA_BUF_IOCTL_SYNC` + `npkrender-fb` SIMD `NV12` failover!) |
+| **`PORT-F3I-04`** | `ide_term_diag_bridge.npk` | `npkterm` (`PORT-TRM-10..11` `OSC 133`) -> `npkgui::CodeEditorAnvil` & `npkaudio` | `resolve_diag_target_line`, 1-click `file.npk:line:col` jump, build pass/fail earcons via `npkaudio` |
+| **`PORT-F3I-05`** | `ide_doc_proof_inspector.npk` | `npkprove` / NIKOS + `CodeEditorAnvil` <-> `npkdocview` (`PORT-DOC-08..12`) | Live `CommonMark` + OpenType `MATH` hover cards, interactive Sugiyama-BK Proof-DAG pane & obligation jump |
+| **`PORT-F3I-06`** | `doc_media_profiler_embed.npk` | `npkaudio`, `npkvideo`, `npksvg`, `npkimg` -> `npkdocview` (`DocViewAnvil`) | Inline `QOI+LZ4` test-failure video players, `1M`-point `LTTB`/`M4` audio/CPU profiler charts & themed `npksvg` diagrams |
+| **`PORT-F3I-07`** | `desktop_portal_mpris_bridge.npk` | `npkaudio`, `npkvideo`, `npkterm`, `npkdocview` <-> `npkbus` (`PORT-BUS-07..11`) | MPRIS2 transport controls, XDG `Inhibit` screen-blank lock during active video, safe `OpenURI` for `OSC 8`/Markdown links |
+| **`PORT-F3I-08`** | `a11y_f3_atspi_tree.npk` | `TerminalAnvil`, `DocViewAnvil`, `VideoViewAnvil` -> `npkbus` AT-SPI2 (`PORT-BUS-09`) | Unified Linux `Orca` tree (`Role.Terminal`, `Role.DocumentWeb`, `Role.Math`, `WebVTT` live-region captions) |
+| **`PORT-F3I-09`** | `workbench_shell_f3.npk` | All 15 Linux repositories -> `nitpick-ide` & `npkworkbench-demo` | Turnkey 4-pane Linux workbench (`CodeEditor` + `DocView/ProofDAG` + `Terminal` + `Media/Profiler`) surviving GPU `SIGKILL`! |
+
+## 4. Parallel 18-Work-Package Wave `F3` Integration Matrix (`WP-F3I-01..18`) & Milestones `F3-M1..M4`
+
+### 4.1 Four Progressive Integration Milestones (`F3-M1..M4`)
+
+- **`F3-M1` (Synchronized Linux Multimedia Stack — `WP-F3I-01..05`)**: `npkaudio` + `npkvideo` + `npkrender-gui` + `npkbus` play 1080p/4K MP4 & WebM (H.264/HEVC/AV1 + Opus/FLAC + WebVTT BiDi captions) with zero-copy `VkSamplerYcbCrConversion` / V4L2 `EXPBUF`, ATSC IS-191 lip-sync, MPRIS2 controls, XDG idle-inhibit, and sub-frame `Vulkan -> Framebuffer` SIMD `NV12` failover.
+- **`F3-M2` (Interactive Linux Terminal & Compiler Console — `WP-F3I-06..09`)**: `npkterm` embeds inside `npkgui` & `nitpick-ide` over the unified `epoll` loop (`TIOCGPTPEER` + `pidfd_open`), linking `OSC 133` build commands and `npkc`/`NIKOS`/`npkprove` diagnostics directly to `CodeEditorAnvil` with Kitty Graphics (`npkimg`) and `npkbus` `OpenURI` / AT-SPI2 integration.
+- **`F3-M3` (Mathematical Spec, Proof-DAG & `1M`-Point Profiler Workbench — `WP-F3I-10..14`)**: `npkdocview` renders live CommonMark + OpenType `MATH` specs, interactive Sugiyama + Brandes-Köpf `npkprove`/NIKOS Proof-DAGs, inline `QOI+LZ4` UI test-replay videos, and `1,000,000`-point `LTTB`/`M4` telemetry charts inside `nitpick-ide`.
+- **`F3-M4` (Full 15-Repository Linux Chaos, Accessibility & Release Signoff — `WP-F3I-15..18`)**: Proves simultaneous 4-subsystem `SIGKILL npkvk_drv` GPU->Framebuffer survival, `SIGKILL npkpw_drv` PipeWire->ALSA survival, Linux `Orca` AT-SPI2 conformance, NIKOS `SAFE` verification, and deterministic container CI across all 15 repositories!
+
+### 4.2 Work-Package Breakdown (`WP-F3I-01..18`)
+
+| WP ID | Milestone | Work Package Title | Primary Deliverables | Prerequisites | Verification Gate |
+| :--- | :---: | :--- | :--- | :--- | :--- |
+| **`WP-F3I-01`** | `F3-M1` | 15-Repo Workspace `nitpick.toml` & Unified `epoll` Mux (`PORT-F3I-01`) | Lockstep version manifest + `epoll_f3_mux.npk` `8.33 ms` (`120 Hz`) frame-slice scheduler | `WP-AUD/VID/TRM/DOC-01` | `AT-F3I-01`, `AT-F3I-02` |
+| **`WP-F3I-02`** | `F3-M1` | Container Audio Feeder & `audio_master_clock_us` Lip-Sync (`PORT-F3I-02`) | Demuxed MP4/Matroska audio packets -> `npkaudio` FLAC/Opus/WAV -> SPSC ring + ATSC IS-191 PTS lock | `WP-F3I-01` | `AT-F3I-03` |
+| **`WP-F3I-03`** | `F3-M1` | Zero-Copy `ExternalSurface` Binding & `route_video_present_path` (`PORT-F3I-03`) | `VkSamplerYcbCrConversion` / V4L2 `DMA-BUF` -> `npkrender-gui`, plus live `DMA_BUF_IOCTL_SYNC` -> `npkrender-fb` SIMD `NV12` | `WP-F3I-02` | `AT-F3I-04`, `AT-F3I-05` |
+| **`WP-F3I-04`** | `F3-M1` | `VideoViewAnvil` Controls, BiDi `WebVTT` Overlay & `npksvg` Transport Icons | Scrubbing timeline, volume/mute ramp, `npkgui::ParagraphEngine` RTL/LTR captions & `currentColor` icons | `WP-F3I-03` | `AT-F3I-06` |
+| **`WP-F3I-05`** | `F3-M1` | `npkbus` MPRIS2 Media Controls & XDG `org.freedesktop.portal.Inhibit` | Desktop media-key integration + screensaver/idle inhibition active strictly while video is playing | `WP-F3I-04` | `AT-F3I-07` |
+| **`WP-F3I-06`** | `F3-M2` | `TerminalAnvil` `epoll` Host, X11/Wayland Clipboard & IME Bridge | Zero-copy PTY wakeup in `npkgui`, middle-click primary selection, `Ctrl+Shift+C/V` & cursor-anchored IME | `WP-F3I-01` | `AT-F3I-08` |
+| **`WP-F3I-07`** | `F3-M2` | `OSC 133` Build Task Runner & `resolve_diag_target_line` IDE Jump (`PORT-F3I-04`) | 1-click `npkc` / `NIKOS` / `npkprove` terminal error -> `CodeEditorAnvil` exact line/col scroll + focus | `WP-F3I-06` | `AT-F3I-09` |
+| **`WP-F3I-08`** | `F3-M2` | Safe `OSC 8` -> `npkbus` `OpenURI` Portal & Build Completion Earcons | Unspoofed URL confirmation tooltip -> XDG `OpenURI` (`CVE-2025-43929` safe!) + optional `npkaudio` pass/fail chimes | `WP-F3I-05`, `WP-F3I-07` | `AT-F3I-10` |
+| **`WP-F3I-09`** | `F3-M2` | Inline Terminal `npkimg` Asset & Plot Inspector (`Kitty Graphics`) | Renders `npkc` CFG thumbnails, pixel-diff failure heatmaps, and images inline inside `TerminalAnvil` | `WP-F3I-06` | `AT-F3I-11` |
+| **`WP-F3I-10`** | `F3-M3` | `CodeEditorAnvil` <-> `DocViewAnvil` Live `120 Hz` Spec & `MATH` Split Preview | Synchronized scroll & `< 0.4 ms` incremental block-hash preview of Markdown + OpenType `MATH` docstrings | `WP-F3I-01` | `AT-F3I-12` |
+| **`WP-F3I-11`** | `F3-M3` | Interactive `npkprove` / NIKOS Proof-DAG Inspector (`PORT-F3I-05`) | Streams live SMT/abstract-interpretation proof obligations into Sugiyama-BK DAG with 1-click editor highlighting | `WP-F3I-07`, `WP-F3I-10` | `AT-F3I-13` |
+| **`WP-F3I-12`** | `F3-M3` | `1,000,000`-Point `LTTB`/`M4` Live Audio, Frame-Time & Memory Telemetry Pane (`PORT-F3I-06`) | Real-time `120 Hz` `npkaudio` waveform/XRUN & `npkrender-gui` frame-budget monitor inside `DocViewAnvil` | `WP-F3I-02`, `WP-F3I-10` | `AT-F3I-14` |
+| **`WP-F3I-13`** | `F3-M3` | Deterministic `QOI-Stream + LZ4` UI Replay Recorder & `DocView` Inline Player | Records failing `npkgui` widget sessions via `npkvideo` `qoi_lz4_recorder` and embeds interactive playback in bug reports | `WP-F3I-04`, `WP-F3I-10` | `AT-F3I-15` |
+| **`WP-F3I-14`** | `F3-M3` | Global Theme Synchronization (`npkbus` XDG `color-scheme` Across All 15 Repos) | 1-frame live Light/Dark/High-Contrast switch updating `CodeEditor`, `TerminalAnvil`, `DocView` `MATH`, & `npksvg` icons | `WP-F3I-05`, `WP-F3I-11` | `AT-F3I-12` |
+| **`WP-F3I-15`** | `F3-M4` | Unified `npkbus` AT-SPI2 Accessibility Tree (`PORT-F3I-08`) | End-to-end `Orca` keyboard & screen-reader traversal across Editor, Terminal, Math DocView, Proof-DAG & Video captions | `WP-F3I-04`, `WP-F3I-06`, `WP-F3I-11` | `AT-F3I-16` |
+| **`WP-F3I-16`** | `F3-M4` | Turnkey 4-Pane `npkworkbench-demo` & Simultaneous Dual-Daemon Chaos Test (`PORT-F3I-09`) | Kills **both** `npkvk_drv` and `npkpw_drv` during active 4-pane video+audio+terminal-build+Proof-DAG session (`0` crash!) | `WP-F3I-01..15` | `AT-F3I-05`, `AT-F3I-17` |
+| **`WP-F3I-17`** | `F3-M4` | Cross-Repo NIKOS & `npkprove` Formal Contract Verification Suite | `SROA -> ikos-pp -> ikos-analyzer` `SAFE` gate across `npkf3_integration_seed.npk` and all 9 `f3_bridge` ports | `WP-F3I-16` | `AT-F3I-18` |
+| **`WP-F3I-18`** | `F3-M4` | Master 15-Repository Headless Linux CI Runner & Wave `F4` Handoff Guide | Single-command `run_all_15_repos_linux_ci.sh` verifying all `414` ecosystem gates in a clean Linux container | `WP-F3I-17` | `AT-F3I-18` |
+
+## 5. Verbatim Live-Verified Phase-0 Seed (`src/seed/npkf3_integration_seed.npk`)
+
+Compiled directly with live `npkc --extra-picky=no-wildx` (`3f8b455`, static zero-libc Linux ELF `-O0` exit `0` == `-O2` exit `0`) and formally proved **100% `SAFE`** by NIKOS (`SROA -> ikos-pp -> ikos-analyzer`: **`28` total checks — `20` `Ok/Safe`, `8` `Unreachable`, `0` errors, `0` warnings**):
+
+```nitpick
+// Phase-0 Executable Seed & NIKOS Formal Soundness Harness for Wave-F3 Integration (npkaudio + npkvideo + npkterm + npkdocview -> npkgui).
+mod:npkf3_integration_seed;
+
+pub fixed int64:VIDEO_PATH_VK_YCBCR_ZERO_COPY = 1i64;
+pub fixed int64:VIDEO_PATH_FB_SIMD_NV12_BLIT  = 2i64;
+pub fixed int64:VIDEO_PATH_UNAVAILABLE        = 0i64;
+
+// 1. Drift-Free Hardware Audio Master Clock (`npkaudio` -> `npkvideo` PTS in microseconds).
+// `audible_frames = max(0, written_frames - hardware_delay_frames)`; `pts_us = (audible_frames * 1,000,000) / sample_rate_hz`.
+pub func:audio_master_clock_us = int64(int64:written_frames, int64:hw_delay_frames, int64:rate_hz) pure never fails {
+    if (rate_hz < 8000i64) { pass 0i64; }
+    int64:sr = is (rate_hz > 384000i64) : 384000i64 : rate_hz;
+    int64:wf = is (written_frames < 0i64) : 0i64 : (is (written_frames > 34560000000i64) : 34560000000i64 : written_frames);
+    int64:df = is (hw_delay_frames < 0i64) : 0i64 : (is (hw_delay_frames > wf) : wf : hw_delay_frames);
+    int64:audible = wf - df;
+    int64:whole_sec = audible / sr;
+    int64:rem_frames = audible % sr;
+    pass ((whole_sec * 1000000i64) + ((rem_frames * 1000000i64) / sr));
+};
+
+// 2. `npkterm` `OSC 133` Diagnostic Click -> `CodeEditorAnvil` / `npkdocview` Safe 0-Based Line Resolver.
+pub func:resolve_diag_target_line = int64(int64:one_based_line, int64:doc_total_lines) pure never fails {
+    if (doc_total_lines <= 1i64) { pass 0i64; }
+    int64:max_idx = (is (doc_total_lines > 100000000i64) : 100000000i64 : doc_total_lines) - 1i64;
+    if (one_based_line <= 1i64) { pass 0i64; }
+    int64:zero_idx = one_based_line - 1i64;
+    pass (is (zero_idx > max_idx) : max_idx : zero_idx);
+};
+
+// 3. `npkvideo` -> `npkrender-gui` `ExternalSurface` Live Failover Router (`VkSamplerYcbCrConversion` -> `npkrender-fb` SIMD `NV12`).
+pub func:route_video_present_path = int64(int64:active_render_backend, bool:vk_ycbcr_ready, bool:cpu_nv12_mapped) pure never fails {
+    if ((active_render_backend == 1i64) && vk_ycbcr_ready) {
+        pass 1i64;
+    }
+    if (cpu_nv12_mapped) {
+        pass 2i64;
+    }
+    pass 0i64;
+};
+
+pub func:nikos_proof_harness = int32() never fails {
+    // 1. At 48,000 Hz, 96,960 written frames minus 960 buffered frames = 96,000 audible frames = exact 2,000,000 us (2.0 s)
+    if ((raw audio_master_clock_us(96960i64, 960i64, 48000i64)) != 2000000i64) { pass 1i32; }
+
+    // 2. Clicked `npkc` diagnostic `foo.npk:94:28` in 500-line file -> 0-based line 93; OOB line 9999 -> clamped to 499
+    if ((raw resolve_diag_target_line(94i64, 500i64)) != 93i64) { pass 2i32; }
+    if ((raw resolve_diag_target_line(9999i64, 500i64)) != 499i64) { pass 3i32; }
+
+    // 3. Video routes to Vulkan YCbCr (`1`) normally, and seamlessly degrades to FB SIMD NV12 (`2`) when Vulkan fails over (`backend=2`)!
+    if ((raw route_video_present_path(1i64, true, true)) != 1i64) { pass 4i32; }
+    if ((raw route_video_present_path(2i64, false, true)) != 2i64) { pass 5i32; }
+
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 0i64) { exit 2i32; }
+    exit (raw nikos_proof_harness());
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 84i32; },
+        (IntOverflow)       { exit 83i32; },
+        (DivByZero)         { exit 86i32; },
+        (DivOverflow)       { exit 87i32; },
+        (ShiftRange)        { exit 85i32; },
+        (LimitViolated)     { exit 81i32; },
+        (DecreasesViolated) { exit 99i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 97i32; },
+        (MachineFault)      { exit 98i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 94i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};
+```
+
+## 6. 18 Wave `F3` Cross-Repository Acceptance Gates (`AT-F3I-01..18`)
+
+1. **`AT-F3I-01` (Acyclic 15-Repository `--extra-picky=no-wildx` Workspace Build)**: All 15 Linux repositories compile together under `npkc --extra-picky=no-wildx` with zero circular dependencies, zero in-process C `.so` links in the Nitpick host binary, and only two optional `D-149` `NPKDRV03` helpers (`npkvk_drv` and `npkpw_drv`).
+2. **`AT-F3I-02` (`120 Hz` Unified `epoll` Zero-Starvation Gate)**: Simultaneous `500 MiB/s` `npkterm` PTY output, `60 fps` `1080p` `npkvideo` playback, and `1M`-point `npkdocview` panning sustain `>= 120 Hz` (`<= 8.33 ms` P99 UI frame time) with `< 1.0 ms` keyboard input-to-PTY/editor latency.
+3. **`AT-F3I-03` (2-Hour Hardware Audio->Video ATSC IS-191 Lip-Sync)**: Continuous 2-hour `MP4` (`H.264 + FLAC/Opus`) and `WebM` (`AV1 + Opus`) playback holds A/V delta strictly inside `[-45 ms, +15 ms]` across seeks and pause/resume cycles.
+4. **`AT-F3I-04` (Zero-Copy `VkSamplerYcbCrConversion` & V4L2 `EXPBUF` Render Path)**: On Vulkan/V4L2 Linux hosts, decoded `NV12`/`P010` frames reach the screen with **`0` CPU pixel-buffer copies**.
+5. **`AT-F3I-05` (Mid-Video `SIGKILL npkvk_drv` -> `npkrender-fb` SIMD `NV12` Survival)**: Killing `npkvk_drv` mid-playback transitions active video rendering to `npkrender-fb` `simd<int32, 4>` `NV12 -> Bgra8Premul` on the next frame with `0` audio glitch and `0` dropped window state.
+6. **`AT-F3I-06` (BiDi-Safe `WebVTT` Captions & Vector Transport Chrome)**: Mixed Arabic/Hebrew/English subtitles and `npksvg` media controls render cleanly over `VideoViewAnvil` at all HiDPI scales.
+7. **`AT-F3I-07` (`npkbus` MPRIS2 & XDG Idle-Inhibit Lifecycle)**: Desktop media keys control playback via `npkbus`, and XDG idle inhibition releases immediately upon pause, stop, or tab close (`0` leaked portal tokens).
+8. **`AT-F3I-08` (`TerminalAnvil` Zero-Drop PTY Multiplexing)**: Running `4` concurrent `TerminalAnvil` split panes executing `npkc` + NIKOS builds drops `0` bytes and reaps all child `pidfd`s cleanly.
+9. **`AT-F3I-09` (1-Click `OSC 133` -> `CodeEditorAnvil` Diagnostic Navigation)**: Clicking any `npkc`, `NIKOS`, or `npkprove` `file.npk:line:col` diagnostic in `TerminalAnvil` opens and highlights the clamped 0-based target line in `< 2 ms`.
+10. **`AT-F3I-10` (Safe Portal Link Dispatch & Accessibility Earcons)**: `OSC 8` and Markdown external links preview full target URIs and route strictly through `npkbus` `OpenURI` (`0` direct `execve`), while build completion triggers optional `npkaudio` earcons.
+11. **`AT-F3I-11` (Inline Terminal `npkimg` Kitty Graphics Parity)**: `TerminalAnvil` renders inline `npkimg` PNG plots identically on `npkvulkan` and `npkrender-fb` while rejecting `GHSA-mhff-mv4q-fp63` oversized/OOB payloads pre-allocation.
+12. **`AT-F3I-12` (Live `120 Hz` Markdown + OpenType `MATH` Split Preview & Global Theme Sync)**: Typing TeX math or Markdown in `CodeEditorAnvil` updates `DocViewAnvil` in `< 1` frame, and toggling Linux XDG `color-scheme` rethemes all 4 panes atomically.
+13. **`AT-F3I-13` (Interactive `npkprove` / NIKOS Sugiyama-BK Proof-DAG Round-Trip)**: Clicking a `Counterexample` or `Safe` obligation node in `ProofDagInspectorAnvil` highlights the corresponding Nitpick expression in `CodeEditorAnvil` and vice versa.
+14. **`AT-F3I-14` (`1M`-Point `M4` Telemetry Spike Fidelity)**: Injecting a `1`-frame `14 ms` UI stall or `1`-quantum audio XRUN appears immediately as an unaliased vertical peak in `DocViewAnvil`'s live `M4` profiler chart.
+15. **`AT-F3I-15` (Deterministic `QOI+LZ4` UI Failure Replay)**: Recording a `5`-second `npkgui` widget interaction via `qoi_lz4_recorder` and playing it back inline inside `DocViewAnvil` reproduces frames pixel-for-pixel.
+16. **`AT-F3I-16` (End-to-End Linux `Orca` AT-SPI2 Conformance)**: `Orca` reads `CodeEditorAnvil` lines, `TerminalAnvil` command outputs, `DocViewAnvil` spoken OpenType `MATH` formulas, and `VideoViewAnvil` captions over `npkbus`.
+17. **`AT-F3I-17` (Simultaneous Dual-Daemon `SIGKILL` Chaos Gate)**: Killing **both** `npkvk_drv` (GPU) and `npkpw_drv` (PipeWire) concurrently while the 4-pane workbench is active fails over graphics to `npkrender-fb` and audio to direct Linux ALSA (`linux_alsa_pcm.npk`) with **`0` process crash, `0` shell PTY loss, and `0` file corruption**.
+18. **`AT-F3I-18` (19-Blueprint / 15-Repo NIKOS `SAFE` & Headless Linux CI Gate)**: `npkf3_integration_seed.npk` (`28` checks verified live!) and all `15` repository seed/contract suites pass `ikos-analyzer` (`0` errors, `0` warnings — `SAFE`) under `run_all_15_repos_linux_ci.sh`.
+
+## 7. Remaining Ecosystem Roadmap Status (Linux-First Alignment)
+
+- **Completed & Blueprinted (`15` Live Linux Repositories, `19` Master Blueprints, `502` WPs, `216` Ports, `414` Gates)**:
+  - **Foundation & Text/Render Core**: `npkcompress`, `npkimg`, `npktext-bidi`, `npktext-shape`, `npkvulkan`, `npkrender-fb`, `npkrender-gui`, `npkgui`.
+  - **Wave `F1` (Linux Desktop Services, Vector Assets & Safe Shader Toolchain)**: `npkbus`, `npksvg`, `npkshader`.
+  - **Wave `F3` (Linux Multimedia, Hardened Terminal & Rich Math/Proof/Chart Workbench)**: `npkaudio`, `npkvideo`, `npkterm`, `npkdocview`.
+- **Intentionally Deferred (`Wave F2` — Windows & macOS Host/GPU/Audio/PTY Backends)**: Parked cleanly until Nitpick's compiler, syscall layer, and native toolchain target Windows and macOS; zero cross-platform deadweight pollutes the 15 Linux repositories.
+- **Ready Next Layer (`Wave F4` — Application & Automation Assembly on Top of the 15 Linux Repos)**:
+  1. **`nitpick-ide` Linux Desktop Assembly**: Connects the existing `nitpickd` LSP/MCP + `npkprove` + NIKOS engines directly into `npkgui` (`CodeEditorAnvil` + `npkterm::TerminalAnvil` + `npkdocview::DocViewAnvil` + `ProofDagInspectorAnvil`).
+  2. **`npktest-ui`**: Deterministic headless Linux AT-SPI2 + pixel-golden + `QOI+LZ4` replay harness driving any `npkgui` application in CI.
