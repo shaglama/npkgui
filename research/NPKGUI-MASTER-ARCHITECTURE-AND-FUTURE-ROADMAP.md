@@ -14,7 +14,7 @@ This document is the capstone architectural blueprint and long-horizon roadmap f
 
 ### 1.1 Master 8-Repository Ledger (`268` Work Packages, `115` Frozen Ports, `220` Acceptance Gates)
 
-| Tier | GitHub Repository (`HEAD` SHA) | Blueprint in `RESEARCH` | WPs | Ports | Gates | Process / TCB Regime & Primary Responsibility |
+| Tier | GitHub Repository (skeleton commit) | Blueprint in `RESEARCH` | WPs | Ports | Gates | Process / TCB Regime & Primary Responsibility |
 | :--- | :--- | :--- | :-: | :---: | :---: | :--- |
 | **T1-A** | `shaglama/npkcompress` (`e934f11`) | `NPKCOMPRESS-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Pure Nitpick (`no-wildx`): `DEFLATE`/`zlib`/`gzip`, `LZW`, `Brotli` (`WOFF2`), `Zstd`, `LZ4`, `CRC-32`/`XXH64`. |
 | **T1-B** | `shaglama/npktext-bidi` (`389a115`) | `NPKTEXT-BIDI-MASTER-BLUEPRINT.md` | `18` | `9` | `18` | Pure Nitpick (`no-wildx`): Unicode 18.0.0 UAX #9 Rev 52, `O(N)` isolates, `BD16` brackets, `HL4` Trojan-Source defense. |
@@ -23,7 +23,7 @@ This document is the capstone architectural blueprint and long-horizon roadmap f
 | **T3-GPU** | `shaglama/npkvulkan` (`8c9b515`) | `NPKVULKAN-MASTER-BLUEPRINT.md` | `30` | `12` | `24` | 95% Nitpick + 5% `D-149` Supervised `npkvk_drv` (`NPKDRV03`): Vulkan 1.4/1.3 Dynamic Rendering, SPIR-V 1.6 emitter/val, TLSF, `Sync2`. |
 | **T3-FB** | `shaglama/npkrender-fb` (`c6fadab`) | `NPKRENDER-FB-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | 100% Pure Zero-C Nitpick (`sys()`): DRM/KMS, `/dev/fb0`, `wl_shm`/`MIT-SHM`, `16 x 16` SIMD tiles, `Q26.6` SDF + `ERF_LUT` shadow. |
 | **T4-MUX** | `shaglama/npkrender-gui` (`c3dab1e`) | `NPKRENDER-GUI-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Pure Nitpick (`no-wildx`): Pointer-free `SceneIR`, R-tree batcher, Slug 2026 + `ftgrays` `GlyphBridge`, `< 1`-frame `Vulkan -> FB` failover. |
-| **T4-INT** | *7-Repo Rendering Integration* | `NPKRENDER-INTEGRATION-BLUEPRINT.md` | `20` | `10` | `20` | Cross-repo `R1..R5` cutover bridges, 16-scene `Lavapipe <-> FB` differential parity (`PSNR >= 48 dB`), chaos `SIGSEGV` survival. |
+| **T4-INT** | *7-Repo Rendering Integration* | `NPKRENDER-INTEGRATION-BLUEPRINT.md` (in `npkrender-gui/research/`) | `20` | `10` | `20` | Cross-repo `R1..R5` cutover bridges, 16-scene `Lavapipe <-> FB` differential parity (`PSNR >= 48 dB`; Slug-vs-`ftgrays` text `>= 38 dB`), chaos `SIGSEGV` survival. |
 | **T5-TXT** | `shaglama/npkgui` *(Phase 1 Text)* | `NPKGUI-FONTS-RENDERING-AND-INTEGRATION-BLUEPRINT.md` | `24` | `10` | `20` | `FontCollection` fallback, Unicode 18.0.0 UAX #14 + UAX #29, `UNSAFE_TO_BREAK` scissor-cut paragraph cache, SplitCaret/Selection. |
 | **T5-TK** | `shaglama/npkgui` *(Phase 2 Toolkit)* | **This Master Blueprint** | `36` | `14` | `26` | Zero-libc Wayland/X11/KMS windowing, `epoll` reactor, Entity/View reactivity, `Q26.6` Flexbox/Grid, IME/Clipboard, `AccessTree`, full widgets & `nitpick-ide` shell! |
 | **TOTAL** | **8 Live GitHub Repositories** | **10 Standalone Blueprints in `RESEARCH`** | **`268`** | **`115`** | **`220`** | **End-to-end formally grounded, zero-wildx, crash-isolated GUI stack** |
@@ -42,9 +42,9 @@ Drawing directly on 2025–2026 postmortems from **Zed `gpui` (standalone Dec 20
 - **Pure-Wire Wayland Client (Zero `libwayland-client.so` C FFI)**:
   - Implements the 8-byte Wayland wire header (`u32 object_id | (u16 size << 16) | u16 opcode`) + `SCM_RIGHTS` fd passing directly over `nsys.npk` `AF_UNIX` sockets:
     - Core & Shell: `wl_registry`, `wl_compositor` (v6), `wl_shm`, `wl_seat` (`wl_pointer` v9 high-res axis_value120, `wl_keyboard`, `wl_touch`), `wl_output` (v4), `xdg_wm_base` (`xdg_surface`, `xdg_toplevel`, `xdg_popup`, `xdg_positioner` anchor/gravity flip/slide math).
-    - HiDPI & Crisp Cursors: `wp_fractional_scale_v1` (`scale_120`, feeding `npkrender-gui::snap_physical_span_120`!) + `wp_viewporter` (`set_destination`) + `wp_cursor_shape_v1` (server-side crisp vector cursors with `npkimg` `.cur`/`.ico` `wl_pointer.set_cursor` fallback).
-    - Text Input & Selection: `zwp_text_input_v3` (strict 6-step `done` commit/preedit/surrounding-text state machine capped at `<= 4,000` UTF-8 boundary-aligned bytes!) + `wl_data_device_manager` (v3 DnD + clipboard) + `zwp_primary_selection_device_manager_v1`.
-    - Modern Sync & Effects: `linux-drm-syncobj-v1` (explicit sync preventing NVIDIA Wayland out-of-order frame tearing) + `ext_background_effect_v1` (compositor blur hint).
+    - HiDPI & Crisp Cursors: `wp_fractional_scale_manager_v1` -> `wp_fractional_scale_v1` (`scale_120`, feeding `npkrender-gui::snap_physical_span_120`!) + `wp_viewporter` (`set_destination`) + `wp_cursor_shape_manager_v1` (server-side crisp vector cursors with `npkimg` `.cur`/`.ico` `wl_pointer.set_cursor` fallback).
+    - Text Input & Selection: `zwp_text_input_manager_v3` -> `zwp_text_input_v3` (commit/preedit/surrounding-text state machine capped at `<= 4,000` UTF-8 boundary-aligned bytes, following version 1's strict 6-step `done` order; version 2 adds a seventh step for its `action` event!) + `wl_data_device_manager` (v3 DnD + clipboard) + `zwp_primary_selection_device_manager_v1`.
+    - Modern Sync & Effects: `linux-drm-syncobj-v1` (`wp_linux_drm_syncobj_manager_v1`, explicit sync preventing NVIDIA Wayland out-of-order frame tearing) + `ext_background_effect_manager_v1` (compositor blur hint).
 - **Pure-Wire X11 Client (Zero `libX11` / `libxcb` C FFI)**:
   - Asynchronous sequence-numbered X11 wire client supporting `MIT-SHM`, `XInput2` (`XI_RawMotion`, smooth pixel scrolling, multi-touch), `XKB` (keymap state machine + dead-key `Compose` table), `XIM` preedit, `_NET_WM_*` (`EWMH` state/fullscreen/frame-sync `_NET_WM_SYNC_REQUEST`), `XDND` v5 drag-and-drop, and `XFIXES` (`XFixesSelectSelectionInput` event-driven clipboard ownership tracking).
 - **Clean `PlatformHost` Trait Boundary (`PORT-TK-02`)**: Isolates Linux Wayland, Linux X11, Linux DRM/KMS+`evdev` console, and Headless Deterministic Test Host behind one trait so future `npkhost-win32` and `npkhost-macos` (`NSWindow` + `CADisplayLink` — avoiding `CAMetalDisplayLink`'s 3-frame typing latency penalty!) plug in cleanly.
@@ -54,7 +54,7 @@ Drawing directly on 2025–2026 postmortems from **Zed `gpui` (standalone Dec 20
 - **Why Hybrid Wins (`gpui` + `Masonry` Synthesis)**: Pure immediate-mode UIs struggle with persistent focus, IME composition, and screen-reader trees; pure virtual-DOM diffing wastes CPU allocating shadow trees; and early `gpui` suffered upward root-invalidation cascades whenever a single leaf entity called `cx.notify()` ([Zed Nov 2026](https://zed.dev/blog/this-month-in-gpui-2026-11)).
 - **`npkgui` Solution**:
   1. **Typed Generation-Counted `EntityArena`**: Application state models (`EditorBuffer`, `FileTreeModel`, `ProofPanelState`) live in generation-counted `Entity<T>` slots (`{ slot: int32, gen: uint32 }`) with explicit observer subscriptions (`cx.notify(entity_id)`), zero `Rc<RefCell<T>>` cycles, and zero runtime borrow panics!
-  2. **Compact `< 128`-Byte Retained `LayoutNode`s**: Interactive handlers (`on_click`, `on_key`, `tooltip`, `a11y_meta`) live in a sparse side-table indexed by `NodeId` (applying Zed PR `#66719`'s `1.4 KB -> 100 B` node-shrinking lesson so layout passes stay L1/L2 cache-resident!).
+  2. **Compact `< 128`-Byte Retained `LayoutNode`s**: Interactive handlers (`on_click`, `on_key`, `tooltip`, `a11y_meta`) live in a sparse side-table indexed by `NodeId` (applying Zed PR `#66723`'s `1.4 KB -> 100 B` node-shrinking lesson so layout passes stay L1/L2 cache-resident!).
   3. **4-Stage Relayout-Boundary Dirty Flags (`DIRTY_STYLE | DIRTY_LAYOUT | DIRTY_PREPAINT | DIRTY_PAINT`)**:
      - Blinking a caret or hovering a button sets **only `DIRTY_PAINT`** on that leaf node (`0` layout solver runs, `1` `16 x 16` dirty tile!).
      - Mutating text inside a fixed-size or `overflow: scroll` container (**Relayout Boundary**) stops `DIRTY_LAYOUT` propagation at that container boundary instead of walking up to the window root!
@@ -86,10 +86,11 @@ Extending `shaglama/npkgui` (`80aed38`) cleanly alongside Phase-1's `src/fonts/`
 npkgui/
 ├── LICENSE                                  # Existing Apache-2.0 (commit 80aed38)
 ├── README.md                                # Complete 8-repo GUI toolkit manual & nitpick-ide quickstart
-├── nitpick.toml                             # Depends on: npkcompress, npkimg, npktext-bidi, npktext-shape, npkvulkan, npkrender-fb, npkrender-gui
+├── nitpick.toml                             # Depends on: npkrender-gui, npkbus, npktext-bidi, npktext-shape, npksvg, npkimg, npkcompress (npkshader, npkvulkan, npkrender-fb come through these)
 ├── research/
 │   ├── NPKGUI-FONTS-RENDERING-AND-INTEGRATION-BLUEPRINT.md
-│   └── NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md
+│   ├── NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md
+│   └── NPKGUI-WAVE-{F1,F3,F4-CAPSTONE}-INTEGRATION-BLUEPRINT.md
 ├── roadmap/
 │   └── MILESTONES.md                        # Unified 60-WP (24 Phase-1 + 36 Phase-2) execution & gate ledger
 ├── scripts/
@@ -102,9 +103,11 @@ npkgui/
 │   │   └── events_style.npk                 # PORT-TK-01: PlatformEvent, KeyChord, PointerEvent, StyleSheet, ThemeTokens, BoxStyleQ6
 │   ├── host/
 │   │   ├── platform_trait.npk               # PORT-TK-02: PlatformHost trait + epoll/timerfd/eventfd non-blocking EventReactor
-│   │   ├── wayland_wire.npk                 # PORT-TK-03: Pure-wire Wayland client (xdg_shell, fractional_scale_v1, viewporter, cursor_shape_v1, text_input_v3, data_device, drm_syncobj_v1)
+│   │   ├── wayland_wire.npk                 # PORT-TK-03: Pure-wire Wayland client (xdg_shell, fractional_scale_v1, viewporter, cursor_shape_v1, linux_dmabuf_v1, drm_syncobj_v1)
+│   │   ├── wayland_ime_data.npk             # PORT-TK-03: zwp_text_input_v3, wl_data_device v3 & primary-selection pipe transfers
 │   │   ├── x11_wire.npk                     # PORT-TK-03: Pure-wire X11 client (XInput2, XKB/Compose, XIM, EWMH, XDND v5, XFIXES, MIT-SHM)
-│   │   └── kms_evdev_host.npk               # PORT-TK-03: Direct fullscreen console/kiosk host over npkrender-fb DRM/KMS + Linux /dev/input/event* evdev!
+│   │   ├── kms_evdev_host.npk               # PORT-TK-03: Direct fullscreen console/kiosk host over npkrender-fb DRM/KMS + Linux /dev/input/event* evdev!
+│   │   └── headless_host.npk                # PORT-TK-02: Deterministic HeadlessTestHost implementing PlatformHost with virtual clock injection
 │   ├── core/
 │   │   ├── entity_arena.npk                 # PORT-TK-04: Generation-counted Entity<T> state store, subscription graph, async Task spawner
 │   │   └── view_tree.npk                    # PORT-TK-04: Compact <128B retained Node tree + 4-stage isolated dirty flags (STYLE/LAYOUT/PREPAINT/PAINT) + relayout boundaries
@@ -123,14 +126,22 @@ npkgui/
 │   │   ├── controls_forms.npk               # PORT-TK-11: Button, Toggle, Checkbox, Radio, Slider, Select/ComboBox, TextInput (single-line BiDi/IME), ProgressSpinner
 │   │   ├── nav_overlays.npk                 # PORT-TK-12: MenuBar, ContextMenu (xdg_positioner flip/slide), CommandPalette (fuzzy matcher), Tabs, DockWorkspace, ModalDialog
 │   │   ├── data_views.npk                   # PORT-TK-12: VirtualTree (file explorer), VirtualTable (sortable/resizable columns), PropertyInspector
+│   │   ├── piece_table_rope.npk             # PORT-TK-13: Immutable-snapshot UTF-8 PieceTable / B-tree rope with bounded undo/redo transactions
 │   │   └── code_editor_anvil.npk            # PORT-TK-13: Flagship 1M-line Nitpick IDE code editor (PieceTable rope, HL4 Trojan-Source guard, BiDi split caret, multi-cursor, syntax/NIKOS squiggles, gutter, minimap!)
 │   └── app/
-│       └── application.npk                  # PORT-TK-14: Top-level Application::run entrypoint wiring PlatformHost + ViewTree + ParagraphEngine + GuiRenderer (npkvulkan/npkrender-fb)
+│       ├── render_bridge.npk                # PORT-TK-14: ViewTree + ParagraphEngine -> npkrender-gui SceneBuilder / GuiRenderer, DirtyRegion & scale_120 forwarding
+│       ├── application.npk                  # PORT-TK-14: Top-level Application::run entrypoint wiring PlatformHost + ViewTree + ParagraphEngine + GuiRenderer (npkvulkan/npkrender-fb)
+│       ├── inspector_hud.npk                # F12 developer HUD: frame-time graph, active backend, DirtyRegion & AccessTree inspector
+│       └── anvil_shell_demo.npk             # Reference nitpick-ide (Anvil) workbench shell
 └── tests/
     ├── test_flexbox_grid_taffy.npk          # 250-case Q26.6 Flexbox & CSS Grid layout conformance + scrollbar hysteresis termination proof
     ├── test_virtual_1m_editor.npk           # 1,000,000-line PieceTable + Fenwick virtual scroll + HL4 Trojan-Source + multi-caret edit benchmark
     ├── test_async_clipboard_dos.npk         # Hung selection owner, mid-paste owner death, & 100-MiB INCR bomb non-blocking rejection test
     ├── test_access_tree_diffs.npk           # Verifies incremental AccessTreeUpdate semantic parity across focus, edit, and tree-expand actions
+    ├── test_wayland_x11_wire_fuzz.npk       # 10,000 truncated/oversized/malformed Wayland & X11 server packets against the wire parsers
+    ├── test_occlusion_zero_spin.npk         # Withheld wl_surface.frame: 0% render spin while eventfd-driven state updates continue
+    ├── test_relayout_boundary_perf.npk      # Editing one docked pane visits 0 sibling panes and 0 ancestors above its relayout boundary
+    ├── test_wcag_contrast_audit.npk         # Every theme token pair meets WCAG AA (High-Contrast: AAA)
     └── test_anvil_ide_dogfood.npk           # Full headless nitpick-ide multi-pane workbench render + keyboard chord + GPU->FB crash failover test
 ```
 
@@ -144,7 +155,7 @@ Building cleanly atop Phase-1 (`WP-01..24` in `NPKGUI-FONTS-RENDERING-AND-INTEGR
 | :--- | :---: | :--- | :--- | :--- | :--- |
 | **`WP-TK-01`** | **Phase 0** | `nitpick.toml`, `src/contracts/toolkit_ids.npk`, `src/contracts/events_style.npk` | Generation-counted `EntityId`/`NodeId`/`WindowId`, normalized `PlatformEvent`, `KeyChord`, `BoxStyleQ6`, `ThemeTokens`, zero `DEF-235` banned keywords. | — | `AT-TK-01` |
 | **`WP-TK-02`** | **Phase 0** | `src/host/platform_trait.npk`, `scripts/verify_seed.sh` | Frozen `trait:PlatformHost` + `epoll`/`timerfd`/`eventfd` non-blocking `EventReactor` decoupled from VSync frame callbacks + Phase-0 NIKOS `SAFE` gate. | `WP-TK-01` | `AT-TK-02`, `AT-TK-03` |
-| **`WP-TK-03`** | **Track A** *(Windowing Hosts)* | `src/host/wayland_wire.npk` | Pure-wire Wayland client (`wl_compositor`, `xdg_wm_base` toplevel/popup/positioner, `wl_seat` v9 `axis_value120`, `wp_fractional_scale_v1` `scale_120`, `wp_viewporter`, `wp_cursor_shape_v1`, `linux-drm-syncobj-v1`, occlusion state tracking). | `WP-TK-02` | `AT-TK-04`, `AT-TK-05` |
+| **`WP-TK-03`** | **Track A** *(Windowing Hosts)* | `src/host/wayland_wire.npk` | Pure-wire Wayland client (`wl_compositor`, `xdg_wm_base` toplevel/popup/positioner, `wl_seat` v9 `axis_value120`, `wp_fractional_scale_v1` `scale_120`, `wp_viewporter`, `wp_cursor_shape_manager_v1`, `zwp_linux_dmabuf_v1`, `linux-drm-syncobj-v1`, occlusion state tracking). | `WP-TK-02` | `AT-TK-04`, `AT-TK-05` |
 | **`WP-TK-04`** | **Track A** *(Windowing Hosts)* | `src/host/wayland_ime_data.npk` | Pure-wire Wayland `zwp_text_input_v3` (6-step `done` commit + `<= 4,000`-B UTF-8 boundary-safe surrounding text) + `wl_data_device_manager` v3 & primary-selection non-blocking pipe transfer hooks. | `WP-TK-03` | `AT-TK-06`, `AT-TK-14` |
 | **`WP-TK-05`** | **Track A** *(Windowing Hosts)* | `src/host/x11_wire.npk` | Pure-wire async X11 client (`XInput2` smooth scroll, `XKB` + dead-key `Compose`, `XIM`, `_NET_WM_*` EWMH + `_NET_WM_SYNC_REQUEST` resize sync, `XDND` v5, `XFIXES` selection notifications). | `WP-TK-02` | `AT-TK-07` |
 | **`WP-TK-06`** | **Track A** *(Windowing Hosts)* | `src/host/kms_evdev_host.npk`, `src/host/headless_host.npk` | Direct zero-display-server Linux KMS + `/dev/input/event*` `evdev` kiosk/console host (over `npkrender-fb`) + deterministic `HeadlessTestHost` with virtual clock injection. | `WP-TK-02` | `AT-TK-08` |
@@ -167,7 +178,7 @@ Building cleanly atop Phase-1 (`WP-01..24` in `NPKGUI-FONTS-RENDERING-AND-INTEGR
 | **`WP-TK-23`** | **Track F** *(Anvil Code Editor)* | `src/widgets/code_editor_anvil.npk` | Flagship **`nitpick-ide` (Anvil)** code editor view: `HL4` per-token BiDi isolation + `CVE-2021-42574` Trojan-Source alert badges, BiDi visual/logical `SplitCaret`, multi-cursor rectangular editing, `UnderlineDeco::WavyDiagnostic` squiggles (`npkc`/`nikos`/`npkprove`), fold gutter, sticky scope headers, and overview minimap! | `WP-TK-11`, `WP-TK-14`, `WP-TK-22` | `AT-TK-22`, `AT-TK-23` |
 | **`WP-TK-24`** | **Track F** *(Anvil Code Editor)* | `tests/test_virtual_1m_editor.npk` | Benchmarks & verifies `1,000,000`-line `.npk` file open (`< 15 ms`), random jump/scroll (`< 0.2 ms`), typing latency (`< 0.6 ms` layout+paint), and 100% Trojan-Source visual isolation. | `WP-TK-23` | `AT-TK-13`, `AT-TK-22`, `AT-TK-23` |
 | **`WP-TK-25`** | **Integration** | `src/app/render_bridge.npk` | Connects `npkgui` `ViewTree` (`Layout -> Prepaint -> Paint`) + Phase-1 `ParagraphEngine` (`PORT-GUI-05`) directly into `npkrender-gui::SceneBuilder` & `GuiRenderer` (`PORT-RGUI-03,11`), forwarding `DirtyRegion` & `scale_120`. | `WP-TK-08`, `WP-TK-18..23` | `AT-TK-24` |
-| **`WP-TK-26`** | **Integration** | `src/app/application.npk` | Top-level `Application` lifecycle: CLI/env backend override (`NPKGUI_BACKEND=auto|vulkan|fb`), multi-window `WindowId` manager, `EventReactor` loop, `GuiRenderer` failover toast hook, clean `failsafe` shutdown. | `WP-TK-03..06`, `WP-TK-25` | `AT-TK-24`, `AT-TK-25` |
+| **`WP-TK-26`** | **Integration** | `src/app/application.npk` | Top-level `Application` lifecycle: CLI/env backend override (`NPKGUI_BACKEND=auto\|vulkan\|fb`), multi-window `WindowId` manager, `EventReactor` loop, `GuiRenderer` failover toast hook, clean `failsafe` shutdown. | `WP-TK-03..06`, `WP-TK-25` | `AT-TK-24`, `AT-TK-25` |
 | **`WP-TK-27`** | **Integration** | `src/app/inspector_hud.npk` | Built-in toggleable `F12` Developer HUD overlay displaying live FPS/frame-time graph, active backend (`Vulkan 1.4` vs `Framebuffer SIMD`), `DirtyRegion` tile wireframe, `LayoutNode` bounds, and live `AccessTree` inspector! | `WP-TK-15`, `WP-TK-26` | `AT-TK-18`, `AT-TK-24` |
 | **`WP-TK-28`** | **Integration** | `src/app/anvil_shell_demo.npk` | Reference **`nitpick-ide` (Anvil) Workbench Shell**: File Explorer (`VirtualTree`) + Multi-Tab `CodeEditorAnvil` + NIKOS/`npkprove` Proof Obligation `VirtualTable` + `CommandPalette` + Status Bar (showing active `Vulkan`/`FB` backend badge). | `WP-TK-20`, `WP-TK-21`, `WP-TK-23`, `WP-TK-26` | `AT-TK-25` |
 | **`WP-TK-29`** | **Integration** | `tests/test_anvil_ide_dogfood.npk`, `scripts/run_ide_headless_suite.sh` | End-to-end 8-repository dogfood test: boots `anvil_shell_demo`, opens mixed English/Arabic/Emoji + Trojan-Source `.npk` buffers, executes `Ctrl+Shift+P` fuzzy command, triggers `npkvk_drv` `SIGSEGV` mid-typing, verifies `< 1`-frame failover to `npkrender-fb` with zero dropped keystrokes and valid `.png` golden frame! | `WP-TK-28` | `AT-TK-24..26` |
@@ -188,12 +199,12 @@ Building cleanly atop Phase-1 (`WP-01..24` in `NPKGUI-FONTS-RENDERING-AND-INTEGR
 3. **`AT-TK-03` (NIKOS Formal Soundness `SAFE`)**: Core layout, physical-pixel snapping, scrollbar hysteresis, and wire-header parsers pass `SROA -> ikos-pp -> ikos-analyzer` with `0` errors and `0` warnings (`SAFE`).
 4. **`AT-TK-04` (Pure-Wire Wayland Protocol Compliance)**: Opens, resizes, scales (`wp_fractional_scale_v1` + `wp_viewporter`), and positions popups (`xdg_positioner`) against Weston/Mutter/KWin/Sway with `0` `libwayland-client.so` dependencies.
 5. **`AT-TK-05` (Wayland Occlusion Starvation/Spin Immunity)**: When `wl_surface.frame` is withheld (window occluded), timers/input/RPC continue at full speed while GPU/FB frame submission drops cleanly to `0 Hz`.
-6. **`AT-TK-06` (`zwp_text_input_v3` 6-Step & 4000-Byte Invariant)**: CJK/emoji IME preedit + commit + surrounding-text updates never split a UTF-8 codepoint or exceed Wayland's 4,000-byte wire payload cap.
+6. **`AT-TK-06` (`zwp_text_input_v3` 6-Step & 4000-Byte Invariant)**: CJK/emoji IME preedit + commit + surrounding-text updates never split a UTF-8 codepoint or exceed the protocol's 4,000-byte cap on `set_surrounding_text`.
 7. **`AT-TK-07` (Pure-Wire X11 Protocol Compliance)**: Supports `XInput2` smooth scroll, `XKB` + `Compose`, `_NET_WM_SYNC_REQUEST` tear-free resize, `XDND` v5, and `XFIXES` with `0` `libX11`/`libxcb` dependencies.
-8. **`AT-TK-08` (Direct KMS + `evdev` Kiosk Execution)**: `kms_evdev_host.npk` runs `anvil_shell_demo` directly on a bare Linux VT (`/dev/dri/card0` + `/dev/input/event*`) with zero Wayland or X11 server installed.
+8. **`AT-TK-08` (Direct KMS + `evdev` Kiosk Execution)**: `kms_evdev_host.npk` runs `anvil_shell_demo` directly on a bare Linux VT (`/dev/dri/cardN` + `/dev/input/event*`) with zero Wayland or X11 server installed.
 9. **`AT-TK-09` (Generation-Safe `EntityArena`)**: Accessing a dropped `EntityId` returns a clean stale-handle `Option.None` / typed error (`0` use-after-free or borrow-checker panics).
 10. **`AT-TK-10` (Relayout-Boundary & `< 128`-B Node Efficiency)**: `sizeof(LayoutNode) <= 128` bytes; leaf paint updates run `0` layout passes, and scrolled-pane edits stop `DIRTY_LAYOUT` at the pane boundary.
-11. **`AT-TK-11` (`Q26.6` Flexbox Conservation & `-O0 == -O2` Determinism)**: Child widths/heights sum identically to available space (`0` fractional rounding drift) and match 100% of the 250-case Flexbox/Grid suite across `-O0` and `-O2`.
+11. **`AT-TK-11` (`Q26.6` Flexbox Conservation & `-O0 == -O2` Determinism)**: Whenever free space is distributed (`sum_grow > 0`, content fits), child widths/heights sum identically to available space (`0` fractional rounding drift), and match 100% of the 250-case Flexbox/Grid suite across `-O0` and `-O2`.
 12. **`AT-TK-12` (2-Pass Scrollbar Hysteresis Termination)**: Content hovering at the exact viewport wrap threshold terminates layout in `<= 2` passes with `0` frame-to-frame scrollbar oscillation.
 13. **`AT-TK-13` (`1,000,000`-Row Virtualized Constant-Memory Bound)**: Scrolling a `1,000,000`-row `VirtualTable` or `CodeEditorAnvil` materializes `<= 256` live `LayoutNode`s at any frame (`< 0.2 ms` scroll step).
 14. **`AT-TK-14` (Non-Blocking Clipboard Timeout & Isolation)**: A hung X11/Wayland clipboard owner times out cleanly at `1,500 ms` without stalling 120 Hz UI rendering, and the next paste from a healthy owner succeeds immediately.
@@ -206,7 +217,7 @@ Building cleanly atop Phase-1 (`WP-01..24` in `NPKGUI-FONTS-RENDERING-AND-INTEGR
 21. **`AT-TK-21` (Sub-Millisecond Fuzzy `CommandPalette` & Docking)**: Fuzzy-filtering `10,000` IDE commands completes in `< 0.4 ms`, and drag-docking panels preserves `EntityId` state across splits.
 22. **`AT-TK-22` (`PieceTable` Rope UTF-8 & UAX #29 Integrity)**: `100,000` random multi-cursor inserts/deletes/undos preserve valid UTF-8 and extended grapheme cluster boundaries (`0` split surrogate/ZWJ clusters).
 23. **`AT-TK-23` (`HL4` Trojan-Source & BiDi SplitCaret Editor Defense)**: Opening any `CVE-2021-42574` Trojan-Source file isolates BiDi overrides to single tokens, renders explicit warning pills, and places split visual carets accurately at RTL/LTR junctions.
-24. **`AT-TK-24` (End-to-End 8-Repo Golden Workbench Parity)**: `anvil_shell_demo` renders within `PSNR >= 45 dB` across `VulkanBackend` (`lavapipe`) and `FramebufferBackend`, and matches SHA-256 bit-for-bit across `-O0 == -O2`.
+24. **`AT-TK-24` (End-to-End 8-Repo Golden Workbench Parity)**: `anvil_shell_demo` renders within the `AT-RGUI-20` bounds (`PSNR >= 48 dB` on non-text primitives, `>= 38 dB` on Slug-vs-`ftgrays` text) across `VulkanBackend` (`lavapipe`) and `FramebufferBackend`, and matches SHA-256 bit-for-bit across `-O0 == -O2`.
 25. **`AT-TK-25` (Zero-Keystroke-Loss Live GPU Crash Failover)**: Killing `npkvk_drv` while typing a stream of characters into `CodeEditorAnvil` loses `0` characters, switches live to `npkrender-fb` on that exact frame, and updates the status-bar backend pill to `FB-SAFE`.
 26. **`AT-TK-26` (120 Hz Typing Latency Budget)**: End-to-end `KeyEvent -> PieceTable edit -> Scissor-cut incremental reshape -> Flexbox relayout-boundary -> SceneIR diff -> Backend submit` completes in `< 1.5 ms` p99 at `-O2`.
 
@@ -214,7 +225,9 @@ Building cleanly atop Phase-1 (`WP-01..24` in `NPKGUI-FONTS-RENDERING-AND-INTEGR
 
 ## 6. Future Nitpick GUI & Multimedia Ecosystem Roadmap (`12` New Repositories Across Waves `F1..F4`)
 
-Once the 8-repository v1.0 stack (`npkcompress`, `npkimg`, `npktext-bidi`, `npktext-shape`, `npkvulkan`, `npkrender-fb`, `npkrender-gui`, `npkgui`) reaches `AT-TK-26` signoff, the following **12 concrete future Nitpick repositories** advance the ecosystem from a rock-solid Linux/embedded desktop & IDE toolkit into a universal cross-platform application, audio/video, and 3D platform—**all preserving `100% --extra-picky=no-wildx` and `D-149` driver isolation**:
+Once the 8-repository v1.0 stack (`npkcompress`, `npkimg`, `npktext-bidi`, `npktext-shape`, `npkvulkan`, `npkrender-fb`, `npkrender-gui`, `npkgui`) reaches `AT-TK-26` signoff, the following **12 concrete future Nitpick repositories** (counting the `npkhost-win32` / `npkhost-macos` pair once) advance the ecosystem from a rock-solid Linux/embedded desktop & IDE toolkit into a universal cross-platform application, audio/video, and 3D platform—**all preserving `100% --extra-picky=no-wildx` and `D-149` driver isolation**:
+
+Waves are release themes, not build order. `npkbus`, `npksvg` and `npkshader` are dependencies of the core renderers and `npkgui` in their `nitpick.toml`, so they are built before them; the build order is section 4.1 of `NPKGUI-WAVE-F4-CAPSTONE-INTEGRATION-BLUEPRINT.md`.
 
 ### Wave `F1` — Native Desktop OS Services, Vector Assets & AOT Shader Compiler (Immediate v1.1 Priorities)
 
@@ -223,7 +236,7 @@ Once the 8-repository v1.0 stack (`npkcompress`, `npkimg`, `npktext-bidi`, `npkt
      1. **Linux Screen-Reader Accessibility (`org.a11y.atspi`)**: Bridges `npkgui::AccessTreeUpdate` (`PORT-TK-09`) live to Orca and assistive technologies (mirroring how Rust's `AccessKit` uses pure-Rust `zbus`).
      2. **XDG Desktop Portals (`org.freedesktop.portal.Desktop`)**: Native OS `FileChooser` open/save dialogs, `ScreenCast` / screenshot permission fds, `Notification` toasts, `Settings` (`color-scheme` system dark/light live sync), and `GlobalShortcuts`.
      3. **Unprivileged KMS Session Handoff (`org.freedesktop.login1.Session.TakeDevice`)**: Lets `npkrender-fb` open `/dev/dri/cardN` on bare TTYs without root or `libseat.so` C FFI!
-   - **Regime**: 100% pure in-process `--extra-picky=no-wildx` Nitpick (`epoll`-integrated, `GVariant`/D-Bus endian-checked wire marshaler).
+   - **Regime**: 100% pure in-process `--extra-picky=no-wildx` Nitpick (`epoll`-integrated, endian-checked D-Bus wire marshaler).
 
 2. **`shaglama/npksvg` (Deterministic Zero-Float/Fixed-Point SVG 2 UI Subset Parser & Compiler)**:
    - **Why Needed Next**: Compiles `.svg` and `.svgz` (via `npkcompress` gzip!) vector icons, technical diagrams, and illustrations directly into `npkrender-gui::SceneIR` (`VectorPathCmd` Slug 2026 GPU curves / `4xN` sparse strips, `PaintSpec` linear/radial gradients, `<clipPath>`, `<mask>`, `currentColor` dynamic theme binding).
@@ -250,13 +263,13 @@ Once the 8-repository v1.0 stack (`npkcompress`, `npkimg`, `npktext-bidi`, `npkt
 ### Wave `F3` — Low-Latency Audio, Hardware Video & IDE Workbench Surfaces
 
 7. **`shaglama/npkaudio` (Lock-Free Real-Time Audio & DSP Graph)**:
-   - **Scope**: Pure-wire Linux **PipeWire** / ALSA PCM `/dev/snd/pcmC*D*` `ioctl` backend (plus supervised `NPKDRV03` WASAPI / CoreAudio drivers) over a lock-free sealed-`memfd` single-producer/single-consumer audio ring buffer—zero allocations or locks on the real-time audio callback thread!
+   - **Scope**: Linux **PipeWire** through the supervised `npkpw_drv` `NPKDRV03` helper, plus a pure-`sys()` ALSA PCM `/dev/snd/pcmC*D*` `ioctl` backend (and later supervised WASAPI / CoreAudio drivers), over a lock-free sealed-`memfd` single-producer/single-consumer audio ring buffer—zero allocations or locks on the real-time audio callback thread!
 
 8. **`shaglama/npkvideo` (Hardware-Accelerated Video Decode & Zero-Copy `DMA-BUF` Presentation)**:
-   - **Scope**: Drives **Vulkan Video** (`VK_KHR_video_queue` + `VK_KHR_video_decode_h264` / `h265` / `av1` inside `npkvulkan`) and Linux `V4L2`/`VA-API` `DMA-BUF` export directly into `npkrender-gui::ExternalSurface` (`PORT-RGUI-11`), with pure-Nitpick YUV->`Bgra8Premul` SIMD tile conversion fallback on `npkrender-fb`.
+   - **Scope**: Drives **Vulkan Video** (`VK_KHR_video_queue` + `VK_KHR_video_decode_queue` + `VK_KHR_video_decode_h264` / `h265` / `av1` inside `npkvulkan`) and Linux `V4L2`/`VA-API` `DMA-BUF` export directly into `npkrender-gui::ExternalSurface` (the `SceneCmd` in `PORT-RGUI-02`, composited by `WP-RGUI-18`), with pure-Nitpick YUV->`Bgra8Premul` SIMD tile conversion fallback on `npkrender-fb`.
 
 9. **`shaglama/npkterm` (High-Throughput GPU/SIMD Terminal Emulator & PTY Multiplexer)**:
-   - **Scope**: Zero-libc Linux PTY (`openpt` / `TIOCSWINSZ` `ioctl` on `epoll`) + state-machine VT100/VT520/xterm-256color/TrueColor/Kitty-image parser feeding a ring-buffered `npkgui` widget for **`nitpick-ide`'s integrated build/debugger terminal** (`>= 500 MiB/s` `cat` throughput at 120 Hz without dropping UI frames).
+   - **Scope**: Zero-libc Linux PTY (`/dev/ptmx` + `TIOCGPTPEER` / `TIOCSWINSZ` `ioctl` on `epoll`) + state-machine VT100/VT520/xterm-256color/TrueColor/Kitty-image parser feeding a ring-buffered `npkgui` widget for **`nitpick-ide`'s integrated build/debugger terminal** (parser `>= 500 MiB/s` from memory; a live PTY at `>= 80%` of what the kernel line discipline allows, while the UI stays at `>= 60 Hz`, `AT-TRM-03`).
 
 10. **`shaglama/npkdocview` (Rich Markdown, OpenType `MATH`, Plot & Proof-Tree Document Surface)**:
     - **Scope**: Native CommonMark/GFM Markdown viewer, OpenType `MATH` table formula layout (built on `npktext-shape`!), scientific 2D/strip-chart plotting, and interactive `npkprove` / NIKOS counterexample call-graph & proof-tree visualizer for `nitpick-ide`.
@@ -274,27 +287,44 @@ Once the 8-repository v1.0 stack (`npkcompress`, `npkimg`, `npktext-bidi`, `npkt
 | Wave | Repository | Depends On | TCB Regime | Primary Milestone Unlocked |
 | :---: | :--- | :--- | :--- | :--- |
 | **`F1`** | `npkbus` | `nsys` (`epoll`, `AF_UNIX`) | 100% Pure Nitpick | Linux AT-SPI2 screen readers, XDG FileChooser/Portals, `logind` rootless KMS |
-| **`F1`** | `npksvg` | `npkcompress`, `npkrender-gui` | 100% Pure Nitpick | Crisp vector SVG/SVGZ icons & theme-reactive illustrations |
-| **`F1`** | `npkshader` | `npkvulkan` (`PORT-VK-05`) | 100% Pure Nitpick | AOT custom widget/compute shaders -> SPIR-V 1.6, MSL, DXIL & CPU SIMD |
+| **`F1`** | `npksvg` | `npkcompress`, `npkimg` | 100% Pure Nitpick | Crisp vector SVG/SVGZ icons & theme-reactive illustrations |
+| **`F1`** | `npkshader` | — (`npkvulkan` consumes its SPIR-V) | 100% Pure Nitpick | AOT custom widget/compute shaders -> SPIR-V 1.6, MSL, DXIL & CPU SIMD |
 | **`F2`** | `npkmetal` | `nbridge`, `npkrender-gui`, `npkshader` | Nitpick + `D-149` Driver | Native 120 Hz macOS / iOS Metal hardware acceleration |
 | **`F2`** | `npkd3d12` | `nbridge`, `npkrender-gui`, `npkshader` | Nitpick + `D-149` Driver | Native Windows 10/11 Direct3D 12 + DirectComposition transparent windows |
 | **`F2`** | `npkhost-win32` / `macos` | `nbridge`, `npkgui` (`PORT-TK-02`) | Nitpick + `D-149` Driver | Full cross-platform Windows & macOS desktop windowing, IME & native a11y |
-| **`F3`** | `npkaudio` | `nsys` / `nbridge` | Pure Nitpick (Linux) + `D-149` | Lock-free low-latency PipeWire/ALSA/WASAPI/CoreAudio engine |
-| **`F3`** | `npkvideo` | `npkvulkan`, `npkrender-gui` | Nitpick + Vulkan Video | Zero-copy hardware H.264/HEVC/AV1 `DMA-BUF` video playback in `npkgui` |
-| **`F3`** | `npkterm` | `nsys`, `npkgui` | 100% Pure Nitpick | 120 Hz GPU/SIMD integrated terminal widget for `nitpick-ide` (Anvil) |
-| **`F3`** | `npkdocview` | `npktext-shape`, `npksvg`, `npkgui` | 100% Pure Nitpick | Markdown, OpenType `MATH` equations, charts & `npkprove` proof-graph viewer |
+| **`F3`** | `npkaudio` | `npkcompress`, `npkbus`, `nsys` / `nbridge` | Nitpick + `D-149` `npkpw_drv` | Lock-free low-latency PipeWire/ALSA/WASAPI/CoreAudio engine |
+| **`F3`** | `npkvideo` | `npkaudio`, `npkvulkan`, `npkrender-fb`, `npkrender-gui`, `npkimg`, `npkcompress` | Nitpick + Vulkan Video | Zero-copy hardware H.264/HEVC/AV1 `DMA-BUF` video playback in `npkgui` |
+| **`F3`** | `npkterm` | `npkgui`, `npkrender-gui`, `npkcompress`, `npkimg`, `npktext-bidi`, `npktext-shape`, `npkbus` | 100% Pure Nitpick | GPU/SIMD integrated terminal widget for `nitpick-ide` (Anvil) |
+| **`F3`** | `npkdocview` | `npkgui`, `npkrender-gui`, `npktext-bidi`, `npktext-shape`, `npksvg`, `npkimg`, `npkvideo`, `npkbus` | 100% Pure Nitpick | Markdown, OpenType `MATH` equations, charts & `npkprove` proof-graph viewer |
 | **`F4`** | `npk3d` | `npkvulkan`, `npkimg`, `npkcompress`, `npkshader` | Pure Nitpick over GPU backends | Embedded 3D glTF 2.0 / PBR / CAD / simulation viewports inside `npkgui` |
-| **`F4`** | `npktest-ui` | `npkgui`, `npkrender-gui`, `npkprove` | 100% Pure Nitpick | Deterministic UI replay, WCAG/a11y fuzzing & `npkprove` formal UI certification |
+| **`F4`** | `npktest-ui` | `npkgui`, `npkrender-gui`, `npkrender-fb`, `npkvulkan`, `npkbus`, `npkimg`, `npkvideo`, `npkdocview` | 100% Pure Nitpick | Deterministic UI replay, WCAG/a11y fuzzing & `npkprove` formal UI certification |
 
 
 ---
 
 ## 7. Live-Verified Phase-0 Toolkit Layout, HiDPI & Failover Seed (`npkc` + NIKOS `SAFE`)
 
-All core Phase-2 mathematical invariants—fractional `scale_120` 0-seam physical-pixel snapping (`snap_physical_span_120`), `D-149` sub-frame `Vulkan -> Framebuffer` circuit-breaker supervision (`on_vulkan_driver_fault`), front-to-back opaque rounded-rect interior splitting (`compute_opaque_rrect_core_q6`), remainder-conserving `Q26.6` Flexbox distribution (`solve_flex_row_2_q6`), and 2-pass scrollbar oscillation hysteresis (`resolve_scrollbar_visible`)—were compiled and proven **`SAFE` (`104/104` checks `Ok/Safe`, `0` errors, `0` warnings; `-O0 == -O2` static zero-libc ELF exit `0`)** under `npkc --extra-picky=no-wildx` (`3f8b455`) and NIKOS (`SROA -> ikos-pp -> ikos-analyzer`):
+`src/seed/npkgui_seed.npk` holds the toolkit's own Phase-0 functions: zero-seam fractional-scale snapping (`snap_physical_span_120`), remainder-conserving `Q26.6` Flexbox distribution (`solve_flex_row_2_q6`) and the scrollbar decision that cannot oscillate (`resolve_scrollbar_visible`). The renderer-side functions this roadmap also relies on (`on_vulkan_driver_fault`, `compute_opaque_rrect_core_q6`) are in `npkrender-gui`'s `src/seed/npkrender_gui_seed.npk`.
+
+The seed compiles under `npkc --extra-picky=no-wildx` (`3f8b455` and `2ab8d2c`), exits `0` at `-O0` and `-O2`, and is NIKOS-clean (`opt SROA -> ikos-pp -> ikos-analyzer`: **`126` checks: `76` ok, `50` unreachable, `0` errors, `0` warnings**). This covers the calls the harness makes with fixed arguments, not every input, and NIKOS does not model Nitpick traps such as `IntOverflow`; discharge `npkc --obligations` for those.
 
 ```nitpick
-// Excerpt from live-verified `npkrender_gui_seed.npk` (`104/104` NIKOS checks SAFE, `-O0 == -O2` exit 0):
+// Phase-0 Executable Seed & NIKOS Formal Soundness Harness for npkgui (shaglama/npkgui, Linux-only).
+mod:npkgui_seed;
+
+#[derive(Copy)]
+pub struct:FlexPairQ6 = {
+    int64:w0_q6;
+    int64:w1_q6;
+};
+
+#[derive(Copy)]
+pub struct:PhysSpan = {
+    int64:px_start;
+    int64:px_len;
+};
+
+// 1. Remainder-Conserving Q26.6 Flexbox Row Solver (w0_q6 + w1_q6 == avail_w_q6 whenever sum_grow > 0 and avail >= sum_base!).
 pub func:solve_flex_row_2_q6 = FlexPairQ6(int64:avail_w_q6, int64:base0_q6, int64:grow0, int64:base1_q6, int64:grow1) pure never fails {
     int64:av = is (avail_w_q6 < 0i64) : 0i64 : (is (avail_w_q6 > 16777216i64) : 16777216i64 : avail_w_q6);
     int64:b0 = is (base0_q6 < 0i64) : 0i64 : (is (base0_q6 > 8388608i64) : 8388608i64 : base0_q6);
@@ -315,9 +345,71 @@ pub func:solve_flex_row_2_q6 = FlexPairQ6(int64:avail_w_q6, int64:base0_q6, int6
     pass FlexPairQ6{ w0_q6: b0 + add0, w1_q6: b1 + add1 };
 };
 
-pub func:resolve_scrollbar_visible = bool(int64:content_h_wide_q6, int64:content_h_narrow_q6, int64:viewport_h_q6) pure never fails {
-    if (content_h_wide_q6 > viewport_h_q6) { pass true; }
-    if (content_h_narrow_q6 > viewport_h_q6) { pass false; }
-    pass false;
+// 2. Two-Pass Scrollbar Hysteresis Resolver (eliminates infinite 1-frame layout oscillation when adding scrollbar wraps text!).
+// The full-width measurement decides alone, once: if content fits without a scrollbar none is opened, even though the narrower
+// wrap would overflow (re-testing after narrowing is what oscillates). The second pass only lays out again at the narrow width.
+pub func:resolve_scrollbar_visible = bool(int64:content_h_wide_q6, int64:viewport_h_q6) pure never fails {
+    pass (content_h_wide_q6 > viewport_h_q6);
+};
+
+// 3. Wayland `wp-fractional-scale-v1` (`scale_120`: 120=1.0x, 150=1.25x, 180=1.5x, 240=2.0x) Zero-Seam Physical Edge Snapper.
+// Snaps start and end edges independently so adjacent logical panels [0, L) and [L, 2L) share the EXACT integer physical boundary!
+pub func:snap_physical_span_120 = PhysSpan(int64:logical_start_px, int64:logical_len_px, int64:scale_120) pure never fails {
+    int64:sc = is (scale_120 < 60i64) : 60i64 : (is (scale_120 > 480i64) : 480i64 : scale_120);
+    // Negative starts are real (partly scrolled-off panels): keep them, and floor instead of truncating towards zero.
+    int64:ls = is (logical_start_px < (0i64 - 32768i64)) : (0i64 - 32768i64) : (is (logical_start_px > 32768i64) : 32768i64 : logical_start_px);
+    int64:ll = is (logical_len_px < 0i64) : 0i64 : (is (logical_len_px > 32768i64) : 32768i64 : logical_len_px);
+    int64:le = ls + ll;
+    int64:n0 = (ls * sc) + 60i64;
+    int64:n1 = (le * sc) + 60i64;
+    int64:p0 = is (n0 < 0i64) : (0i64 - ((119i64 - n0) / 120i64)) : (n0 / 120i64);
+    int64:p1 = is (n1 < 0i64) : (0i64 - ((119i64 - n1) / 120i64)) : (n1 / 120i64);
+    pass PhysSpan{ px_start: p0, px_len: is (p1 >= p0) : (p1 - p0) : 0i64 };
+};
+
+pub func:nikos_proof_harness = int32() never fails {
+    FlexPairQ6:fp = raw solve_flex_row_2_q6(64000i64, 6400i64, 1i64, 6400i64, 2i64);
+    if ((fp.w0_q6 + fp.w1_q6) != 64000i64) { pass 1i32; }
+
+    // Fits at full width: hidden (same rule as npkrender-gui's seed). Overflows at full width: shown
+    if (raw resolve_scrollbar_visible(40000i64, 40000i64)) { pass 2i32; }
+    if (!(raw resolve_scrollbar_visible(40001i64, 40000i64))) { pass 3i32; }
+
+    // At 1.25x (scale_120 = 150), adjacent [0, 33) and [33, 66) logical spans meet with 0-pixel seam!
+    PhysSpan:s0 = raw snap_physical_span_120(0i64, 33i64, 150i64);
+    PhysSpan:s1 = raw snap_physical_span_120(33i64, 33i64, 150i64);
+    if ((s0.px_start + s0.px_len) != s1.px_start) { pass 4i32; }
+    // Same rule across zero: [-33, 0) ends where [0, 33) starts
+    PhysSpan:sn = raw snap_physical_span_120(0i64 - 33i64, 33i64, 150i64);
+    if ((sn.px_start != (0i64 - 41i64)) || ((sn.px_start + sn.px_len) != s0.px_start)) { pass 5i32; }
+
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 0i64) { exit 2i32; }
+    exit (raw nikos_proof_harness());
+};
+
+// Exit codes: nitpick-libs/PLAYBOOK.md section 3 (DriverLeak = 103 is this stack's own; the PLAYBOOK assigns none).
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
 };
 ```

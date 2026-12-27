@@ -1,0 +1,103 @@
+// Phase-0 Executable Seed & NIKOS Formal Soundness Harness for npkgui (shaglama/npkgui, Linux-only).
+mod:npkgui_seed;
+
+#[derive(Copy)]
+pub struct:FlexPairQ6 = {
+    int64:w0_q6;
+    int64:w1_q6;
+};
+
+#[derive(Copy)]
+pub struct:PhysSpan = {
+    int64:px_start;
+    int64:px_len;
+};
+
+// 1. Remainder-Conserving Q26.6 Flexbox Row Solver (w0_q6 + w1_q6 == avail_w_q6 whenever sum_grow > 0 and avail >= sum_base!).
+pub func:solve_flex_row_2_q6 = FlexPairQ6(int64:avail_w_q6, int64:base0_q6, int64:grow0, int64:base1_q6, int64:grow1) pure never fails {
+    int64:av = is (avail_w_q6 < 0i64) : 0i64 : (is (avail_w_q6 > 16777216i64) : 16777216i64 : avail_w_q6);
+    int64:b0 = is (base0_q6 < 0i64) : 0i64 : (is (base0_q6 > 8388608i64) : 8388608i64 : base0_q6);
+    int64:b1 = is (base1_q6 < 0i64) : 0i64 : (is (base1_q6 > 8388608i64) : 8388608i64 : base1_q6);
+    int64:g0 = is (grow0 < 0i64) : 0i64 : (is (grow0 > 1024i64) : 1024i64 : grow0);
+    int64:g1 = is (grow1 < 0i64) : 0i64 : (is (grow1 > 1024i64) : 1024i64 : grow1);
+    int64:sum_base = b0 + b1;
+    int64:sum_grow = g0 + g1;
+    if (av <= sum_base) {
+        pass FlexPairQ6{ w0_q6: b0, w1_q6: b1 };
+    }
+    if (sum_grow <= 0i64) {
+        pass FlexPairQ6{ w0_q6: b0, w1_q6: b1 };
+    }
+    int64:free_q6 = av - sum_base;
+    int64:add0 = (free_q6 * g0) / sum_grow;
+    int64:add1 = free_q6 - add0;
+    pass FlexPairQ6{ w0_q6: b0 + add0, w1_q6: b1 + add1 };
+};
+
+// 2. Two-Pass Scrollbar Hysteresis Resolver (eliminates infinite 1-frame layout oscillation when adding scrollbar wraps text!).
+// The full-width measurement decides alone, once: if content fits without a scrollbar none is opened, even though the narrower
+// wrap would overflow (re-testing after narrowing is what oscillates). The second pass only lays out again at the narrow width.
+pub func:resolve_scrollbar_visible = bool(int64:content_h_wide_q6, int64:viewport_h_q6) pure never fails {
+    pass (content_h_wide_q6 > viewport_h_q6);
+};
+
+// 3. Wayland `wp-fractional-scale-v1` (`scale_120`: 120=1.0x, 150=1.25x, 180=1.5x, 240=2.0x) Zero-Seam Physical Edge Snapper.
+// Snaps start and end edges independently so adjacent logical panels [0, L) and [L, 2L) share the EXACT integer physical boundary!
+pub func:snap_physical_span_120 = PhysSpan(int64:logical_start_px, int64:logical_len_px, int64:scale_120) pure never fails {
+    int64:sc = is (scale_120 < 60i64) : 60i64 : (is (scale_120 > 480i64) : 480i64 : scale_120);
+    // Negative starts are real (partly scrolled-off panels): keep them, and floor instead of truncating towards zero.
+    int64:ls = is (logical_start_px < (0i64 - 32768i64)) : (0i64 - 32768i64) : (is (logical_start_px > 32768i64) : 32768i64 : logical_start_px);
+    int64:ll = is (logical_len_px < 0i64) : 0i64 : (is (logical_len_px > 32768i64) : 32768i64 : logical_len_px);
+    int64:le = ls + ll;
+    int64:n0 = (ls * sc) + 60i64;
+    int64:n1 = (le * sc) + 60i64;
+    int64:p0 = is (n0 < 0i64) : (0i64 - ((119i64 - n0) / 120i64)) : (n0 / 120i64);
+    int64:p1 = is (n1 < 0i64) : (0i64 - ((119i64 - n1) / 120i64)) : (n1 / 120i64);
+    pass PhysSpan{ px_start: p0, px_len: is (p1 >= p0) : (p1 - p0) : 0i64 };
+};
+
+pub func:nikos_proof_harness = int32() never fails {
+    FlexPairQ6:fp = raw solve_flex_row_2_q6(64000i64, 6400i64, 1i64, 6400i64, 2i64);
+    if ((fp.w0_q6 + fp.w1_q6) != 64000i64) { pass 1i32; }
+
+    // Fits at full width: hidden (same rule as npkrender-gui's seed). Overflows at full width: shown
+    if (raw resolve_scrollbar_visible(40000i64, 40000i64)) { pass 2i32; }
+    if (!(raw resolve_scrollbar_visible(40001i64, 40000i64))) { pass 3i32; }
+
+    // At 1.25x (scale_120 = 150), adjacent [0, 33) and [33, 66) logical spans meet with 0-pixel seam!
+    PhysSpan:s0 = raw snap_physical_span_120(0i64, 33i64, 150i64);
+    PhysSpan:s1 = raw snap_physical_span_120(33i64, 33i64, 150i64);
+    if ((s0.px_start + s0.px_len) != s1.px_start) { pass 4i32; }
+    // Same rule across zero: [-33, 0) ends where [0, 33) starts
+    PhysSpan:sn = raw snap_physical_span_120(0i64 - 33i64, 33i64, 150i64);
+    if ((sn.px_start != (0i64 - 41i64)) || ((sn.px_start + sn.px_len) != s0.px_start)) { pass 5i32; }
+
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 0i64) { exit 2i32; }
+    exit (raw nikos_proof_harness());
+};
+
+// Exit codes: nitpick-libs/PLAYBOOK.md section 3 (DriverLeak = 103 is this stack's own; the PLAYBOOK assigns none).
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

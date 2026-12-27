@@ -1,0 +1,83 @@
+// Phase-0 Executable Seed & NIKOS Formal Soundness Harness for Wave-F1 Integration (npkbus + npksvg + npkshader -> npkgui).
+mod:npkf1_integration_seed;
+
+pub fixed uint32:THEME_ANVIL_DARK   = 1u32;
+pub fixed uint32:THEME_ANVIL_LIGHT  = 2u32;
+
+pub fixed uint8:SVG_PAINT_LITERAL       = 0u8;
+pub fixed uint8:SVG_PAINT_CURRENT_COLOR = 1u8;
+pub fixed uint8:SVG_PAINT_VAR_ACCENT    = 2u8;
+
+pub fixed int64:EXEC_VK_SPIRV_1_6   = 1i64;
+pub fixed int64:EXEC_FB_CPU_SIMD    = 2i64;
+pub fixed int64:EXEC_REJECT_NO_GPU  = 0i64;
+
+// 1. Maps XDG Desktop Portal `org.freedesktop.appearance` `color-scheme` (`1=dark, 2=light, 0/other=no-pref`) to `npkgui` ThemeId.
+pub func:map_portal_color_scheme = uint32(uint32:portal_u32, uint32:default_theme) pure never fails {
+    if (portal_u32 == 1u32) { pass 1u32; }
+    if (portal_u32 == 2u32) { pass 2u32; }
+    pass default_theme;
+};
+
+// 2. `O(1)` Runtime Recoloring of Pre-Compiled `npksvg` Vector Assets (`currentColor` & `var(--npk-accent)`) Without Re-Parsing XML!
+pub func:resolve_svg_paint_slot = uint32(uint8:slot_kind, uint32:literal_bgra, uint32:theme_fg_bgra, uint32:theme_accent_bgra) pure never fails {
+    if (slot_kind == 1u8) { pass theme_fg_bgra; }
+    if (slot_kind == 2u8) { pass theme_accent_bgra; }
+    pass literal_bgra;
+};
+
+// 3. Routes `npkshader` Custom Shaders Across `npkvulkan` and `npkrender-fb` Live Hot-Failover (`@gui_fragment` SIMD Fallback!).
+pub func:route_custom_shader_backend = int64(int64:active_render_backend, bool:has_cpu_simd_kernel) pure never fails {
+    if (active_render_backend == 1i64) {
+        pass 1i64;
+    }
+    if ((active_render_backend == 2i64) && has_cpu_simd_kernel) {
+        pass 2i64;
+    }
+    pass 0i64;
+};
+
+pub func:nikos_proof_harness = int32() never fails {
+    // 1. XDG Portal `color-scheme`: 1 -> Dark, 2 -> Light, unknown 99 -> fallback Dark (1)
+    if ((raw map_portal_color_scheme(1u32, 2u32)) != 1u32) { pass 1i32; }
+    if ((raw map_portal_color_scheme(2u32, 1u32)) != 2u32) { pass 2i32; }
+    if ((raw map_portal_color_scheme(99u32, 1u32)) != 1u32) { pass 3i32; }
+
+    // 2. SVG `currentColor` slot swaps dynamically when XDG Portal signals dark->light theme change
+    if ((raw resolve_svg_paint_slot(1u8, 100u32, 4294967295u32, 255u32)) != 4294967295u32) { pass 4i32; }
+    if ((raw resolve_svg_paint_slot(2u8, 100u32, 4294967295u32, 255u32)) != 255u32) { pass 5i32; }
+
+    // 3. `@gui_fragment` shader runs on SPIR-V (`1`) under Vulkan and seamlessly switches to CPU SIMD (`2`) on Framebuffer failover!
+    if ((raw route_custom_shader_backend(1i64, true)) != 1i64) { pass 6i32; }
+    if ((raw route_custom_shader_backend(2i64, true)) != 2i64) { pass 7i32; }
+    if ((raw route_custom_shader_backend(2i64, false)) != 0i64) { pass 8i32; }
+
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 0i64) { exit 2i32; }
+    exit (raw nikos_proof_harness());
+};
+
+// Exit codes: nitpick-libs/PLAYBOOK.md section 3 (DriverLeak = 103 is this stack's own; the PLAYBOOK assigns none).
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

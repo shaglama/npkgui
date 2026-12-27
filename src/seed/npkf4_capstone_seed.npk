@@ -1,0 +1,90 @@
+// Phase-0 Executable Seed & NIKOS Formal Soundness Harness for Wave-F4 Capstone (npktest-ui + nitpick-ide across all 17 Linux repos).
+mod:npkf4_capstone_seed;
+
+pub fixed int64:DAP_TRAP_NONE       = 0i64; // not a failsafe exit code
+pub fixed int64:DAP_TRAP_ARITHMETIC = 1i64; // IntOverflow(93), DivByZero(97), DivOverflow(98), ShiftRange(115)
+pub fixed int64:DAP_TRAP_BOUNDS     = 2i64; // OutOfBounds(94)
+pub fixed int64:DAP_TRAP_CONTRACT   = 3i64; // Unreachable(95), DecreasesViolated(108), LimitViolated(109), RequiresViolated(116), EnsuresViolated(117)
+pub fixed int64:DAP_TRAP_MEMORY_DRV = 4i64; // HeapBadRequest(91), HeapOom(92), WildLeak(96), DriverLeak(103), StackExhausted(106), MachineFault(107), StaleHandle(110)
+pub fixed int64:DAP_TRAP_OTHER      = 5i64; // wildcard arm(99): trapped, but the exit code does not say how
+
+// 1. Deterministic `FakeAsync` Virtual-Clock Stepper (`0` sleep() calls; advances UI animations, terminal watchdogs & A/V sync lockstep!).
+pub func:virtual_clock_advance_us = int64(int64:now_us, int64:delta_us) pure never fails {
+    int64:cur = is (now_us < 0i64) : 0i64 : (is (now_us > 86400000000i64) : 86400000000i64 : now_us);
+    int64:step = is (delta_us < 0i64) : 0i64 : (is (delta_us > 60000000i64) : 60000000i64 : delta_us);
+    pass (cur + step);
+};
+
+// 2. Nitpick `failsafe` Exit Status -> `nitpick-ide` DAP Exception Category Classifier.
+// The codes are the nitpick-libs PLAYBOOK section 3 convention, not a runtime guarantee: each program writes its own `failsafe`.
+// Use this only as a post-mortem hint; a live debugger breaks in `failsafe` and reads the `Error` value itself.
+pub func:classify_dap_failsafe_exit = int64(int32:exit_code) pure never fails {
+    if ((exit_code == 93i32) || (exit_code == 97i32) || (exit_code == 98i32) || (exit_code == 115i32)) {
+        pass 1i64;
+    }
+    if (exit_code == 94i32) {
+        pass 2i64;
+    }
+    if ((exit_code == 95i32) || (exit_code == 108i32) || (exit_code == 109i32) || (exit_code == 116i32) || (exit_code == 117i32)) {
+        pass 3i64;
+    }
+    if ((exit_code == 91i32) || (exit_code == 92i32) || (exit_code == 96i32) || (exit_code == 103i32) || (exit_code == 106i32) || (exit_code == 107i32) || (exit_code == 110i32)) {
+        pass 4i64;
+    }
+    if (exit_code == 99i32) {
+        pass 5i64;
+    }
+    pass 0i64;
+};
+
+// 3. Paired-Event UI Trace Shrinker Step (`proptest #671` 0-underflow safe; preserves MouseDown/MouseUp balance!).
+pub func:next_shrunk_pair_count = int64(int64:current_pairs) pure never fails {
+    if (current_pairs <= 1i64) { pass 0i64; }
+    int64:clamped = is (current_pairs > 1048576i64) : 1048576i64 : current_pairs;
+    pass (clamped / 2i64);
+};
+
+pub func:nikos_proof_harness = int32() never fails {
+    // 1. Virtual clock advances 16,667 us (60 Hz frame) deterministically without wall-clock jitter
+    if ((raw virtual_clock_advance_us(1000000i64, 16667i64)) != 1016667i64) { pass 1i32; }
+
+    // 2. Exit 93 (IntOverflow) -> Arithmetic(1); 94 (OutOfBounds) -> Bounds(2); 103 (DriverLeak) -> Memory/Drv(4); 108 (DecreasesViolated) and 99 (wildcard) stay distinct
+    if ((raw classify_dap_failsafe_exit(93i32)) != 1i64) { pass 2i32; }
+    if ((raw classify_dap_failsafe_exit(94i32)) != 2i64) { pass 3i32; }
+    if ((raw classify_dap_failsafe_exit(103i32)) != 4i64) { pass 4i32; }
+    if ((raw classify_dap_failsafe_exit(108i32)) != 3i64) { pass 7i32; }
+    if ((raw classify_dap_failsafe_exit(99i32)) != 5i64) { pass 8i32; }
+
+    // 3. Shrinking 1 pair yields 0 cleanly (no `max_size - 1` unsigned wrap per proptest #671!)
+    if ((raw next_shrunk_pair_count(1i64)) != 0i64) { pass 5i32; }
+    if ((raw next_shrunk_pair_count(100i64)) != 50i64) { pass 6i32; }
+
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 0i64) { exit 2i32; }
+    exit (raw nikos_proof_harness());
+};
+
+// Exit codes: nitpick-libs/PLAYBOOK.md section 3 (DriverLeak = 103 is this stack's own; the PLAYBOOK assigns none).
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

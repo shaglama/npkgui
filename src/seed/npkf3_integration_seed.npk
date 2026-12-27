@@ -1,0 +1,81 @@
+// Phase-0 Executable Seed & NIKOS Formal Soundness Harness for Wave-F3 Integration (npkaudio + npkvideo + npkterm + npkdocview -> npkgui).
+mod:npkf3_integration_seed;
+
+pub fixed int64:VIDEO_PATH_VK_YCBCR_ZERO_COPY = 1i64;
+pub fixed int64:VIDEO_PATH_FB_SIMD_NV12_BLIT  = 2i64;
+pub fixed int64:VIDEO_PATH_UNAVAILABLE        = 0i64;
+
+// 1. Drift-Free Hardware Audio Master Clock (`npkaudio` -> `npkvideo` PTS in microseconds).
+// `audible_frames = max(0, written_frames - hardware_delay_frames)`; `pts_us = (audible_frames * 1,000,000) / sample_rate_hz`.
+pub func:audio_master_clock_us = int64(int64:written_frames, int64:hw_delay_frames, int64:rate_hz) pure never fails {
+    if (rate_hz < 8000i64) { pass 0i64; }
+    int64:sr = is (rate_hz > 384000i64) : 384000i64 : rate_hz;
+    int64:wf = is (written_frames < 0i64) : 0i64 : (is (written_frames > 34560000000i64) : 34560000000i64 : written_frames);
+    int64:df = is (hw_delay_frames < 0i64) : 0i64 : (is (hw_delay_frames > wf) : wf : hw_delay_frames);
+    int64:audible = wf - df;
+    int64:whole_sec = audible / sr;
+    int64:rem_frames = audible % sr;
+    pass ((whole_sec * 1000000i64) + ((rem_frames * 1000000i64) / sr));
+};
+
+// 2. `npkterm` `OSC 133` Diagnostic Click -> `CodeEditorAnvil` / `npkdocview` Safe 0-Based Line Resolver.
+pub func:resolve_diag_target_line = int64(int64:one_based_line, int64:doc_total_lines) pure never fails {
+    if (doc_total_lines <= 1i64) { pass 0i64; }
+    int64:max_idx = (is (doc_total_lines > 100000000i64) : 100000000i64 : doc_total_lines) - 1i64;
+    if (one_based_line <= 1i64) { pass 0i64; }
+    int64:zero_idx = one_based_line - 1i64;
+    pass (is (zero_idx > max_idx) : max_idx : zero_idx);
+};
+
+// 3. `npkvideo` -> `npkrender-gui` `ExternalSurface` Live Failover Router (`VkSamplerYcbcrConversion` -> `npkrender-fb` SIMD `NV12`).
+pub func:route_video_present_path = int64(int64:active_render_backend, bool:vk_ycbcr_ready, bool:cpu_nv12_mapped) pure never fails {
+    if ((active_render_backend == 1i64) && vk_ycbcr_ready) {
+        pass 1i64;
+    }
+    if (cpu_nv12_mapped) {
+        pass 2i64;
+    }
+    pass 0i64;
+};
+
+pub func:nikos_proof_harness = int32() never fails {
+    // 1. At 48,000 Hz, 96,960 written frames minus 960 buffered frames = 96,000 audible frames = exact 2,000,000 us (2.0 s)
+    if ((raw audio_master_clock_us(96960i64, 960i64, 48000i64)) != 2000000i64) { pass 1i32; }
+
+    // 2. Clicked `npkc` diagnostic `foo.npk:94:28` in 500-line file -> 0-based line 93; OOB line 9999 -> clamped to 499
+    if ((raw resolve_diag_target_line(94i64, 500i64)) != 93i64) { pass 2i32; }
+    if ((raw resolve_diag_target_line(9999i64, 500i64)) != 499i64) { pass 3i32; }
+
+    // 3. Video routes to Vulkan YCbCr (`1`) normally, and seamlessly degrades to FB SIMD NV12 (`2`) when Vulkan fails over (`backend=2`)!
+    if ((raw route_video_present_path(1i64, true, true)) != 1i64) { pass 4i32; }
+    if ((raw route_video_present_path(2i64, false, true)) != 2i64) { pass 5i32; }
+
+    pass 0i32;
+};
+
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 0i64) { exit 2i32; }
+    exit (raw nikos_proof_harness());
+};
+
+// Exit codes: nitpick-libs/PLAYBOOK.md section 3 (DriverLeak = 103 is this stack's own; the PLAYBOOK assigns none).
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};
