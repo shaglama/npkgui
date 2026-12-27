@@ -5,7 +5,7 @@ Date: 2026-12-27
 
 - **Upstream Repository**: `https://github.com/shaglama/npkgui` (skeleton commit `80aed381ba3041943b40c06ec264bff1e59d4cfc`)
 - **Ecosystem Build Tier**: `Tier 3` (Linux-only)
-- **Scope**: `114` Work Packages | `52` Frozen Interface Ports | `100` Acceptance Gates
+- **Scope**: `113` Work Packages | `51` Frozen Interface Ports | `104` Acceptance Gates
 
 ## Included Blueprints
 - `research/NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md`
@@ -19,7 +19,7 @@ Date: 2026-12-27
 Each seed compiles with `npkc --extra-picky=no-wildx`, links and exits `0` at `-O0` and `-O2`. A NIKOS pass covers the calls the seed's harness makes with its fixed arguments; it does not cover every input or Nitpick's own traps (`IntOverflow`, `ShiftRange`, ...). See the header of `scripts/verify_seed.sh`.
 
 - `src/seed/npkgui_seed.npk`: NIKOS `0` errors, `0` warnings (`126` checks: `76` `Ok`, `50` `Unreachable`)
-- `src/seed/npkgui_font_seed.npk`: NIKOS `0` errors, `0` warnings (`89` checks: `47` `Ok`, `42` `Unreachable`)
+- `src/seed/npkgui_font_seed.npk`: NIKOS `0` errors, `0` warnings (`200` checks: `116` `Ok`, `84` `Unreachable`). Rewritten in the third review pass: it now states the Phase-1 line-layout contracts; the glyph rasterizer contracts it used to hold are in `npkrender-gui/src/seed/npkrender_glyph_seed.npk`.
 - `src/seed/npkf1_integration_seed.npk`: NIKOS `0` errors, `0` warnings (`8` checks: `8` `Ok`, `0` `Unreachable`)
 - `src/seed/npkf3_integration_seed.npk`: NIKOS `0` errors, `0` warnings (`32` checks: `24` `Ok`, `8` `Unreachable`)
 - `src/seed/npkf4_capstone_seed.npk`: NIKOS `0` errors, `0` warnings (`12` checks: `11` `Ok`, `1` `Unreachable`)

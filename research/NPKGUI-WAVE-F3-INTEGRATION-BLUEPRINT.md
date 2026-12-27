@@ -13,26 +13,26 @@ With the creation of **`shaglama/npkaudio`**, **`shaglama/npkvideo`**, **`shagla
 
 | # | Repository (`shaglama/*`) | Skeleton Commit SHA | Blueprint Filename | WPs | Ports | Gates | Primary Linux Role |
 | :---: | :--- | :---: | :--- | :---: | :---: | :---: | :--- |
-| 1 | `npkcompress` | `e934f11` | `NPKCOMPRESS-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Pure-Nitpick DEFLATE/zlib, Zstd, LZ4, Brotli (`npkterm` scrollback & `npkvideo` QOI-LZ4!) |
-| 2 | `npkimg` | `91ed846` | `NPKIMG-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Hardened PNG, JPEG (Loeffler IDCT), WebP, QOI (`npkterm` Kitty Gfx & `npkdocview`!) |
-| 3 | `npktext-bidi` | `389a115` | `NPKTEXT-BIDI-MASTER-BLUEPRINT.md` | `18` | `9` | `18` | Unicode UAX #9 BiDi + `HL4` `CVE-2021-42574` Trojan-Source defense |
-| 4 | `npktext-shape` | `c7bd6c3` | `NPKTEXT-SHAPE-MASTER-BLUEPRINT.md` | `32` | `14` | `24` | OpenType GSUB/GPOS/var shaper + `'math'`/`'ssty'`/`'flac'`/`'dtls'` shaping |
-| — | *(Cross-Repo Fonts)* | — | `NPKGUI-FONTS-RENDERING-AND-INTEGRATION-BLUEPRINT.md` | `24` | `10` | `20` | Linux font discovery, fallback chains, Slug GPU curves & stem-darkened subpixel strips |
-| 5 | `npkvulkan` | `8c9b515` | `NPKVULKAN-MASTER-BLUEPRINT.md` | `32` | `12` | `26` | `D-149` `NPKDRV03` out-of-process Vulkan 1.4/1.3 + `VK_KHR_video_decode_queue` + `YCbCr` |
+| 1 | `npkcompress` | `e934f11` | `NPKCOMPRESS-MASTER-BLUEPRINT.md` | `26` | `11` | `24` | Pure-Nitpick DEFLATE/zlib, Zstd, LZ4, Brotli (`npkterm` scrollback & `npkvideo` QOI-LZ4!) |
+| 2 | `npkimg` | `91ed846` | `NPKIMG-MASTER-BLUEPRINT.md` | `28` | `12` | `24` | Hardened PNG, JPEG (Loeffler IDCT), WebP, QOI (`npkterm` Kitty Gfx & `npkdocview`!) |
+| 3 | `npktext-bidi` | `389a115` | `NPKTEXT-BIDI-MASTER-BLUEPRINT.md` | `18` | `9` | `19` | Unicode UAX #9 BiDi + `HL4` `CVE-2021-42574` Trojan-Source defense |
+| 4 | `npktext-shape` | `c7bd6c3` | `NPKTEXT-SHAPE-MASTER-BLUEPRINT.md` | `32` | `15` | `26` | OpenType GSUB/GPOS/var shaper + `'math'`/`'ssty'`/`'flac'`/`'dtls'` shaping |
+| — | *(Cross-Repo Fonts)* | — | `NPKGUI-FONTS-RENDERING-AND-INTEGRATION-BLUEPRINT.md` | `18` | `6` | `17` | Linux font discovery, fallback chains, Slug GPU curves & stem-darkened subpixel strips |
+| 5 | `npkvulkan` | `8c9b515` | `NPKVULKAN-MASTER-BLUEPRINT.md` | `33` | `12` | `26` | `D-149` `NPKDRV03` out-of-process Vulkan 1.4/1.3 + `VK_KHR_video_decode_queue` + `YCbCr` |
 | 6 | `npkrender-fb` | `c6fadab` | `NPKRENDER-FB-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Zero-GPU SIMD tile rasterizer (`X11 SHM`, `Wayland wl_shm`, `DRM dumb-buffer` failover) |
-| 7 | `npkrender-gui` | `c3dab1e` | `NPKRENDER-GUI-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Unified scene-graph, `ExternalSurface`, and live `Vulkan -> Framebuffer` failover router |
+| 7 | `npkrender-gui` | `c3dab1e` | `NPKRENDER-GUI-MASTER-BLUEPRINT.md` | `36` | `12` | `30` | Unified scene-graph, `ExternalSurface`, and live `Vulkan -> Framebuffer` failover router |
 | — | *(Cross-Repo Render)* | — | `NPKRENDER-INTEGRATION-BLUEPRINT.md` (in `npkrender-gui/research/`) | `20` | `10` | `20` | Zero-copy `DMA-BUF` / `nbridge::Shm` frame pacing & GPU-crash recovery contract |
-| 8 | `npkgui` | `80aed38` | `NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md` | `36` | `14` | `26` | Retained/reactive `Anvil` toolkit, Linux X11/Wayland/DRM host, `CodeEditorAnvil` |
-| 9 | `npkbus` | `b0e6b5c` | `NPKBUS-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Zero-C `epoll` D-Bus v0.43, AT-SPI2 accessibility, XDG Portals, `logind` |
+| 8 | `npkgui` | `80aed38` | `NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md` | `41` | `17` | `33` | Retained/reactive `Anvil` toolkit, Linux X11/Wayland/DRM host, `CodeEditorAnvil` |
+| 9 | `npkbus` | `b0e6b5c` | `NPKBUS-MASTER-BLUEPRINT.md` | `29` | `13` | `23` | Zero-C `epoll` D-Bus v0.43, AT-SPI2 accessibility, XDG Portals, `logind` |
 | 10 | `npksvg` | `2afffbb` | `NPKSVG-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Zero-DTD SVG2 vector icon & illustration engine (`currentColor` theme slots) |
-| 11 | `npkshader` | `d73e5f1` | `NPKSHADER-MASTER-BLUEPRINT.md` | `32` | `13` | `24` | AOT `NpkSL`/WGSL -> SPIR-V 1.6 + `@gui_fragment` `Q16.16` SIMD CPU failover kernels |
+| 11 | `npkshader` | `d73e5f1` | `NPKSHADER-MASTER-BLUEPRINT.md` | `34` | `13` | `27` | AOT `NpkSL`/WGSL -> SPIR-V 1.6 + `@gui_fragment` `Q16.16` SIMD CPU failover kernels |
 | — | *(Wave `F1` Integration)* | — | `NPKGUI-WAVE-F1-INTEGRATION-BLUEPRINT.md` | `18` | `9` | `18` | Unites `npkbus` + `npksvg` + `npkshader` into `npkgui` (`374` WPs cumulative) |
-| 12 | **`npkaudio`** | `ee13f39` | **`NPKAUDIO-MASTER-BLUEPRINT.md`** | **`28`** | **`12`** | **`22`** | `D-149` PipeWire `Shm` + zero-C Linux ALSA `ioctl`, `Q2.30`/SIMD DSP, WAV/FLAC/Opus |
-| 13 | **`npkvideo`** | `bcd6a8d` | **`NPKVIDEO-MASTER-BLUEPRINT.md`** | **`30`** | **`12`** | **`24`** | MP4/Matroska + SPS/OBU/DPB quarantine, Vulkan Video + V4L2 `EXPBUF` + SIMD `NV12` |
-| 14 | **`npkterm`** | `35ef4e3` | **`NPKTERM-MASTER-BLUEPRINT.md`** | **`26`** | **`11`** | **`22`** | Linux `TIOCGPTPEER` + `pidfd_open` PTY, 14-state VT/Kitty firewall, LZ4 scrollback, `OSC 133` |
-| 15 | **`npkdocview`** | `44b2d8c` | **`NPKDOCVIEW-MASTER-BLUEPRINT.md`** | **`28`** | **`12`** | **`22`** | `O(N)` CommonMark/GFM, `Q26.6` OpenType `MATH`, Sugiyama-BK Proof-DAGs, `1M`-pt `LTTB`/`M4` |
+| 12 | **`npkaudio`** | `ee13f39` | **`NPKAUDIO-MASTER-BLUEPRINT.md`** | **`31`** | **`13`** | **`23`** | `D-149` PipeWire `Shm` + zero-C Linux ALSA `ioctl`, `Q2.30`/SIMD DSP, WAV/FLAC/Opus |
+| 13 | **`npkvideo`** | `bcd6a8d` | **`NPKVIDEO-MASTER-BLUEPRINT.md`** | **`35`** | **`12`** | **`27`** | MP4/Matroska + SPS/OBU/DPB quarantine, Vulkan Video + V4L2 `EXPBUF` + SIMD `NV12` |
+| 14 | **`npkterm`** | `35ef4e3` | **`NPKTERM-MASTER-BLUEPRINT.md`** | **`28`** | **`11`** | **`24`** | Linux `TIOCGPTPEER` + `pidfd_open` PTY, 14-state VT/Kitty firewall, LZ4 scrollback, `OSC 133` |
+| 15 | **`npkdocview`** | `44b2d8c` | **`NPKDOCVIEW-MASTER-BLUEPRINT.md`** | **`29`** | **`13`** | **`24`** | `O(N)` CommonMark/GFM, `Q26.6` OpenType `MATH`, Sugiyama-BK Proof-DAGs, `1M`-pt `LTTB`/`M4` |
 | — | *(Wave `F3` Integration)* | — | **`NPKGUI-WAVE-F3-INTEGRATION-BLUEPRINT.md`** | **`18`** | **`9`** | **`18`** | **This blueprint: unites Multimedia, Terminal & Rich-Doc/Proof Workbench on Linux!** |
-| **Total** | **15 Live Linux Repos** | — | **19 Master Blueprints in Drive `RESEARCH`** | **`504`** | **`216`** | **`416`** | **`100% --extra-picky=no-wildx` + `19/19` Live NIKOS `SAFE` Phase-0 Seeds** |
+| **Total** | **15 Live Linux Repos** | — | **19 Master Blueprints in Drive `RESEARCH`** | **`526`** | **`219`** | **`447`** | **`100% --extra-picky=no-wildx` + `20` Live NIKOS `SAFE` Phase-0 Seeds** |
 
 ## 2. Acyclic 15-Repository Linux Dependency DAG & Unified `epoll` Super-Loop
 
@@ -129,7 +129,7 @@ A WP writes only the files its row names (paths are in `npkgui`), plus a unit te
 | **`WP-F3I-15`** | `F3-M4` | Unified `npkbus` AT-SPI2 Accessibility Tree (`PORT-F3I-08`) | `src/f3_bridge/a11y_f3_atspi_tree.npk` | End-to-end `Orca` keyboard & screen-reader traversal across Editor, Terminal, Math DocView, Proof-DAG & Video captions | `WP-F3I-04`, `WP-F3I-06`, `WP-F3I-11` | `AT-F3I-16` |
 | **`WP-F3I-16`** | `F3-M4` | Turnkey 4-Pane `npkworkbench-demo` & Simultaneous Dual-Daemon Chaos Test (`PORT-F3I-09`) | `src/f3_bridge/workbench_shell_f3.npk`, `tests/f3/test_dual_daemon_chaos.npk` | Kills **both** `npkvk_drv` and `npkpw_drv` during active 4-pane video+audio+terminal-build+Proof-DAG session (`0` crash!) | `WP-F3I-01..15` | `AT-F3I-05`, `AT-F3I-17` |
 | **`WP-F3I-17`** | `F3-M4` | Cross-Repo NIKOS & `npkprove` Formal Contract Verification Suite | `scripts/verify_f3_nikos.sh` | `SROA -> ikos-pp -> ikos-analyzer` `SAFE` gate across `npkf3_integration_seed.npk` and all 9 `f3_bridge` ports | `WP-F3I-16` | `AT-F3I-18` |
-| **`WP-F3I-18`** | `F3-M4` | Master 15-Repository Headless Linux CI Runner & Wave `F4` Handoff Guide | `scripts/run_all_15_repos_linux_ci.sh`, `roadmap/WAVE-F4-HANDOFF.md` | Single-command `run_all_15_repos_linux_ci.sh` verifying all `416` ecosystem gates in a clean Linux container | `WP-F3I-17` | `AT-F3I-18` |
+| **`WP-F3I-18`** | `F3-M4` | Master 15-Repository Headless Linux CI Runner & Wave `F4` Handoff Guide | `scripts/run_all_15_repos_linux_ci.sh`, `roadmap/WAVE-F4-HANDOFF.md` | Single-command `run_all_15_repos_linux_ci.sh` verifying all `447` ecosystem gates in a clean Linux container | `WP-F3I-17` | `AT-F3I-18` |
 
 ## 5. Verbatim Live-Verified Phase-0 Seed (`src/seed/npkf3_integration_seed.npk`)
 
@@ -242,7 +242,7 @@ func:failsafe = int32(Error:e) {
 
 ## 7. Remaining Ecosystem Roadmap Status (Linux-First Alignment)
 
-- **Completed & Blueprinted (`15` Live Linux Repositories, `19` Master Blueprints, `504` WPs, `216` Ports, `416` Gates)**:
+- **Completed & Blueprinted (`15` Live Linux Repositories, `19` Master Blueprints, `526` WPs, `219` Ports, `447` Gates)**:
   - **Foundation & Text/Render Core**: `npkcompress`, `npkimg`, `npktext-bidi`, `npktext-shape`, `npkvulkan`, `npkrender-fb`, `npkrender-gui`, `npkgui`.
   - **Wave `F1` (Linux Desktop Services, Vector Assets & Safe Shader Toolchain)**: `npkbus`, `npksvg`, `npkshader`.
   - **Wave `F3` (Linux Multimedia, Hardened Terminal & Rich Math/Proof/Chart Workbench)**: `npkaudio`, `npkvideo`, `npkterm`, `npkdocview`.

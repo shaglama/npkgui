@@ -11,42 +11,53 @@ Mandate: `safety > correctness > performance > all else` (`100% --extra-picky=no
 
 With the creation of **`shaglama/npkbus`** (`b0e6b5c`), **`shaglama/npksvg`** (`2afffbb`), and **`shaglama/npkshader`** (`d73e5f1`), every single pure-Nitpick (`100% --extra-picky=no-wildx`, zero-C) library required for a complete, accessible, theme-reactive, hardware-accelerated Linux & embedded desktop application platform—and **`nitpick-ide` (Anvil)**—now exists as a dedicated repository with frozen contracts!
 
-Across all **11 live GitHub repositories** and **14 standalone master blueprints** in `RESEARCH`, the full stack totals **`374` granular Work Packages, `160` frozen Ports, and `308` machine-checkable Acceptance Gates**:
+Across all **11 live GitHub repositories** and **14 standalone master blueprints** in `RESEARCH`, the full stack totals **`385` granular Work Packages, `161` frozen Ports, and `331` machine-checkable Acceptance Gates**:
 
 | Wave / Tier | GitHub Repository (skeleton commit) | Master Blueprint in `RESEARCH` | WPs | Ports | Gates | Primary Cross-Repo Role |
 | :--- | :--- | :--- | :-: | :---: | :---: | :--- |
-| **Core T1–T2** | `npkcompress` (`e934f11`), `npktext-bidi` (`389a115`), `npkimg` (`91ed846`), `npktext-shape` (`c7bd6c3`) | 4 Foundation Blueprints + `NPKGUI-FONTS-*` (`24` WPs) | `128` | `56` | `106` | Compression (`zlib`/`Brotli`/`Zstd`/`LZ4`/`gzip`), UAX #9/`HL4` BiDi, images/LUTs/atlases, OpenType shaping & `COLRv1`. |
-| **Core T3–T4** | `npkvulkan` (`8c9b515`), `npkrender-fb` (`c6fadab`), `npkrender-gui` (`c3dab1e`) | 3 Render Blueprints + `NPKRENDER-INTEGRATION-*` (`20` WPs) | `106` | `45` | `90` | Supervised `NPKDRV03` Vulkan 1.4, zero-C DRM/KMS & SIMD tile framebuffer, unified `SceneIR` & `< 1`-frame hot failover. |
-| **Core T5** | `npkgui` (`80aed38`, Phase 2 Toolkit) | `NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md` | `36` | `14` | `26` | Pure-wire Wayland/X11/KMS `epoll` host, `EntityArena`, `Q26.6` Flexbox/Grid, `1M`-line `CodeEditorAnvil`, `AccessTree`. |
-| **Wave `F1-A`** | `shaglama/npkbus` (`b0e6b5c`) | `NPKBUS-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Pure-wire D-Bus v0.43 + `SCM_RIGHTS`: **AT-SPI2** screen readers, **XDG Desktop Portals** (`Settings`, `FileChooser`), **`logind`** rootless KMS! |
+| **Core T1–T2** | `npkcompress` (`e934f11`), `npktext-bidi` (`389a115`), `npkimg` (`91ed846`), `npktext-shape` (`c7bd6c3`) | 4 Foundation Blueprints + `NPKGUI-FONTS-*` (`18` WPs) | `122` | `53` | `110` | Compression (`zlib`/`Brotli`/`Zstd`/`LZ4`/`gzip`), UAX #9/`HL4` BiDi, images/LUTs/atlases, OpenType shaping & `COLRv1`. |
+| **Core T3–T4** | `npkvulkan` (`8c9b515`), `npkrender-fb` (`c6fadab`), `npkrender-gui` (`c3dab1e`) | 3 Render Blueprints + `NPKRENDER-INTEGRATION-*` (`20` WPs) | `115` | `45` | `98` | Supervised `NPKDRV03` Vulkan 1.4, zero-C DRM/KMS & SIMD tile framebuffer, unified `SceneIR` & `< 1`-frame hot failover. |
+| **Core T5** | `npkgui` (`80aed38`, Phase 2 Toolkit) | `NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md` | `41` | `17` | `33` | Pure-wire Wayland/X11/KMS `epoll` host, `EntityArena`, `Q26.6` Flexbox/Grid, `1M`-line `CodeEditorAnvil`, `AccessTree`. |
+| **Wave `F1-A`** | `shaglama/npkbus` (`b0e6b5c`) | `NPKBUS-MASTER-BLUEPRINT.md` | `29` | `13` | `23` | Pure-wire D-Bus v0.43 + `SCM_RIGHTS`: **AT-SPI2** screen readers, **XDG Desktop Portals** (`Settings`, `FileChooser`), **`logind`** rootless KMS! |
 | **Wave `F1-B`** | `shaglama/npksvg` (`2afffbb`) | `NPKSVG-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Bomb-immune SVG 2 / `.svgz` compiler, stroke expander, **`O(1)` `currentColor`/`var(--*)` theme slots** -> Slug 2026 & `4xN` strips. |
-| **Wave `F1-C`** | `shaglama/npkshader` (`d73e5f1`) | `NPKSHADER-MASTER-BLUEPRINT.md` | `32` | `13` | `24` | AOT `NpkSL`/WGSL compiler -> SPIR-V 1.6, MSL, HLSL, `.npk` reflection structs, & **`@gui_fragment` `Q16.16` `simd<int32,4>` CPU failover**! |
+| **Wave `F1-C`** | `shaglama/npkshader` (`d73e5f1`) | `NPKSHADER-MASTER-BLUEPRINT.md` | `34` | `13` | `27` | AOT `NpkSL`/WGSL compiler -> SPIR-V 1.6, MSL, HLSL, `.npk` reflection structs, & **`@gui_fragment` `Q16.16` `simd<int32,4>` CPU failover**! |
 | **Wave `F1-INT`** | *11-Repo Wave-F1 Integration* | **This Document** | `18` | `9` | `18` | End-to-end wiring (`F1-M1..M4`) of `npkbus`, `npksvg`, and `npkshader` into `npkgui`, `npkrender-gui`, `npkvulkan`, & `npkrender-fb`! |
-| **GRAND TOTAL** | **11 Live GitHub Repositories** | **14 Blueprints in `RESEARCH`** | **`374`** | **`160`** | **`308`** | **Complete verified pure-Nitpick v1.1 GUI, Vector, Shader & Desktop OS Stack** |
+| **GRAND TOTAL** | **11 Live GitHub Repositories** | **14 Blueprints in `RESEARCH`** | **`385`** | **`161`** | **`331`** | **Complete verified pure-Nitpick v1.1 GUI, Vector, Shader & Desktop OS Stack** |
 
 ---
 
 ## 2. Four End-to-End Wave `F1` Cross-Repository Integration Loops
 
+Where this code lives and how it attaches. Every path in this document that starts with `integration_f1/` is a directory of the `npkgui` repository, and the bridges in it are compiled into the `npkgui` library. The toolkit core never imports them. It calls the hook traits of `PORT-TK-15` (`DesktopServices`, `AccessSink`, `SeatDevices`, `IconSource`), and each bridge here is an implementation that the application installs with `app_install_hooks`:
+
+| Hook (`PORT-TK-15`) | Implemented here by | Over |
+| :--- | :--- | :--- |
+| `DesktopServices` | `bridges/portal_theme_dialog_adapter.npk` (`WP-F1I-10`) | `npkbus::PortalClient` |
+| `AccessSink` | `bridges/epoll_bus_a11y_adapter.npk` (`WP-F1I-09`) | `npkbus::Atspi2Bridge` |
+| `SeatDevices` | `bridges/logind_kms_evdev_boot.npk` (`WP-F1I-12`) | `npkbus::LogindSession` |
+| `IconSource` | `bridges/svg_asset_icon_widget.npk` (`WP-F1I-06`) | `npksvg` + `AssetLedger` |
+
+So no toolkit work package waits for a wave-F1 work package, the toolkit's gates run with the null hooks (`AT-TK-29`), and every bridge can be tested against a recording toolkit. When a service is absent at run time (no session bus, no portal, no accessibility bus, no `logind`), the bridge reports `Unavailable` and the null behaviour applies: fixed theme defaults, the built-in file chooser, no accessibility export, devices opened directly.
+
 ### 2.1 Loop 1 — Live OS Appearance -> `npkgui` Theme -> `O(1)` `npksvg` + `COLRv1` + `npkshader` Recolor
 
 1. The user toggles system dark/light mode or accent color in GNOME, KDE Plasma, or COSMIC.
 2. **`npkbus::PortalClient` (`PORT-BUS-10`)** receives `org.freedesktop.portal.Settings::SettingChanged("org.freedesktop.appearance", "color-scheme" | "accent-color", val)` on the `epoll`-multiplexed session bus fd (`0` polling threads!).
-3. **`npkgui::Application` (`PORT-TK-14`)** maps `portal_u32` via `map_portal_color_scheme` (`1 -> AnvilDark`, `2 -> AnvilLight`) and updates `ThemeTokens` (`PORT-TK-10`).
+3. The `DesktopServices` implementation reports the change, and **`npkgui::Application` (`PORT-TK-14`)** maps `portal_u32` via `map_portal_color_scheme` (`1 -> AnvilDark`, `2 -> AnvilLight`) and updates `ThemeTokens` (`PORT-TK-10`).
 4. **Zero-Re-Parse Visual Cascade (`< 0.3 ms` total!)**:
    - All **`npksvg`** toolbar/file-tree icons (`CompiledSvgAsset` in `npkrender-gui::AssetLedger`) resolve `SvgPaintSlot::CurrentColor` (`1`) and the accent `ThemeVar` (`2`) from the `ThemeSlotPalette` bound by `emit_compiled_svg_to_scene` (`PORT-SVG-10`), the rule `resolve_svg_paint_slot` (`f1_bridge_types.npk`) states, in `O(1)`—**zero XML parsing, zero stroke re-expansion**!
-   - All **`npktext-shape` `COLRv1`** `0xFFFF` foreground glyphs update their shader/compositor foreground uniform (`0` glyph re-shaping!).
+   - **`COLRv1`** glyphs whose layers use only the `0xFFFF` foreground entry are coverage masks tinted at draw time, so they recolour with no upload; a glyph that mixes the foreground with palette colours is rasterized once more under the new colour. Nothing is re-shaped or laid out again.
    - All **`npkshader` `@gui_fragment`** custom widgets receive the updated `ThemeUniforms` struct generated by `emit_npk_reflection.npk` (`PORT-SHD-09`)!
 
 ### 2.2 Loop 2 — Incremental `npkgui` `AccessTree` -> `npkbus` AT-SPI2 -> Orca Screen Reader & Assistive Actions
 
 1. After each `Layout -> Prepaint -> Paint` tick where at least one widget changed focus, text selection, bounds, or checked state, `npkgui::diff_access_tree` (`PORT-TK-09`) produces a compact `AccessTreeUpdate`.
-2. **`npkbus::Atspi2Bridge` (`PORT-BUS-09`)** translates new/removed nodes into `org.a11y.atspi.Cache::AddAccessible` / `RemoveAccessible` and changed states/caret offsets into `org.a11y.atspi.Event.Object` (`StateChanged`, `TextCaretMoved`, `BoundsChanged`) signals over the private `$XDG_RUNTIME_DIR` accessibility bus.
+2. The update goes to the installed `AccessSink`. Its wave-F1 implementation, over **`npkbus::Atspi2Bridge` (`PORT-BUS-09`)**, translates new/removed nodes into `org.a11y.atspi.Cache::AddAccessible` / `RemoveAccessible` and changed states/caret offsets into `org.a11y.atspi.Event.Object` (`StateChanged`, `TextCaretMoved`, `BoundsChanged`) signals over the private `$XDG_RUNTIME_DIR` accessibility bus.
 3. Conversely, when Orca or a switch-access tool invokes `org.a11y.atspi.Action::DoAction(0)` or `Component::GrabFocus()`, `npkbus` enqueues `DesktopBusEvent::A11yActionInvoked(node_id, action)` directly into `npkgui`'s `EventReactor`!
 
 ### 2.3 Loop 3 — Rootless Bare-Metal Fullscreen KMS Console (`npkbus` `logind` -> `npkrender-fb` + `npkgui`)
 
-1. On a Wayland-free / X11-free Linux workstation or embedded appliance, `npkgui`'s `kms_evdev_host.npk` (`PORT-TK-03`) calls **`npkbus::LogindSession` (`PORT-BUS-11`)**: `TakeControl(false)` -> `TakeDevice(226, N)` (`/dev/dri/cardN`) and `TakeDevice(13, M)` (`/dev/input/event*`). Take each major and minor from the node's `st_rdev`: `/dev/input/eventN` is minor `64 + N` for `N < 32` and dynamic above that, and the display card is not always `card0`.
+1. On a Wayland-free / X11-free Linux workstation or embedded appliance, `npkgui`'s `kms_evdev_host.npk` (`PORT-TK-03`) asks its `SeatDevices` hook for its devices; the wave-F1 implementation calls **`npkbus::LogindSession` (`PORT-BUS-11`)**: `TakeControl(false)` -> `TakeDevice(226, N)` (`/dev/dri/cardN`) and `TakeDevice(13, M)` (`/dev/input/event*`). Take each major and minor from the node's `st_rdev`: `/dev/input/eventN` is minor `64 + N` for `N < 32` and dynamic above that, and the display card is not always `card0`.
 2. `npkbus` receives the privileged kernel descriptors via `SCM_RIGHTS` and hands the DRM fd directly to **`npkrender-fb::DrmKmsTarget` (`PORT-FB-10`)** through the pre-opened-fd constructor `fb_open_drm_kms_from_fd` of `linux_drm_atomic_flip.npk` (`WP-FB-15`).
 3. `TakeControl` puts the VT keyboard in `K_OFF`, so the kernel no longer acts on `Ctrl+Alt+F2`: `kms_evdev_host` recognises the chord and calls `org.freedesktop.login1.Seat.SwitchTo(2)` (`logind_switch_to`, `PORT-BUS-11`). `systemd-logind` then sends `PauseDevice(226, N, "pause")`; `npkbus` triggers `npkrender-fb` to suspend atomic page flips and immediately replies `PauseDeviceComplete(226, N)`, resuming scanout cleanly on `ResumeDevice`!
 
@@ -88,7 +99,7 @@ The `Depends On` column lists integration WPs only: a WP also needs the WPs that
 
 | WP ID | Track | Exclusive Writable File Path(s) | Exact Integration Deliverable & Invariants | Depends On | Gate(s) |
 | :--- | :---: | :--- | :--- | :--- | :--- |
-| **`WP-F1I-01`** | **Phase 0** | `integration_f1/workspace_11repo.toml`, `scripts/build_11repo_stack.sh` | Reproducible 11-repository DAG builder (`npkshaderc` & `npksvgc` host tools built first -> AOT compile `.npksl` & `.svg` -> compile full `npkgui` stack under `--extra-picky=no-wildx`). | — | `AT-F1I-01`, `AT-F1I-02` |
+| **`WP-F1I-01`** | **Phase 0** | `integration_f1/workspace_11repo.toml`, `scripts/build_11repo_stack.sh` | Reproducible 11-repository DAG builder (`npkshaderc` & `npksvgc` host tools built first -> AOT compile `.npksl` & `.svg` -> compile full `npkgui` stack under `--extra-picky=no-wildx`). The script supplies the 11-repository order to `scripts/build.sh` (Phase-1 `WP-00`), which holds the only copy of the compile and link steps; it does not repeat them. | — | `AT-F1I-01`, `AT-F1I-02` |
 | **`WP-F1I-02`** | **Phase 0** | `integration_f1/contracts/f1_bridge_types.npk` | `CustomGuiShaderDesc`, `CompiledIconPackRef`, `PortalDialogFuture`, `map_portal_color_scheme`, `resolve_svg_paint_slot`, `route_custom_shader_backend`. | `WP-F1I-01` | `AT-F1I-03` |
 | **`WP-F1I-03`** | **Track A** *(Shader Wiring)* | `integration_f1/shaders/builtin_ui.npksl`, `scripts/gen_builtin_shaders.sh` | Ports `npkvulkan`'s 5 built-in UI shaders (Slug 2026 curve, SDF rrect, Levien `erf7` shadow, linear blit, dual-Kawase blur) to `NpkSL` compiled AOT via `npkshaderc` with generated `*_refl.npk` offset checks! | `WP-F1I-01` | `AT-F1I-04`, `AT-F1I-05` |
 | **`WP-F1I-04`** | **Track A** *(Shader Wiring)* | `integration_f1/bridges/custom_shader_widget_mux.npk` | Draws each `CustomGuiShaderId` as an `npkrender-gui` `ExternalSurface` command (`SceneIR` has no custom-shader command): the `npkvulkan` SPIR-V 1.6 PSO renders its `VkImage` when the GPU is active, and the `npkshader`-generated `Q16.16` `simd<int32,4>` tile kernel fills its `Bgra8Premul` buffer for `FramebufferBackend`! | `WP-F1I-02` | `AT-F1I-06`, `AT-F1I-07` |
@@ -102,14 +113,16 @@ The `Depends On` column lists integration WPs only: a WP also needs the WPs that
 | **`WP-F1I-12`** | **Track D** *(Rootless KMS & Chaos)* | `integration_f1/bridges/logind_kms_evdev_boot.npk` | Wires `npkbus::LogindSession` (`TakeControl` + `TakeDevice` DRM `226` & `evdev` `13` + `PauseDeviceComplete`) into `npkgui::kms_evdev_host` and `npkrender-fb::DrmKmsTarget`. | `WP-F1I-02` | `AT-F1I-16` |
 | **`WP-F1I-13`** | **Track D** *(Rootless KMS & Chaos)* | `integration_f1/tests/test_logind_vt_switch_e2e.npk` | Simulates rootless `logind` `TakeDevice` (`memfd`/mock DRM fd via `SCM_RIGHTS`), active KMS rendering, `PauseDevice("pause")` VT switch away, synchronous `PauseDeviceComplete`, and `ResumeDevice` repaint with the fresh `evdev` fds it carries! | `WP-F1I-12` | `AT-F1I-16` |
 | **`WP-F1I-14`** | **Track D** *(Rootless KMS & Chaos)* | `integration_f1/tests/test_11repo_anvil_chaos.npk` | Ultimate 11-repository `nitpick-ide` dogfood & chaos suite: exercises `CodeEditorAnvil` (`HL4` BiDi + `npktext-shape`), `npksvg` icons, `npkshader` `@gui_fragment` widgets, `npkbus` AT-SPI2 + Portals, and mid-frame `npkvk_drv` `SIGSEGV` -> `npkrender-fb` failover (`0` leaks, `0` lost keystrokes!). | `WP-F1I-05`, `WP-F1I-08`, `WP-F1I-11`, `WP-F1I-13` | `AT-F1I-17`, `AT-F1I-18` |
-| **`WP-F1I-15`** | **Final Signoff** | `scripts/verify_all_11_nikos.sh` | Batch formal verification sweep running `SROA -> ikos-pp -> ikos-analyzer` across all 11 repositories' contract/validator proof harnesses **including** `npkshader`-generated Nitpick modules (`0` errors, `0` warnings). | `WP-F1I-01..14` | `AT-F1I-02` |
-| **`WP-F1I-16`** | **Final Signoff** | `scripts/run_f1_m1_to_m4_ci.sh` | Single-command turnkey 11-repository CI pipeline running all 308 ecosystem gates headlessly (`lavapipe` + `mock_dbus_broker` + NIKOS). | `WP-F1I-14`, `WP-F1I-15` | `AT-F1I-01..18` |
-| **`WP-F1I-17`** | **Final Signoff** | `roadmap/WAVE-F1-LEDGER.md` | Master 11-repository SHA, `374`-WP / `160`-Port / `308`-Gate signoff table, PSNR ledger, and Wave `F2` (`npkmetal`, `npkd3d12`, Win32/macOS hosts) readiness checklist. | `WP-F1I-16` | `AT-F1I-01..18` |
+| **`WP-F1I-15`** | **Final Signoff** | `scripts/verify_all_11_nikos.sh` | Batch formal verification sweep running `SROA -> ikos-pp -> ikos-analyzer` across all 11 repositories' contract/validator proof harnesses **including** `npkshader`-generated Nitpick modules (`0` errors, `0` warnings). It calls each repository's own `scripts/verify_seed.sh --require-nikos` and adds only the generated modules. | `WP-F1I-01..14` | `AT-F1I-02` |
+| **`WP-F1I-16`** | **Final Signoff** | `scripts/run_f1_m1_to_m4_ci.sh` | Single-command turnkey 11-repository CI pipeline running every gate of the 11 repositories headlessly (`lavapipe` + `mock_dbus_broker` + NIKOS). | `WP-F1I-14`, `WP-F1I-15` | `AT-F1I-01..18` |
+| **`WP-F1I-17`** | **Final Signoff** | `roadmap/WAVE-F1-LEDGER.md` | Master 11-repository SHA and signoff table (counts taken from `roadmap/STACK-MANIFEST.md`), PSNR ledger, and Wave `F2` (`npkmetal`, `npkd3d12`, Win32/macOS hosts) readiness checklist. | `WP-F1I-16` | `AT-F1I-01..18` |
 | **`WP-F1I-18`** | **Final Signoff** | `README-WAVE-F1.md` | Operational & developer guide for the complete 11-repository pure-Nitpick v1.1 GUI & desktop stack. | `WP-F1I-17` | `AT-F1I-18` |
 
 ---
 
 ## 5. 18 Wave-F1 Cross-Repository Acceptance Gates (`AT-F1I-01..18`)
+
+How the gates run. Desktop services are scripted: `mock_dbus_broker` plays the portal, the accessibility bus and `logind`, so every gate here runs in a container with no desktop. The same flows against a live GNOME or KDE session, Orca and a real VT are manual release checks recorded in `roadmap/WAVE-F1-LEDGER.md`. A time threshold holds on the reference machine of `roadmap/PERF-BASELINE.md`; CI on other hardware compares against its own recorded baseline with a `25%` allowance.
 
 1. **`AT-F1I-01` (11-Repository Single-DAG `--extra-picky=no-wildx` Build)**: All 11 repositories (`npkcompress` through `npkshader`) compile cleanly in one deterministic build graph with `0` warnings and `0` circular imports.
 2. **`AT-F1I-02` (11-Repository + Generated-Code NIKOS `SAFE` Sweep)**: Every Phase-0/contract harness across all 11 repositories plus `npkshader`-emitted `.npk` modules passes NIKOS with `0` errors and `0` warnings (`SAFE`).
@@ -121,12 +134,12 @@ The `Depends On` column lists integration WPs only: a WP also needs the WPs that
 8. **`AT-F1I-08` (Bomb-Immune Multi-Repo SVG Ingestion)**: Malformed `.svgz`, `<text>`, and nested `data:image/*` inputs are quarantined cleanly across `npkcompress`, `npksvg`, `npktext-shape`, and `npkimg` under the single global `SvgBudget`.
 9. **`AT-F1I-09` (Crisp Fractional-HiDPI Vector Icons on Both Backends)**: All Anvil IDE icons render seam-free and blur-free at `1.0x`, `1.25x`, `1.5x`, and `2.0x` (`scale_120 = 120..240`) on both Slug 2026 GPU and `4xN` CPU sparse strips.
 10. **`AT-F1I-10` (`0 us` `.rodata` Icon Pack Startup)**: `nitpick-ide` loads its compiled `NPKSVGB1` icon bundle via `XXH64` slice validation with `0` boot-time XML parsing allocations.
-11. **`AT-F1I-11` (`< 0.3 ms` Full-Stack Theme Cascade)**: Switching theme tokens recolors all `npkgui` panels, `COLRv1` `0xFFFF` glyphs, `npksvg` `currentColor`/`var(--*)` icons, and `npkshader` uniforms in `< 0.3 ms` with `0` re-parses.
+11. **`AT-F1I-11` (`< 0.3 ms` Full-Stack Theme Cascade)**: Switching theme tokens updates all `npkgui` panels, `npksvg` `currentColor`/`var(--*)` icons and `npkshader` uniforms with `0` SVG re-parses, `0` stroke re-expansions, `0` re-shaped paragraphs and `0` layout passes; the CPU time from the `SettingChanged` signal to a rebuilt scene is `< 0.3 ms` for the `anvil_shell_demo` window (rasterizing the repainted frame is not part of this figure).
 12. **`AT-F1I-12` (Single-`epoll` Non-Blocking D-Bus Multiplexing)**: `npkbus` session, system, and accessibility fds integrate into `npkgui::EventReactor` with `0` background threads and `0` UI-frame stalls.
 13. **`AT-F1I-13` (End-to-End Orca `AT-SPI2` Screen-Reader Navigation & Action Execution)**: Mock/live AT-SPI2 client reads `CodeEditorAnvil` lines/caret bounds, navigates `VirtualTree`, and triggers `Button` actions via `DoAction`.
 14. **`AT-F1I-14` (Live XDG `Settings` Appearance & Reduced-Motion Sync)**: `SettingChanged` signals for `color-scheme`, `accent-color`, `contrast`, and `reduced-motion` update `npkgui` live (`reduced-motion == 1` snaps spring animations immediately).
-15. **`AT-F1I-15` (Zero-Race Native XDG `FileChooser` Open/Save)**: `nitpick-ide` `OpenFile` and `SaveFile` portal flows complete reliably under zero-latency mock portals with `0` `Request::Response` race hangs.
-16. **`AT-F1I-16` (Rootless `logind` KMS Console & Clean VT Switch)**: `kms_evdev_host` acquires DRM/evdev fds via `logind` `TakeDevice` without root and completes `PauseDevice -> PauseDeviceComplete` VT switches without kernel warnings or stuck CRTCs.
+15. **`AT-F1I-15` (Zero-Race Native XDG `FileChooser` Open/Save)**: `OpenFile` and `SaveFile` portal flows complete under a mock portal that answers before the `Request` object path is subscribed to (the known race: the handle token and match rule are set up before the call is sent) and under one that never answers (cancelled by the user, no hang). With no portal on the bus the built-in file chooser opens instead.
+16. **`AT-F1I-16` (Rootless `logind` KMS Console & Clean VT Switch)**: Against the scripted `logind`, `kms_evdev_host` acquires DRM/evdev fds via `TakeDevice` without root, answers `PauseDevice("pause")` with `PauseDeviceComplete` before touching the device again, stops page flips while paused, and repaints fully on `ResumeDevice` with the new descriptors. On a real VT (manual check, or a VM job with `vkms`) a switch away and back leaves no kernel warning and no stuck CRTC.
 17. **`AT-F1I-17` (11-Repo `nitpick-ide` Chaos Survival)**: Random `npkvk_drv` `SIGSEGV` + peer D-Bus disconnect + hostile clipboard `INCR` stream during active `CodeEditorAnvil` typing produces `0` crashes, `0` lost keystrokes, and `0` leaked fds.
 18. **`AT-F1I-18` (120 Hz Full-Stack Performance Budget)**: Full 11-repository `nitpick-ide` workbench maintains `< 1.5 ms` p99 typing latency and `< 0.5 ms` CPU scene+a11y+bus tick overhead at `-O2`.
 
