@@ -1,6 +1,6 @@
 # Execution Order: the 18-Repository Nitpick GUI Stack
 
-This is the order to build the stack in, as a list to tick off. It has `639` work packages from the 23 blueprints. The blueprints stay the source of truth: when this file and a blueprint disagree, the blueprint is right and this file is regenerated. Counts and seed numbers are in `roadmap/STACK-MANIFEST.md`.
+This is the order to build the stack in, as a list to tick off. It has `639` work packages from the 23 blueprints. The blueprints stay the source of truth: when this file and a blueprint disagree, the blueprint is right and this file is regenerated with `scripts/roadmap/regen.sh`. Ticks are kept by hand, so regenerate before work starts or carry the ticks over; text changes go in `scripts/roadmap/order_template.md`, because this file is overwritten. Counts and seed numbers are in `roadmap/STACK-MANIFEST.md`.
 
 How to use it:
 
