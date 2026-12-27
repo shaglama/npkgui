@@ -12,7 +12,7 @@ Mandate: `safety > correctness > performance > all else` (`100% --extra-picky=no
 
 This document is the capstone architectural blueprint and long-horizon roadmap for **`shaglama/npkgui`** (initial commit `80aed381ba3041943b40c06ec264bff1e59d4cfc`, `Apache-2.0`). It unites all **seven** underlying Nitpick media, typography, GPU, and framebuffer repositories—plus `npkgui`'s Phase-1 Typography/Paragraph subsystem (`NPKGUI-FONTS-RENDERING-AND-INTEGRATION-BLUEPRINT.md`)—into a complete, safety-critical, 120 Hz desktop and embedded application framework ready to power **`nitpick-ide` (Anvil)** and mission-critical Nitpick software, followed by a concrete engineering roadmap for the **12 next-wave Nitpick ecosystem repositories** needed to advance `npkgui` into a full cross-platform multimedia and 3D platform.
 
-### 1.1 Master 8-Repository Ledger (`268` Work Packages, `115` Frozen Ports, `220` Acceptance Gates)
+### 1.1 Master 8-Repository Ledger (`270` Work Packages, `115` Frozen Ports, `222` Acceptance Gates)
 
 | Tier | GitHub Repository (skeleton commit) | Blueprint in `RESEARCH` | WPs | Ports | Gates | Process / TCB Regime & Primary Responsibility |
 | :--- | :--- | :--- | :-: | :---: | :---: | :--- |
@@ -20,13 +20,13 @@ This document is the capstone architectural blueprint and long-horizon roadmap f
 | **T1-B** | `shaglama/npktext-bidi` (`389a115`) | `NPKTEXT-BIDI-MASTER-BLUEPRINT.md` | `18` | `9` | `18` | Pure Nitpick (`no-wildx`): Unicode 18.0.0 UAX #9 Rev 52, `O(N)` isolates, `BD16` brackets, `HL4` Trojan-Source defense. |
 | **T2-A** | `shaglama/npkimg` (`91ed846`) | `NPKIMG-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Pure Nitpick (`no-wildx`): `PNG` 3rd Ed/`APNG`/`cICP`, `WebP`, `JPEG`, `GIF`, `ICO`/`CUR`, `QOI`, linear LUTs, Shelf `AtlasPacker`. |
 | **T2-B** | `shaglama/npktext-shape` (`c7bd6c3`) | `NPKTEXT-SHAPE-MASTER-BLUEPRINT.md` | `32` | `14` | `24` | Pure Nitpick (`no-wildx`): SFNT/TTC/WOFF2, `F2Dot14` var-fonts, `GSUB`/`GPOS`, Indic2/USE/Arabic DFAs, `glyf`/`CFF2`/`COLRv1`. |
-| **T3-GPU** | `shaglama/npkvulkan` (`8c9b515`) | `NPKVULKAN-MASTER-BLUEPRINT.md` | `30` | `12` | `24` | 95% Nitpick + 5% `D-149` Supervised `npkvk_drv` (`NPKDRV03`): Vulkan 1.4/1.3 Dynamic Rendering, SPIR-V 1.6 emitter/val, TLSF, `Sync2`. |
+| **T3-GPU** | `shaglama/npkvulkan` (`8c9b515`) | `NPKVULKAN-MASTER-BLUEPRINT.md` | `32` | `12` | `26` | 95% Nitpick + 5% `D-149` Supervised `npkvk_drv` (`NPKDRV03`): Vulkan 1.4/1.3 Dynamic Rendering, SPIR-V 1.6 emitter/val, TLSF, `Sync2`. |
 | **T3-FB** | `shaglama/npkrender-fb` (`c6fadab`) | `NPKRENDER-FB-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | 100% Pure Zero-C Nitpick (`sys()`): DRM/KMS, `/dev/fb0`, `wl_shm`/`MIT-SHM`, `16 x 16` SIMD tiles, `Q26.6` SDF + `ERF_LUT` shadow. |
 | **T4-MUX** | `shaglama/npkrender-gui` (`c3dab1e`) | `NPKRENDER-GUI-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Pure Nitpick (`no-wildx`): Pointer-free `SceneIR`, R-tree batcher, Slug 2026 + `ftgrays` `GlyphBridge`, `< 1`-frame `Vulkan -> FB` failover. |
 | **T4-INT** | *7-Repo Rendering Integration* | `NPKRENDER-INTEGRATION-BLUEPRINT.md` (in `npkrender-gui/research/`) | `20` | `10` | `20` | Cross-repo `R1..R5` cutover bridges, 16-scene `Lavapipe <-> FB` differential parity (`PSNR >= 48 dB`; Slug-vs-`ftgrays` text `>= 38 dB`), chaos `SIGSEGV` survival. |
 | **T5-TXT** | `shaglama/npkgui` *(Phase 1 Text)* | `NPKGUI-FONTS-RENDERING-AND-INTEGRATION-BLUEPRINT.md` | `24` | `10` | `20` | `FontCollection` fallback, Unicode 18.0.0 UAX #14 + UAX #29, `UNSAFE_TO_BREAK` scissor-cut paragraph cache, SplitCaret/Selection. |
 | **T5-TK** | `shaglama/npkgui` *(Phase 2 Toolkit)* | **This Master Blueprint** | `36` | `14` | `26` | Zero-libc Wayland/X11/KMS windowing, `epoll` reactor, Entity/View reactivity, `Q26.6` Flexbox/Grid, IME/Clipboard, `AccessTree`, full widgets & `nitpick-ide` shell! |
-| **TOTAL** | **8 Live GitHub Repositories** | **10 Standalone Blueprints in `RESEARCH`** | **`268`** | **`115`** | **`220`** | **End-to-end formally grounded, zero-wildx, crash-isolated GUI stack** |
+| **TOTAL** | **8 Live GitHub Repositories** | **10 Standalone Blueprints in `RESEARCH`** | **`270`** | **`115`** | **`222`** | **End-to-end formally grounded, zero-wildx, crash-isolated GUI stack** |
 
 ---
 
@@ -187,7 +187,7 @@ Building cleanly atop Phase-1 (`WP-01..24` in `NPKGUI-FONTS-RENDERING-AND-INTEGR
 | **`WP-TK-32`** | **Polish & Proof** | `tests/test_relayout_boundary_perf.npk` | Modifies text inside 1 of 8 docked IDE panes -> asserts `DIRTY_LAYOUT` visits `0` sibling panes and `0` root ancestors above the pane's `ScrollArea` relayout boundary. | `WP-TK-08`, `WP-TK-28` | `AT-TK-10` |
 | **`WP-TK-33`** | **Polish & Proof** | `tests/test_wcag_contrast_audit.npk` | Automated contrast verifier proving every text/foreground token pair in Anvil Dark & Anvil Light meets WCAG AA (`>= 4.5:1`) and High-Contrast meets WCAG AAA (`>= 7.0:1`). | `WP-TK-17` | `AT-TK-19` |
 | **`WP-TK-34`** | **Polish & Proof** | `scripts/build_all.sh` | Turnkey 8-repository workspace build, NIKOS proof sweep, and golden-frame CI runner. | `WP-TK-29..33` | `AT-TK-01`, `AT-TK-26` |
-| **`WP-TK-35`** | **Polish & Proof** | `roadmap/MILESTONES.md` | Complete 60-WP `npkgui` (`24` Phase-1 + `36` Phase-2) and 268-WP 8-repository signoff ledger. | `WP-TK-34` | `AT-TK-01..26` |
+| **`WP-TK-35`** | **Polish & Proof** | `roadmap/MILESTONES.md` | Complete 60-WP `npkgui` (`24` Phase-1 + `36` Phase-2) and 270-WP 8-repository signoff ledger. | `WP-TK-34` | `AT-TK-01..26` |
 | **`WP-TK-36`** | **Polish & Proof** | `README.md` | Master `npkgui` developer handbook, widget gallery reference, custom widget/shader authoring guide, and 12-repo future ecosystem roadmap index. | `WP-TK-35` | `AT-TK-26` |
 
 ---

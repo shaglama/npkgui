@@ -18,7 +18,7 @@ With the creation of **`shaglama/npkaudio`**, **`shaglama/npkvideo`**, **`shagla
 | 3 | `npktext-bidi` | `389a115` | `NPKTEXT-BIDI-MASTER-BLUEPRINT.md` | `18` | `9` | `18` | Unicode UAX #9 BiDi + `HL4` `CVE-2021-42574` Trojan-Source defense |
 | 4 | `npktext-shape` | `c7bd6c3` | `NPKTEXT-SHAPE-MASTER-BLUEPRINT.md` | `32` | `14` | `24` | OpenType GSUB/GPOS/var shaper + `'math'`/`'ssty'`/`'flac'`/`'dtls'` shaping |
 | — | *(Cross-Repo Fonts)* | — | `NPKGUI-FONTS-RENDERING-AND-INTEGRATION-BLUEPRINT.md` | `24` | `10` | `20` | Linux font discovery, fallback chains, Slug GPU curves & stem-darkened subpixel strips |
-| 5 | `npkvulkan` | `8c9b515` | `NPKVULKAN-MASTER-BLUEPRINT.md` | `30` | `12` | `24` | `D-149` `NPKDRV03` out-of-process Vulkan 1.4/1.3 + `VK_KHR_video_decode_queue` + `YCbCr` |
+| 5 | `npkvulkan` | `8c9b515` | `NPKVULKAN-MASTER-BLUEPRINT.md` | `32` | `12` | `26` | `D-149` `NPKDRV03` out-of-process Vulkan 1.4/1.3 + `VK_KHR_video_decode_queue` + `YCbCr` |
 | 6 | `npkrender-fb` | `c6fadab` | `NPKRENDER-FB-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Zero-GPU SIMD tile rasterizer (`X11 SHM`, `Wayland wl_shm`, `DRM dumb-buffer` failover) |
 | 7 | `npkrender-gui` | `c3dab1e` | `NPKRENDER-GUI-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Unified scene-graph, `ExternalSurface`, and live `Vulkan -> Framebuffer` failover router |
 | — | *(Cross-Repo Render)* | — | `NPKRENDER-INTEGRATION-BLUEPRINT.md` (in `npkrender-gui/research/`) | `20` | `10` | `20` | Zero-copy `DMA-BUF` / `nbridge::Shm` frame pacing & GPU-crash recovery contract |
@@ -26,13 +26,13 @@ With the creation of **`shaglama/npkaudio`**, **`shaglama/npkvideo`**, **`shagla
 | 9 | `npkbus` | `b0e6b5c` | `NPKBUS-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Zero-C `epoll` D-Bus v0.43, AT-SPI2 accessibility, XDG Portals, `logind` |
 | 10 | `npksvg` | `2afffbb` | `NPKSVG-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Zero-DTD SVG2 vector icon & illustration engine (`currentColor` theme slots) |
 | 11 | `npkshader` | `d73e5f1` | `NPKSHADER-MASTER-BLUEPRINT.md` | `32` | `13` | `24` | AOT `NpkSL`/WGSL -> SPIR-V 1.6 + `@gui_fragment` `Q16.16` SIMD CPU failover kernels |
-| — | *(Wave `F1` Integration)* | — | `NPKGUI-WAVE-F1-INTEGRATION-BLUEPRINT.md` | `18` | `9` | `18` | Unites `npkbus` + `npksvg` + `npkshader` into `npkgui` (`372` WPs cumulative) |
+| — | *(Wave `F1` Integration)* | — | `NPKGUI-WAVE-F1-INTEGRATION-BLUEPRINT.md` | `18` | `9` | `18` | Unites `npkbus` + `npksvg` + `npkshader` into `npkgui` (`374` WPs cumulative) |
 | 12 | **`npkaudio`** | `ee13f39` | **`NPKAUDIO-MASTER-BLUEPRINT.md`** | **`28`** | **`12`** | **`22`** | `D-149` PipeWire `Shm` + zero-C Linux ALSA `ioctl`, `Q2.30`/SIMD DSP, WAV/FLAC/Opus |
 | 13 | **`npkvideo`** | `bcd6a8d` | **`NPKVIDEO-MASTER-BLUEPRINT.md`** | **`30`** | **`12`** | **`24`** | MP4/Matroska + SPS/OBU/DPB quarantine, Vulkan Video + V4L2 `EXPBUF` + SIMD `NV12` |
 | 14 | **`npkterm`** | `35ef4e3` | **`NPKTERM-MASTER-BLUEPRINT.md`** | **`26`** | **`11`** | **`22`** | Linux `TIOCGPTPEER` + `pidfd_open` PTY, 14-state VT/Kitty firewall, LZ4 scrollback, `OSC 133` |
 | 15 | **`npkdocview`** | `44b2d8c` | **`NPKDOCVIEW-MASTER-BLUEPRINT.md`** | **`28`** | **`12`** | **`22`** | `O(N)` CommonMark/GFM, `Q26.6` OpenType `MATH`, Sugiyama-BK Proof-DAGs, `1M`-pt `LTTB`/`M4` |
 | — | *(Wave `F3` Integration)* | — | **`NPKGUI-WAVE-F3-INTEGRATION-BLUEPRINT.md`** | **`18`** | **`9`** | **`18`** | **This blueprint: unites Multimedia, Terminal & Rich-Doc/Proof Workbench on Linux!** |
-| **Total** | **15 Live Linux Repos** | — | **19 Master Blueprints in Drive `RESEARCH`** | **`502`** | **`216`** | **`414`** | **`100% --extra-picky=no-wildx` + `19/19` Live NIKOS `SAFE` Phase-0 Seeds** |
+| **Total** | **15 Live Linux Repos** | — | **19 Master Blueprints in Drive `RESEARCH`** | **`504`** | **`216`** | **`416`** | **`100% --extra-picky=no-wildx` + `19/19` Live NIKOS `SAFE` Phase-0 Seeds** |
 
 ## 2. Acyclic 15-Repository Linux Dependency DAG & Unified `epoll` Super-Loop
 
@@ -90,8 +90,8 @@ All non-real-time Wave `F3` descriptors multiplex onto **`npkgui`'s single zero-
 | **`PORT-F3I-03`** | `video_surface_failover.npk` | `npkvideo` (`VkYcbcr` / `DMA-BUF` / `CpuYuv`) -> `npkrender-gui` (`ExternalSurface`) | `route_video_present_path` (`VkSamplerYcbcrConversion` -> `DMA_BUF_IOCTL_SYNC` + `npkrender-fb` SIMD `NV12` failover!) |
 | **`PORT-F3I-04`** | `ide_term_diag_bridge.npk` | `npkterm` (`PORT-TRM-10..11` `OSC 133`) -> `npkgui::CodeEditorAnvil` & `npkaudio` | `resolve_diag_target_line`, 1-click `file.npk:line:col` jump, build pass/fail earcons via `npkaudio` |
 | **`PORT-F3I-05`** | `ide_doc_proof_inspector.npk` | `npkprove` / NIKOS + `CodeEditorAnvil` <-> `npkdocview` (`PORT-DOC-08..12`) | Live `CommonMark` + OpenType `MATH` hover cards, interactive Sugiyama-BK Proof-DAG pane & obligation jump |
-| **`PORT-F3I-06`** | `doc_media_profiler_embed.npk` | `npkaudio`, `npkvideo`, `npksvg`, `npkimg` -> `npkdocview` (`DocViewAnvil`) | Inline `QOI+LZ4` test-failure video players, `1M`-point `LTTB`/`M4` audio/CPU profiler charts & themed `npksvg` diagrams |
-| **`PORT-F3I-07`** | `desktop_portal_mpris_bridge.npk` | `npkaudio`, `npkvideo`, `npkterm`, `npkdocview` <-> `npkbus` (`PORT-BUS-08`, `PORT-BUS-10`, `mpris_inhibit.npk`) | MPRIS2 transport controls (`npkbus`'s `MprisPlayer` server, `PORT-BUS-10`, bound to the active player), XDG `Inhibit` screen-blank lock during active video, safe `OpenURI` for `OSC 8`/Markdown links |
+| **`PORT-F3I-06`** | `doc_media_profiler_embed.npk`, `replay_doc_player.npk` | `npkaudio`, `npkvideo`, `npksvg`, `npkimg` -> `npkdocview` (`DocViewAnvil`) | Inline `QOI+LZ4` test-failure video players, `1M`-point `LTTB`/`M4` audio/CPU profiler charts & themed `npksvg` diagrams |
+| **`PORT-F3I-07`** | `desktop_portal_mpris_bridge.npk`, `theme_sync.npk` | `npkaudio`, `npkvideo`, `npkterm`, `npkdocview` <-> `npkbus` (`PORT-BUS-08`, `PORT-BUS-10`, `mpris_inhibit.npk`) | MPRIS2 transport controls (`npkbus`'s `MprisPlayer` server, `PORT-BUS-10`, bound to the active player), XDG `Inhibit` screen-blank lock during active video, safe `OpenURI` for `OSC 8`/Markdown links |
 | **`PORT-F3I-08`** | `a11y_f3_atspi_tree.npk` | `TerminalAnvil`, `DocViewAnvil`, `VideoViewAnvil` -> `npkbus` AT-SPI2 (`PORT-BUS-09`) | Unified Linux `Orca` tree (`Role.Terminal`, `Role.DocumentWeb`, `Role.Math`, `WebVTT` live-region captions) |
 | **`PORT-F3I-09`** | `workbench_shell_f3.npk` | All 15 Linux repositories -> `nitpick-ide` & `npkworkbench-demo` | Turnkey 4-pane Linux workbench (`CodeEditor` + `DocView/ProofDAG` + `Terminal` + `Media/Profiler`) surviving GPU `SIGKILL`! |
 
@@ -108,26 +108,28 @@ All non-real-time Wave `F3` descriptors multiplex onto **`npkgui`'s single zero-
 
 The `Prerequisites` column lists integration WPs only: a WP also needs the WPs that provide the ports it uses (section 3) in the other repositories.
 
-| WP ID | Milestone | Work Package Title | Primary Deliverables | Prerequisites | Verification Gate |
-| :--- | :---: | :--- | :--- | :--- | :--- |
-| **`WP-F3I-01`** | `F3-M1` | 15-Repo Workspace `nitpick.toml` & Unified `epoll` Mux (`PORT-F3I-01`) | Lockstep version manifest + `epoll_f3_mux.npk` `8.33 ms` (`120 Hz`) frame-slice scheduler | `WP-AUD/VID/TRM/DOC-01` | `AT-F3I-01`, `AT-F3I-02` |
-| **`WP-F3I-02`** | `F3-M1` | Container Audio Feeder & `audio_master_clock_us` Lip-Sync (`PORT-F3I-02`) | Demuxed MP4/Matroska audio packets -> `npkaudio` FLAC/Opus/WAV -> SPSC ring + ATSC IS-191 PTS lock | `WP-F3I-01` | `AT-F3I-03` |
-| **`WP-F3I-03`** | `F3-M1` | Zero-Copy `ExternalSurface` Binding & `route_video_present_path` (`PORT-F3I-03`) | `VkSamplerYcbcrConversion` / V4L2 `DMA-BUF` -> `npkrender-gui`, plus live `DMA_BUF_IOCTL_SYNC` -> `npkrender-fb` SIMD `NV12` | `WP-F3I-02` | `AT-F3I-04`, `AT-F3I-05` |
-| **`WP-F3I-04`** | `F3-M1` | `VideoViewAnvil` Controls, BiDi `WebVTT` Overlay & `npksvg` Transport Icons | Scrubbing timeline, volume/mute ramp, `npkgui::ParagraphEngine` RTL/LTR captions & `currentColor` icons | `WP-F3I-03` | `AT-F3I-06` |
-| **`WP-F3I-05`** | `F3-M1` | `npkbus` MPRIS2 Media Controls & XDG `org.freedesktop.portal.Inhibit` | Desktop media-key integration + screensaver/idle inhibition active strictly while video is playing | `WP-F3I-04` | `AT-F3I-07` |
-| **`WP-F3I-06`** | `F3-M2` | `TerminalAnvil` `epoll` Host, X11/Wayland Clipboard & IME Bridge | Zero-copy PTY wakeup in `npkgui`, middle-click primary selection, `Ctrl+Shift+C/V` & cursor-anchored IME | `WP-F3I-01` | `AT-F3I-08` |
-| **`WP-F3I-07`** | `F3-M2` | `OSC 133` Build Task Runner & `resolve_diag_target_line` IDE Jump (`PORT-F3I-04`) | 1-click `npkc` / `NIKOS` / `npkprove` terminal error -> `CodeEditorAnvil` exact line/col scroll + focus | `WP-F3I-06` | `AT-F3I-09` |
-| **`WP-F3I-08`** | `F3-M2` | Safe `OSC 8` -> `npkbus` `OpenURI` Portal & Build Completion Earcons | Unspoofed URL confirmation tooltip -> XDG `OpenURI` (`CVE-2025-43929` safe!) + optional `npkaudio` pass/fail chimes | `WP-F3I-05`, `WP-F3I-07` | `AT-F3I-10` |
-| **`WP-F3I-09`** | `F3-M2` | Inline Terminal `npkimg` Asset & Plot Inspector (`Kitty Graphics`) | Renders `npkc` CFG thumbnails, pixel-diff failure heatmaps, and images inline inside `TerminalAnvil` | `WP-F3I-06` | `AT-F3I-11` |
-| **`WP-F3I-10`** | `F3-M3` | `CodeEditorAnvil` <-> `DocViewAnvil` Live `120 Hz` Spec & `MATH` Split Preview | Synchronized scroll & `< 0.4 ms` incremental block-hash preview of Markdown + OpenType `MATH` docstrings | `WP-F3I-01` | `AT-F3I-12` |
-| **`WP-F3I-11`** | `F3-M3` | Interactive `npkprove` / NIKOS Proof-DAG Inspector (`PORT-F3I-05`) | Streams live SMT/abstract-interpretation proof obligations into Sugiyama-BK DAG with 1-click editor highlighting | `WP-F3I-07`, `WP-F3I-10` | `AT-F3I-13` |
-| **`WP-F3I-12`** | `F3-M3` | `1,000,000`-Point `LTTB`/`M4` Live Audio, Frame-Time & Memory Telemetry Pane (`PORT-F3I-06`) | Real-time `120 Hz` `npkaudio` waveform/XRUN & `npkrender-gui` frame-budget monitor inside `DocViewAnvil` | `WP-F3I-02`, `WP-F3I-10` | `AT-F3I-14` |
-| **`WP-F3I-13`** | `F3-M3` | Deterministic `QOI-Stream + LZ4` UI Replay Recorder & `DocView` Inline Player | Records failing `npkgui` widget sessions via `npkvideo` `qoi_lz4_recorder` and embeds interactive playback in bug reports | `WP-F3I-04`, `WP-F3I-10` | `AT-F3I-15` |
-| **`WP-F3I-14`** | `F3-M3` | Global Theme Synchronization (`npkbus` XDG `color-scheme` Across All 15 Repos) | 1-frame live Light/Dark/High-Contrast switch updating `CodeEditor`, `TerminalAnvil`, `DocView` `MATH`, & `npksvg` icons | `WP-F3I-05`, `WP-F3I-11` | `AT-F3I-12` |
-| **`WP-F3I-15`** | `F3-M4` | Unified `npkbus` AT-SPI2 Accessibility Tree (`PORT-F3I-08`) | End-to-end `Orca` keyboard & screen-reader traversal across Editor, Terminal, Math DocView, Proof-DAG & Video captions | `WP-F3I-04`, `WP-F3I-06`, `WP-F3I-11` | `AT-F3I-16` |
-| **`WP-F3I-16`** | `F3-M4` | Turnkey 4-Pane `npkworkbench-demo` & Simultaneous Dual-Daemon Chaos Test (`PORT-F3I-09`) | Kills **both** `npkvk_drv` and `npkpw_drv` during active 4-pane video+audio+terminal-build+Proof-DAG session (`0` crash!) | `WP-F3I-01..15` | `AT-F3I-05`, `AT-F3I-17` |
-| **`WP-F3I-17`** | `F3-M4` | Cross-Repo NIKOS & `npkprove` Formal Contract Verification Suite | `SROA -> ikos-pp -> ikos-analyzer` `SAFE` gate across `npkf3_integration_seed.npk` and all 9 `f3_bridge` ports | `WP-F3I-16` | `AT-F3I-18` |
-| **`WP-F3I-18`** | `F3-M4` | Master 15-Repository Headless Linux CI Runner & Wave `F4` Handoff Guide | Single-command `run_all_15_repos_linux_ci.sh` verifying all `414` ecosystem gates in a clean Linux container | `WP-F3I-17` | `AT-F3I-18` |
+A WP writes only the files its row names (paths are in `npkgui`), plus a unit test of its own at `tests/unit/<WP ID>.npk`. Where rows share a file (`part 1`, `part 2`, ...), each part depends on the one before it, so two of them never run at the same time.
+
+| WP ID | Milestone | Work Package Title | Exclusive Writable File(s) | Primary Deliverables | Prerequisites | Verification Gate |
+| :--- | :---: | :--- | :--- | :--- | :--- | :--- |
+| **`WP-F3I-01`** | `F3-M1` | 15-Repo Workspace `nitpick.toml` & Unified `epoll` Mux (`PORT-F3I-01`) | `src/f3_bridge/nitpick.toml`, `src/f3_bridge/epoll_f3_mux.npk` | Lockstep version manifest + `epoll_f3_mux.npk` `8.33 ms` (`120 Hz`) frame-slice scheduler | `WP-AUD/VID/TRM/DOC-01` | `AT-F3I-01`, `AT-F3I-02` |
+| **`WP-F3I-02`** | `F3-M1` | Container Audio Feeder & `audio_master_clock_us` Lip-Sync (`PORT-F3I-02`) | `src/f3_bridge/av_master_clock_bridge.npk` | Demuxed MP4/Matroska audio packets -> `npkaudio` FLAC/Opus/WAV -> SPSC ring + ATSC IS-191 PTS lock | `WP-F3I-01` | `AT-F3I-03` |
+| **`WP-F3I-03`** | `F3-M1` | Zero-Copy `ExternalSurface` Binding & `route_video_present_path` (`PORT-F3I-03`) | `src/f3_bridge/video_surface_failover.npk` | `VkSamplerYcbcrConversion` / V4L2 `DMA-BUF` -> `npkrender-gui`, plus live `DMA_BUF_IOCTL_SYNC` -> `npkrender-fb` SIMD `NV12` | `WP-F3I-02` | `AT-F3I-04`, `AT-F3I-05` |
+| **`WP-F3I-04`** | `F3-M1` | `VideoViewAnvil` Controls, BiDi `WebVTT` Overlay & `npksvg` Transport Icons | `src/f3_bridge/video_view_controls.npk` | Scrubbing timeline, volume/mute ramp, `npkgui::ParagraphEngine` RTL/LTR captions & `currentColor` icons | `WP-F3I-03` | `AT-F3I-06` |
+| **`WP-F3I-05`** | `F3-M1` | `npkbus` MPRIS2 Media Controls & XDG `org.freedesktop.portal.Inhibit` | `src/f3_bridge/desktop_portal_mpris_bridge.npk` (part 1) | Desktop media-key integration + screensaver/idle inhibition active strictly while video is playing | `WP-F3I-04` | `AT-F3I-07` |
+| **`WP-F3I-06`** | `F3-M2` | `TerminalAnvil` `epoll` Host, X11/Wayland Clipboard & IME Bridge | `src/f3_bridge/terminal_host.npk` | Zero-copy PTY wakeup in `npkgui`, middle-click primary selection, `Ctrl+Shift+C/V` & cursor-anchored IME | `WP-F3I-01` | `AT-F3I-08` |
+| **`WP-F3I-07`** | `F3-M2` | `OSC 133` Build Task Runner & `resolve_diag_target_line` IDE Jump (`PORT-F3I-04`) | `src/f3_bridge/ide_term_diag_bridge.npk` (part 1) | 1-click `npkc` / `NIKOS` / `npkprove` terminal error -> `CodeEditorAnvil` exact line/col scroll + focus | `WP-F3I-06` | `AT-F3I-09` |
+| **`WP-F3I-08`** | `F3-M2` | Safe `OSC 8` -> `npkbus` `OpenURI` Portal & Build Completion Earcons | `src/f3_bridge/desktop_portal_mpris_bridge.npk` (part 2), `src/f3_bridge/ide_term_diag_bridge.npk` (part 2) | Unspoofed URL confirmation tooltip -> XDG `OpenURI` (`CVE-2025-43929` safe!) + optional `npkaudio` pass/fail chimes | `WP-F3I-05`, `WP-F3I-07` | `AT-F3I-10` |
+| **`WP-F3I-09`** | `F3-M2` | Inline Terminal `npkimg` Asset & Plot Inspector (`Kitty Graphics`) | `src/f3_bridge/terminal_image_inspector.npk` | Renders `npkc` CFG thumbnails, pixel-diff failure heatmaps, and images inline inside `TerminalAnvil` | `WP-F3I-06` | `AT-F3I-11` |
+| **`WP-F3I-10`** | `F3-M3` | `CodeEditorAnvil` <-> `DocViewAnvil` Live `120 Hz` Spec & `MATH` Split Preview | `src/f3_bridge/editor_doc_split_preview.npk` | Synchronized scroll & `< 0.4 ms` incremental block-hash preview of Markdown + OpenType `MATH` docstrings | `WP-F3I-01` | `AT-F3I-12` |
+| **`WP-F3I-11`** | `F3-M3` | Interactive `npkprove` / NIKOS Proof-DAG Inspector (`PORT-F3I-05`) | `src/f3_bridge/ide_doc_proof_inspector.npk` | Streams live SMT/abstract-interpretation proof obligations into Sugiyama-BK DAG with 1-click editor highlighting | `WP-F3I-07`, `WP-F3I-10` | `AT-F3I-13` |
+| **`WP-F3I-12`** | `F3-M3` | `1,000,000`-Point `LTTB`/`M4` Live Audio, Frame-Time & Memory Telemetry Pane (`PORT-F3I-06`) | `src/f3_bridge/doc_media_profiler_embed.npk` | Real-time `120 Hz` `npkaudio` waveform/XRUN & `npkrender-gui` frame-budget monitor inside `DocViewAnvil` | `WP-F3I-02`, `WP-F3I-10` | `AT-F3I-14` |
+| **`WP-F3I-13`** | `F3-M3` | Deterministic `QOI-Stream + LZ4` UI Replay Recorder & `DocView` Inline Player | `src/f3_bridge/replay_doc_player.npk` | Records failing `npkgui` widget sessions via `npkvideo` `qoi_lz4_recorder` and embeds interactive playback in bug reports | `WP-F3I-04`, `WP-F3I-10` | `AT-F3I-15` |
+| **`WP-F3I-14`** | `F3-M3` | Global Theme Synchronization (`npkbus` XDG `color-scheme` Across All 15 Repos) | `src/f3_bridge/theme_sync.npk` | 1-frame live Light/Dark/High-Contrast switch updating `CodeEditor`, `TerminalAnvil`, `DocView` `MATH`, & `npksvg` icons | `WP-F3I-05`, `WP-F3I-11` | `AT-F3I-12` |
+| **`WP-F3I-15`** | `F3-M4` | Unified `npkbus` AT-SPI2 Accessibility Tree (`PORT-F3I-08`) | `src/f3_bridge/a11y_f3_atspi_tree.npk` | End-to-end `Orca` keyboard & screen-reader traversal across Editor, Terminal, Math DocView, Proof-DAG & Video captions | `WP-F3I-04`, `WP-F3I-06`, `WP-F3I-11` | `AT-F3I-16` |
+| **`WP-F3I-16`** | `F3-M4` | Turnkey 4-Pane `npkworkbench-demo` & Simultaneous Dual-Daemon Chaos Test (`PORT-F3I-09`) | `src/f3_bridge/workbench_shell_f3.npk`, `tests/f3/test_dual_daemon_chaos.npk` | Kills **both** `npkvk_drv` and `npkpw_drv` during active 4-pane video+audio+terminal-build+Proof-DAG session (`0` crash!) | `WP-F3I-01..15` | `AT-F3I-05`, `AT-F3I-17` |
+| **`WP-F3I-17`** | `F3-M4` | Cross-Repo NIKOS & `npkprove` Formal Contract Verification Suite | `scripts/verify_f3_nikos.sh` | `SROA -> ikos-pp -> ikos-analyzer` `SAFE` gate across `npkf3_integration_seed.npk` and all 9 `f3_bridge` ports | `WP-F3I-16` | `AT-F3I-18` |
+| **`WP-F3I-18`** | `F3-M4` | Master 15-Repository Headless Linux CI Runner & Wave `F4` Handoff Guide | `scripts/run_all_15_repos_linux_ci.sh`, `roadmap/WAVE-F4-HANDOFF.md` | Single-command `run_all_15_repos_linux_ci.sh` verifying all `416` ecosystem gates in a clean Linux container | `WP-F3I-17` | `AT-F3I-18` |
 
 ## 5. Verbatim Live-Verified Phase-0 Seed (`src/seed/npkf3_integration_seed.npk`)
 
@@ -240,7 +242,7 @@ func:failsafe = int32(Error:e) {
 
 ## 7. Remaining Ecosystem Roadmap Status (Linux-First Alignment)
 
-- **Completed & Blueprinted (`15` Live Linux Repositories, `19` Master Blueprints, `502` WPs, `216` Ports, `414` Gates)**:
+- **Completed & Blueprinted (`15` Live Linux Repositories, `19` Master Blueprints, `504` WPs, `216` Ports, `416` Gates)**:
   - **Foundation & Text/Render Core**: `npkcompress`, `npkimg`, `npktext-bidi`, `npktext-shape`, `npkvulkan`, `npkrender-fb`, `npkrender-gui`, `npkgui`.
   - **Wave `F1` (Linux Desktop Services, Vector Assets & Safe Shader Toolchain)**: `npkbus`, `npksvg`, `npkshader`.
   - **Wave `F3` (Linux Multimedia, Hardened Terminal & Rich Math/Proof/Chart Workbench)**: `npkaudio`, `npkvideo`, `npkterm`, `npkdocview`.

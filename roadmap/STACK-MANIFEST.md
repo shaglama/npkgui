@@ -1,6 +1,6 @@
 # Nitpick GUI Stack: 17-Repository Manifest
 
-One table for the whole stack: `584` Work Packages, `252` Ports, `482` Acceptance Gates, `22` blueprints and `22` Phase-0 seeds. Each blueprint and seed lives in the repository named in its row (`research/`, `src/seed/`), with a `roadmap/PHASE0-CHECKLIST.md` and `scripts/verify_seed.sh` beside it. The build order is section 4.1 of `research/NPKGUI-WAVE-F4-CAPSTONE-INTEGRATION-BLUEPRINT.md`.
+One table for the whole stack: `586` Work Packages, `252` Ports, `484` Acceptance Gates, `22` blueprints and `22` Phase-0 seeds. Each blueprint and seed lives in the repository named in its row (`research/`, `src/seed/`), with a `roadmap/PHASE0-CHECKLIST.md` and `scripts/verify_seed.sh` beside it. The build order is section 4.1 of `research/NPKGUI-WAVE-F4-CAPSTONE-INTEGRATION-BLUEPRINT.md`.
 
 All `22` seeds compile under `npkc --extra-picky=no-wildx`, exit `0` at `-O0` and `-O2`, and give `2,657` NIKOS checks (`1,662` `Ok`, `995` `Unreachable`, `0` warnings, `0` errors). Those checks cover the fixed arguments of each seed's harness, not every input.
 
@@ -13,7 +13,7 @@ All `22` seeds compile under `npkc --extra-picky=no-wildx`, exit `0` at `-O0` an
 | 5 | `Tier 0` | `shaglama/npksvg` (`2afffbb`) | `26` / `11` / `22` | `npksvg_seed.npk` (`116` chk) | `NPKSVG-MASTER-BLUEPRINT.md` |
 | 6 | `Tier 0` | `shaglama/npkshader` (`d73e5f1`) | `32` / `13` / `24` | `npkshader_seed.npk` (`227` chk) | `NPKSHADER-MASTER-BLUEPRINT.md` |
 | 7 | `Tier 1` | `shaglama/npkbus` (`b0e6b5c`) | `28` / `12` / `22` | `npkbus_seed.npk` (`186` chk) | `NPKBUS-MASTER-BLUEPRINT.md` |
-| 8 | `Tier 1` | `shaglama/npkvulkan` (`8c9b515`) | `30` / `12` / `24` | `npkvulkan_seed.npk` (`63` chk) | `NPKVULKAN-MASTER-BLUEPRINT.md` |
+| 8 | `Tier 1` | `shaglama/npkvulkan` (`8c9b515`) | `32` / `12` / `26` | `npkvulkan_seed.npk` (`63` chk) | `NPKVULKAN-MASTER-BLUEPRINT.md` |
 | 9 | `Tier 1` | `shaglama/npkrender-fb` (`c6fadab`) | `26` / `11` / `22` | `npkrender_fb_seed.npk` (`210` chk) | `NPKRENDER-FB-MASTER-BLUEPRINT.md` |
 | 10 | `Tier 2` | `shaglama/npkrender-gui` (`c3dab1e`) | `48` / `22` / `42` | `npkrender_gui_seed.npk` (`182` chk), `npkrender_integration_seed.npk` (`58` chk) | `NPKRENDER-GUI-MASTER-BLUEPRINT.md`, `NPKRENDER-INTEGRATION-BLUEPRINT.md` |
 | 11 | `Tier 2` | `shaglama/npkaudio` (`ee13f39`) | `28` / `12` / `22` | `npkaudio_seed.npk` (`48` chk) | `NPKAUDIO-MASTER-BLUEPRINT.md` |

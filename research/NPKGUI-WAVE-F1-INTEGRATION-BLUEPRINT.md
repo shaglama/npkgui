@@ -11,18 +11,18 @@ Mandate: `safety > correctness > performance > all else` (`100% --extra-picky=no
 
 With the creation of **`shaglama/npkbus`** (`b0e6b5c`), **`shaglama/npksvg`** (`2afffbb`), and **`shaglama/npkshader`** (`d73e5f1`), every single pure-Nitpick (`100% --extra-picky=no-wildx`, zero-C) library required for a complete, accessible, theme-reactive, hardware-accelerated Linux & embedded desktop application platform—and **`nitpick-ide` (Anvil)**—now exists as a dedicated repository with frozen contracts!
 
-Across all **11 live GitHub repositories** and **14 standalone master blueprints** in `RESEARCH`, the full stack totals **`372` granular Work Packages, `160` frozen Ports, and `306` machine-checkable Acceptance Gates**:
+Across all **11 live GitHub repositories** and **14 standalone master blueprints** in `RESEARCH`, the full stack totals **`374` granular Work Packages, `160` frozen Ports, and `308` machine-checkable Acceptance Gates**:
 
 | Wave / Tier | GitHub Repository (skeleton commit) | Master Blueprint in `RESEARCH` | WPs | Ports | Gates | Primary Cross-Repo Role |
 | :--- | :--- | :--- | :-: | :---: | :---: | :--- |
 | **Core T1–T2** | `npkcompress` (`e934f11`), `npktext-bidi` (`389a115`), `npkimg` (`91ed846`), `npktext-shape` (`c7bd6c3`) | 4 Foundation Blueprints + `NPKGUI-FONTS-*` (`24` WPs) | `128` | `56` | `106` | Compression (`zlib`/`Brotli`/`Zstd`/`LZ4`/`gzip`), UAX #9/`HL4` BiDi, images/LUTs/atlases, OpenType shaping & `COLRv1`. |
-| **Core T3–T4** | `npkvulkan` (`8c9b515`), `npkrender-fb` (`c6fadab`), `npkrender-gui` (`c3dab1e`) | 3 Render Blueprints + `NPKRENDER-INTEGRATION-*` (`20` WPs) | `104` | `45` | `88` | Supervised `NPKDRV03` Vulkan 1.4, zero-C DRM/KMS & SIMD tile framebuffer, unified `SceneIR` & `< 1`-frame hot failover. |
+| **Core T3–T4** | `npkvulkan` (`8c9b515`), `npkrender-fb` (`c6fadab`), `npkrender-gui` (`c3dab1e`) | 3 Render Blueprints + `NPKRENDER-INTEGRATION-*` (`20` WPs) | `106` | `45` | `90` | Supervised `NPKDRV03` Vulkan 1.4, zero-C DRM/KMS & SIMD tile framebuffer, unified `SceneIR` & `< 1`-frame hot failover. |
 | **Core T5** | `npkgui` (`80aed38`, Phase 2 Toolkit) | `NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md` | `36` | `14` | `26` | Pure-wire Wayland/X11/KMS `epoll` host, `EntityArena`, `Q26.6` Flexbox/Grid, `1M`-line `CodeEditorAnvil`, `AccessTree`. |
 | **Wave `F1-A`** | `shaglama/npkbus` (`b0e6b5c`) | `NPKBUS-MASTER-BLUEPRINT.md` | `28` | `12` | `22` | Pure-wire D-Bus v0.43 + `SCM_RIGHTS`: **AT-SPI2** screen readers, **XDG Desktop Portals** (`Settings`, `FileChooser`), **`logind`** rootless KMS! |
 | **Wave `F1-B`** | `shaglama/npksvg` (`2afffbb`) | `NPKSVG-MASTER-BLUEPRINT.md` | `26` | `11` | `22` | Bomb-immune SVG 2 / `.svgz` compiler, stroke expander, **`O(1)` `currentColor`/`var(--*)` theme slots** -> Slug 2026 & `4xN` strips. |
 | **Wave `F1-C`** | `shaglama/npkshader` (`d73e5f1`) | `NPKSHADER-MASTER-BLUEPRINT.md` | `32` | `13` | `24` | AOT `NpkSL`/WGSL compiler -> SPIR-V 1.6, MSL, HLSL, `.npk` reflection structs, & **`@gui_fragment` `Q16.16` `simd<int32,4>` CPU failover**! |
 | **Wave `F1-INT`** | *11-Repo Wave-F1 Integration* | **This Document** | `18` | `9` | `18` | End-to-end wiring (`F1-M1..M4`) of `npkbus`, `npksvg`, and `npkshader` into `npkgui`, `npkrender-gui`, `npkvulkan`, & `npkrender-fb`! |
-| **GRAND TOTAL** | **11 Live GitHub Repositories** | **14 Blueprints in `RESEARCH`** | **`372`** | **`160`** | **`306`** | **Complete verified pure-Nitpick v1.1 GUI, Vector, Shader & Desktop OS Stack** |
+| **GRAND TOTAL** | **11 Live GitHub Repositories** | **14 Blueprints in `RESEARCH`** | **`374`** | **`160`** | **`308`** | **Complete verified pure-Nitpick v1.1 GUI, Vector, Shader & Desktop OS Stack** |
 
 ---
 
@@ -103,8 +103,8 @@ The `Depends On` column lists integration WPs only: a WP also needs the WPs that
 | **`WP-F1I-13`** | **Track D** *(Rootless KMS & Chaos)* | `integration_f1/tests/test_logind_vt_switch_e2e.npk` | Simulates rootless `logind` `TakeDevice` (`memfd`/mock DRM fd via `SCM_RIGHTS`), active KMS rendering, `PauseDevice("pause")` VT switch away, synchronous `PauseDeviceComplete`, and `ResumeDevice` repaint with the fresh `evdev` fds it carries! | `WP-F1I-12` | `AT-F1I-16` |
 | **`WP-F1I-14`** | **Track D** *(Rootless KMS & Chaos)* | `integration_f1/tests/test_11repo_anvil_chaos.npk` | Ultimate 11-repository `nitpick-ide` dogfood & chaos suite: exercises `CodeEditorAnvil` (`HL4` BiDi + `npktext-shape`), `npksvg` icons, `npkshader` `@gui_fragment` widgets, `npkbus` AT-SPI2 + Portals, and mid-frame `npkvk_drv` `SIGSEGV` -> `npkrender-fb` failover (`0` leaks, `0` lost keystrokes!). | `WP-F1I-05`, `WP-F1I-08`, `WP-F1I-11`, `WP-F1I-13` | `AT-F1I-17`, `AT-F1I-18` |
 | **`WP-F1I-15`** | **Final Signoff** | `scripts/verify_all_11_nikos.sh` | Batch formal verification sweep running `SROA -> ikos-pp -> ikos-analyzer` across all 11 repositories' contract/validator proof harnesses **including** `npkshader`-generated Nitpick modules (`0` errors, `0` warnings). | `WP-F1I-01..14` | `AT-F1I-02` |
-| **`WP-F1I-16`** | **Final Signoff** | `scripts/run_f1_m1_to_m4_ci.sh` | Single-command turnkey 11-repository CI pipeline running all 306 ecosystem gates headlessly (`lavapipe` + `mock_dbus_broker` + NIKOS). | `WP-F1I-14`, `WP-F1I-15` | `AT-F1I-01..18` |
-| **`WP-F1I-17`** | **Final Signoff** | `roadmap/WAVE-F1-LEDGER.md` | Master 11-repository SHA, `372`-WP / `160`-Port / `306`-Gate signoff table, PSNR ledger, and Wave `F2` (`npkmetal`, `npkd3d12`, Win32/macOS hosts) readiness checklist. | `WP-F1I-16` | `AT-F1I-01..18` |
+| **`WP-F1I-16`** | **Final Signoff** | `scripts/run_f1_m1_to_m4_ci.sh` | Single-command turnkey 11-repository CI pipeline running all 308 ecosystem gates headlessly (`lavapipe` + `mock_dbus_broker` + NIKOS). | `WP-F1I-14`, `WP-F1I-15` | `AT-F1I-01..18` |
+| **`WP-F1I-17`** | **Final Signoff** | `roadmap/WAVE-F1-LEDGER.md` | Master 11-repository SHA, `374`-WP / `160`-Port / `308`-Gate signoff table, PSNR ledger, and Wave `F2` (`npkmetal`, `npkd3d12`, Win32/macOS hosts) readiness checklist. | `WP-F1I-16` | `AT-F1I-01..18` |
 | **`WP-F1I-18`** | **Final Signoff** | `README-WAVE-F1.md` | Operational & developer guide for the complete 11-repository pure-Nitpick v1.1 GUI & desktop stack. | `WP-F1I-17` | `AT-F1I-18` |
 
 ---
