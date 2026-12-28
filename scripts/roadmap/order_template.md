@@ -88,7 +88,7 @@ Work in the stack waits on these. Each is named where it blocks something.
 
 ### npkcompress
 
-`WP-02` and `WP-03` share `AT-CMP-04`. The first checks byte access and bit I/O. The second checks history bounds and overlapping matches. The full gate needs both.
+`WP-02` and `WP-03` share `AT-CMP-04`. The first checks byte access and bit I/O. The second checks history bounds and overlapping matches. The full gate needs both. `WP-04` and `WP-05` share `AT-CMP-05`. The first checks Adler-32, CRC-32 and CRC-16. The second checks XXH32 and XXH64. The full gate needs both.
 
 {{npkcompress/research/NPKCOMPRESS-MASTER-BLUEPRINT.md}}
 
