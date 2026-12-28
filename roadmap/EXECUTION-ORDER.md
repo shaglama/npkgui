@@ -94,7 +94,7 @@ Stage 0 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-00` `nitpick.toml`, `scripts/build.sh` (+3) — `AT-CMP-01`, `AT-CMP-02`
 - [x] `WP-01` `src/contracts/handles.npk`, `src/contracts/stream_types.npk` (+3) — `AT-CMP-01..03`
 - [x] `WP-02` `src/session/bit_io.npk` — `AT-CMP-04`
-- [ ] `WP-03` `src/session/ring_window.npk` — `AT-CMP-04`
+- [x] `WP-03` `src/session/ring_window.npk` — `AT-CMP-04`
 
 Stage 1 (tracks can run side by side; within a track, in the order listed):
 - [ ] `WP-04` `src/checksum/adler_crc32.npk` (Track A) — `AT-CMP-05`
