@@ -101,7 +101,7 @@ Stage 1 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-05` `src/checksum/xxhash.npk` (Track A) — `AT-CMP-05`
 - [x] `WP-06` `src/deflate/huff_tables.npk` (Track B) — `AT-CMP-06`
 - [x] `WP-07` `src/deflate/inflate.npk` (Track B) — `AT-CMP-06`, `AT-CMP-07`
-- [ ] `WP-11` `src/lzw/lzw_codec.npk` (Track C) — `AT-CMP-10`
+- [x] `WP-11` `src/lzw/lzw_codec.npk` (Track C) — `AT-CMP-10`
 - [ ] `WP-12` `src/lzw/lzw_codec.npk` (Track C; deferred: skip for the first release) — `AT-CMP-10`
 - [ ] `WP-13` `tools/gen_brotli_static_dict.py`, `src/brotli/static_dict.npk` (Track D) — `AT-CMP-11`
 
