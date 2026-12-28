@@ -88,7 +88,7 @@ Work in the stack waits on these. Each is named where it blocks something.
 
 ### npkcompress
 
-`WP-02` and `WP-03` share `AT-CMP-04`. The first checks byte access and bit I/O. The second checks history bounds and overlapping matches. The full gate needs both. `WP-04` and `WP-05` share `AT-CMP-05`. The first checks Adler-32, CRC-32 and CRC-16. The second checks XXH32 and XXH64. The full gate needs both.
+`WP-02` and `WP-03` share `AT-CMP-04`. The first checks byte access and bit I/O. The second checks history bounds and overlapping matches. The full gate needs both. `WP-04` and `WP-05` share `AT-CMP-05`. The first checks Adler-32, CRC-32 and CRC-16. The second checks XXH32 and XXH64. The full gate needs both. `WP-08` and `WP-09` share `AT-CMP-08`. The first checks levels `0..3` and `FastPng`. The second checks levels `4..9` and the level `6` Silesia size bound. The full gate needs both.
 
 Stage 0 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-00` `nitpick.toml`, `scripts/build.sh` (+3) — `AT-CMP-01`, `AT-CMP-02`
@@ -106,7 +106,7 @@ Stage 1 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-13` `tools/gen_brotli_static_dict.py`, `src/brotli/static_dict.npk` (Track D) — `AT-CMP-11`
 
 Stage 2 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-08` `src/deflate/deflate_enc.npk` (Track B) — `AT-CMP-08`
+- [x] `WP-08` `src/deflate/deflate_enc.npk` (Track B) — `AT-CMP-08`
 - [ ] `WP-09` `src/deflate/deflate_enc.npk` (Track B) — `AT-CMP-08`
 - [ ] `WP-10` `src/deflate/zlib_gzip.npk` (Track B) — `AT-CMP-09`
 - [ ] `WP-14` `src/brotli/brotli_prefix_ctx.npk` (Track D) — `AT-CMP-12`
