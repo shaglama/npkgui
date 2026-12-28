@@ -103,7 +103,7 @@ Stage 1 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-07` `src/deflate/inflate.npk` (Track B) — `AT-CMP-06`, `AT-CMP-07`
 - [x] `WP-11` `src/lzw/lzw_codec.npk` (Track C) — `AT-CMP-10`
 - [ ] `WP-12` `src/lzw/lzw_codec.npk` (Track C; deferred: skip for the first release) — `AT-CMP-10`
-- [ ] `WP-13` `tools/gen_brotli_static_dict.py`, `src/brotli/static_dict.npk` (Track D) — `AT-CMP-11`
+- [x] `WP-13` `tools/gen_brotli_static_dict.py`, `src/brotli/static_dict.npk` (Track D) — `AT-CMP-11`
 
 Stage 2 (tracks can run side by side; within a track, in the order listed):
 - [ ] `WP-08` `src/deflate/deflate_enc.npk` (Track B) — `AT-CMP-08`
