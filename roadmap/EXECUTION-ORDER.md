@@ -79,7 +79,7 @@ Work in the stack waits on these. Each is named where it blocks something.
 
 ### 0.3 Baseline
 
-- [ ] `scripts/verify_seed.sh --require-nikos` passes in all 18 repositories (24 seeds). It did on 2026-12-27 with `npkc` `2ab8d2c`, LLVM 20.1 and NIKOS.
+- [x] `scripts/verify_seed.sh --require-nikos` passes in all 18 repositories (24 seeds). It did on 2026-12-27 with `npkc` `2ab8d2c`, LLVM 20.1 and NIKOS.
 - [ ] Every repository's `WP-00` / `WP-xxx-01` and `-02` (manifest, build script, contracts) is done before other work in that repository starts. These are the first rounds below.
 
 ## Step 1. Foundations without dependencies (side by side)
@@ -89,7 +89,7 @@ Work in the stack waits on these. Each is named where it blocks something.
 ### npkcompress
 
 Stage 0 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-00` `nitpick.toml`, `scripts/build.sh` (+3) — `AT-CMP-01`, `AT-CMP-02`
+- [x] `WP-00` `nitpick.toml`, `scripts/build.sh` (+3) — `AT-CMP-01`, `AT-CMP-02`
 - [ ] `WP-01` `src/contracts/handles.npk`, `src/contracts/stream_types.npk` (+3) — `AT-CMP-01..03`
 - [ ] `WP-02` `src/session/bit_io.npk` — `AT-CMP-04`
 - [ ] `WP-03` `src/session/ring_window.npk` — `AT-CMP-04`
