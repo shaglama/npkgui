@@ -109,7 +109,7 @@ Stage 2 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-08` `src/deflate/deflate_enc.npk` (Track B) — `AT-CMP-08`
 - [x] `WP-09` `src/deflate/deflate_enc.npk` (Track B) — `AT-CMP-08`
 - [x] `WP-10` `src/deflate/zlib_gzip.npk` (Track B) — `AT-CMP-09`
-- [ ] `WP-14` `src/brotli/brotli_prefix_ctx.npk` (Track D) — `AT-CMP-12`
+- [x] `WP-14` `src/brotli/brotli_prefix_ctx.npk` (Track D) — `AT-CMP-12`
 - [ ] `WP-15` `src/brotli/brotli_dec.npk` (Track D) — `AT-CMP-12`, `AT-CMP-13`
 - [ ] `WP-18` `src/zstd/fse_huf.npk` (Track E) — `AT-CMP-15`
 - [ ] `WP-19` `src/zstd/zstd_dec.npk` (Track E) — `AT-CMP-15`, `AT-CMP-16`
