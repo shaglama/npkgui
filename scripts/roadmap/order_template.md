@@ -14,7 +14,7 @@ How to use it:
 
 ### 0.1 Decisions for the owner
 
-Each has a recommendation; the plans are written as if the recommendation is taken, so a different answer means editing the blueprint named.
+The plans assume the recommended choices. A check here records owner approval of the approach. Track implementation, measurements and external requests separately. If a decision changes, update the corresponding blueprint.
 
 Stack-wide:
 

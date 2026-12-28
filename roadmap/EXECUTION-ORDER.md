@@ -14,60 +14,60 @@ How to use it:
 
 ### 0.1 Decisions for the owner
 
-Each has a recommendation; the plans are written as if the recommendation is taken, so a different answer means editing the blueprint named.
+The plans assume the recommended choices. A check here records owner approval of the approach. Track implementation, measurements and external requests separately. If a decision changes, update the corresponding blueprint.
 
 Stack-wide:
 
-- [ ] Three rendering repositories, one job each. `npkvulkan` is the Vulkan binding and holds no shader. `npkrender-gpu` is the GPU renderer, the twin of `npkrender-fb`: instance records, the built-in shaders, the closed pipeline set, pages, targets. `npkrender-scene` is the scene layer over the two: scene, batching, glyph and asset caches, lowering to each renderer, failover. A later Metal, Direct3D 12 or OpenGL path is a device inside `npkrender-gpu`, and nothing above it changes. The alternative, folding the scene layer into `npkrender-gpu`, was not taken: a repository named for the GPU would then hold the CPU failover and the scene layer. Recommended: keep. The scene layer was named `npkrender-gui` until 2026-12-27; it was renamed because that name was confused with `npkgui`. Its identifiers keep the `RGUI` prefix.
-- [ ] Glyph rasterization, colour-glyph compositing, the Slug packer and the glyph cache live in `npkrender-scene` (`WP-RGUI-29..36`), and `npkgui` Phase 1 is text layout only. This was a restructuring made in the third review pass, because a renderer in a lower tier could not import a rasterizer from `npkgui`. Recommended: keep.
-- [ ] Threads: one UI thread owns all toolkit state, and a `WorkPool` built from thread functions and channels (`npkgui` master blueprint, section 2.5) takes file reads, decoding and scanning. Libraries export thread bodies and the application starts them. Recommended: keep. The framebuffer renderer stays on one thread until its benchmark exists.
-- [ ] Reference machine for every timing gate. Recommended: one sentence used everywhere ("x86-64 desktop core of 2020 or later, `-O2`, median of five runs"), recorded with the machine's name in `roadmap/PERF-BASELINE.md` by the first work package that measures anything; CI compares against its own recorded baseline with a 25% allowance.
+- [x] Three rendering repositories, one job each. `npkvulkan` is the Vulkan binding and holds no shader. `npkrender-gpu` is the GPU renderer, the twin of `npkrender-fb`: instance records, the built-in shaders, the closed pipeline set, pages, targets. `npkrender-scene` is the scene layer over the two: scene, batching, glyph and asset caches, lowering to each renderer, failover. A later Metal, Direct3D 12 or OpenGL path is a device inside `npkrender-gpu`, and nothing above it changes. The alternative, folding the scene layer into `npkrender-gpu`, was not taken: a repository named for the GPU would then hold the CPU failover and the scene layer. Recommended: keep. The scene layer was named `npkrender-gui` until 2026-12-27; it was renamed because that name was confused with `npkgui`. Its identifiers keep the `RGUI` prefix.
+- [x] Glyph rasterization, colour-glyph compositing, the Slug packer and the glyph cache live in `npkrender-scene` (`WP-RGUI-29..36`), and `npkgui` Phase 1 is text layout only. This was a restructuring made in the third review pass, because a renderer in a lower tier could not import a rasterizer from `npkgui`. Recommended: keep.
+- [x] Threads: one UI thread owns all toolkit state, and a `WorkPool` built from thread functions and channels (`npkgui` master blueprint, section 2.5) takes file reads, decoding and scanning. Libraries export thread bodies and the application starts them. Recommended: keep. The framebuffer renderer stays on one thread until its benchmark exists.
+- [x] Reference machine for every timing gate. Recommended: one sentence used everywhere ("x86-64 desktop core of 2020 or later, `-O2`, median of five runs"), recorded with the machine's name in `roadmap/PERF-BASELINE.md` by the first work package that measures anything; CI compares against its own recorded baseline with a 25% allowance.
 - [ ] Bundled fonts (`WP-25`): pick one UI sans and one monospace family under the SIL Open Font License, and STIX Two Math for `npkdocview` (needs CFF outlines in `npktext-shape`). The embedded fallback is a Latin subset of the UI sans of at most `96 KiB`.
 - [ ] Slug GPU text: the patent owner states the patent was dedicated to the public on March 17, 2026 and the reference shaders are MIT. Before the Slug tier ships, record the terminal disclaimer as it appears in the USPTO file (`WP-RGUI-34`).
 - [ ] Citations: several CVE, GHSA and issue numbers in the first draft could not be verified and are marked "(unverified id)". Nothing in a gate depends on one. Either verify them or delete them before publishing the blueprints more widely.
 
 Foundations (`npkcompress`, `npkimg`, `npktext-bidi`, `npktext-shape`):
 
-- [ ] Deferred in `npkcompress`: the LZW encoder (`WP-12`), the Brotli encoder (`WP-17`) and formatted Zstd dictionaries. Recommended: accept; nothing in the first release needs them.
-- [ ] The reproducible tar writer for the release bundle lives in `npkcompress` (`WP-24`). Recommended: keep.
-- [ ] Colour in `npkimg`: images with ICC profiles, `gAMA` or HDR transfer functions are returned unconverted and flagged. Recommended: accept for the first release.
-- [ ] Throughput floors (`AT-CMP-23`, `AT-IMG-24`, `AT-SHP-25`) are first guesses relative to reference libraries. Recommended: keep, and raise them to half the measured ratio once numbers exist.
-- [ ] Complex-script shapers (Indic, Universal Shaping Engine, Myanmar, Khmer, Thai) do not block the first release: consumers integrate at `npktext-shape` `WP-27` with a flagged default fallback. Recommended: yes.
-- [ ] Shaping and font-data references are fontTools and a pinned `hb-shape` build; font files are read onto the heap (no mapping); `avar` version 2 is deferred. Recommended: yes to all three.
+- [x] Deferred in `npkcompress`: the LZW encoder (`WP-12`), the Brotli encoder (`WP-17`) and formatted Zstd dictionaries. Recommended: accept; nothing in the first release needs them.
+- [x] The reproducible tar writer for the release bundle lives in `npkcompress` (`WP-24`). Recommended: keep.
+- [x] Colour in `npkimg`: images with ICC profiles, `gAMA` or HDR transfer functions are returned unconverted and flagged. Recommended: accept for the first release.
+- [x] Throughput floors (`AT-CMP-23`, `AT-IMG-24`, `AT-SHP-25`) are first guesses relative to reference libraries. Recommended: keep, and raise them to half the measured ratio once numbers exist.
+- [x] Complex-script shapers (Indic, Universal Shaping Engine, Myanmar, Khmer, Thai) do not block the first release: consumers integrate at `npktext-shape` `WP-27` with a flagged default fallback. Recommended: yes.
+- [x] Shaping and font-data references are fontTools and a pinned `hb-shape` build; font files are read onto the heap (no mapping); `avar` version 2 is deferred. Recommended: yes to all three.
 
 Rendering (`npkvulkan`, `npkrender-gpu`, `npkrender-fb`, `npkrender-scene`):
 
-- [ ] Driver watchdog deadlines of `2 s` / `10 s` / `30 s` instead of `50 ms`, so a first shader compile cannot kill the driver. The cost is slower failover after a hang (a crash is still immediate). Recommended: keep.
-- [ ] Explicit sync (`linux-drm-syncobj-v1`) deferred; the retained shadow frame on by default in `npkrender-fb` (`7.9 MiB` at 1080p, `31.6 MiB` at 4K per window). Recommended: accept both.
-- [ ] Built-in shaders: the plan hand-assembles them in `npkrender-gpu` with `npkvulkan`'s `SpirvBuilder` until `npkshader` is ready (`PORT-F1I-01`). The alternative is to generate them from `npkshader` from the start; that makes `npkshader` a prerequisite of `npkrender-gpu`'s shader work (`WP-GPU-06..09`).
-- [ ] GPU bring-up is sliced: the first frames are drawn by the framebuffer, then one device creation and one pipeline compile per call run between frames until the GPU renderer is ready. A compile thread inside the C driver would remove the remaining hitch (one compile on a cold cache) and is deferred until a measurement asks for it. Recommended: accept.
-- [ ] On a software Vulkan device (`lavapipe`) or an X11 present path that copies, the renderer stays on the framebuffer unless forced. Recommended: keep.
-- [ ] Gradients on both renderers read one 1,024-entry ramp, so smooth gradients agree across renderers and hard stops are checked per renderer. Luminance masks are deferred: an SVG luminance mask is drawn as an alpha mask and reported. Recommended: accept both.
-- [ ] Lowest priority, candidates to cut: the fbdev backend (`WP-FB-13`) and VP9.
+- [x] Driver watchdog deadlines of `2 s` / `10 s` / `30 s` instead of `50 ms`, so a first shader compile cannot kill the driver. The cost is slower failover after a hang (a crash is still immediate). Recommended: keep.
+- [x] Explicit sync (`linux-drm-syncobj-v1`) deferred; the retained shadow frame on by default in `npkrender-fb` (`7.9 MiB` at 1080p, `31.6 MiB` at 4K per window). Recommended: accept both.
+- [x] Built-in shaders: the plan hand-assembles them in `npkrender-gpu` with `npkvulkan`'s `SpirvBuilder` until `npkshader` is ready (`PORT-F1I-01`). The alternative is to generate them from `npkshader` from the start; that makes `npkshader` a prerequisite of `npkrender-gpu`'s shader work (`WP-GPU-06..09`).
+- [x] GPU bring-up is sliced: the first frames are drawn by the framebuffer, then one device creation and one pipeline compile per call run between frames until the GPU renderer is ready. A compile thread inside the C driver would remove the remaining hitch (one compile on a cold cache) and is deferred until a measurement asks for it. Recommended: accept.
+- [x] On a software Vulkan device (`lavapipe`) or an X11 present path that copies, the renderer stays on the framebuffer unless forced. Recommended: keep.
+- [x] Gradients on both renderers read one 1,024-entry ramp, so smooth gradients agree across renderers and hard stops are checked per renderer. Luminance masks are deferred: an SVG luminance mask is drawn as an alpha mask and reported. Recommended: accept both.
+- [x] Lowest priority, candidates to cut: the fbdev backend (`WP-FB-13`) and VP9.
 
 Vector assets and shaders (`npksvg`, `npkshader`):
 
-- [ ] One SPIR-V validator, kept in `npkvulkan`; `npkshader`'s emitter checks a subset of it on its own output. Recommended: keep.
-- [ ] Custom-shader CPU kernels are `Q16.16` fixed point, with a parity bound stated per shader class instead of one bound for all. Recommended: keep.
-- [ ] `npkshader` bundles default to the `scalar` block layout (needs `scalarBlockLayout`), with `--layout=std` for devices without it. MSL and HLSL output are deferred to Wave F2. Recommended: accept.
-- [ ] `npksvg` refuses internal DTD subsets and supports markers in the first release (`WP-SVG-28`). Recommended: keep.
+- [x] One SPIR-V validator, kept in `npkvulkan`; `npkshader`'s emitter checks a subset of it on its own output. Recommended: keep.
+- [x] Custom-shader CPU kernels are `Q16.16` fixed point, with a parity bound stated per shader class instead of one bound for all. Recommended: keep.
+- [x] `npkshader` bundles default to the `scalar` block layout (needs `scalarBlockLayout`), with `--layout=std` for devices without it. MSL and HLSL output are deferred to Wave F2. Recommended: accept.
+- [x] `npksvg` refuses internal DTD subsets and supports markers in the first release (`WP-SVG-28`). Recommended: keep.
 
 Desktop services and media (`npkbus`, `npkaudio`, `npkvideo`):
 
-- [ ] X11 input methods through the IBus and Fcitx bus clients (`PORT-BUS-13`), with XIM deferred. Recommended: yes.
-- [ ] Deferred in `npkbus`: ScreenCast, GlobalShortcuts and the tray. Recommended: accept.
+- [x] X11 input methods through the IBus and Fcitx bus clients (`PORT-BUS-13`), with XIM deferred. Recommended: yes.
+- [x] Deferred in `npkbus`: ScreenCast, GlobalShortcuts and the tray. Recommended: accept.
 - [ ] AAC-LC audio (`WP-AUD-31`) in the first release. Recommended: yes if playing ordinary MP4 files matters; otherwise say that MP4 means FLAC, Opus or PCM audio.
-- [ ] No software decoder for interframe video: machines without Vulkan Video play only QOI-Stream and MJPEG. Recommended: accept.
+- [x] No software decoder for interframe video: machines without Vulkan Video play only QOI-Stream and MJPEG. Recommended: accept.
 - [ ] Shipping H.264 and HEVC header parsers is a patent question for the owner; the code is isolated so it can be left out. AV1 and VP9 need no decision.
-- [ ] Video decode runs inside the renderer's driver process; HDR sources play dim and flagged. Recommended: accept both for the first release.
+- [x] Video decode runs inside the renderer's driver process; HDR sources play dim and flagged. Recommended: accept both for the first release.
 
 Applications (`npkterm`, `npkdocview`, `npktest-ui`, `npkforge`):
 
-- [ ] The terminal starts its child through a small trampoline executable (`npkterm-ptyexec`), which needs no runtime change. Ask the compiler team for an opt-out of `NO_NEW_PRIVS` in `clone_exec` for terminal children; without it `sudo` and `su` fail inside the terminal.
-- [ ] `npkdocview` takes media through host hooks and no longer depends on `npkvideo`; `npktest-ui` depends on neither `npkvideo` nor `npkdocview`. Recommended: keep. This is why Step 8 can come before Step 9.
-- [ ] Golden frames are stored from the framebuffer backend and compared exactly; the GPU backend is compared against the framebuffer, never stored. Recommended: keep.
-- [ ] IDE proof data comes from `nitpickd` (the language server serves the proof methods), not from a second runner built into the IDE. Recommended: yes; it is a request to the `npkide` maintainers.
-- [ ] UI tests are run from the IDE by a separate tool (`ide.test.run_ui`) that asks a human, not through the gated build action. Lexers live in `npkdocview`. An untrusted workspace starts no child process. Machine-driven reads of dotfiles and ignored files need a human grant. Recommended: yes to all four.
+- [x] The terminal starts its child through a small trampoline executable (`npkterm-ptyexec`), which needs no runtime change. Ask the compiler team for an opt-out of `NO_NEW_PRIVS` in `clone_exec` for terminal children; without it `sudo` and `su` fail inside the terminal.
+- [x] `npkdocview` takes media through host hooks and no longer depends on `npkvideo`; `npktest-ui` depends on neither `npkvideo` nor `npkdocview`. Recommended: keep. This is why Step 8 can come before Step 9.
+- [x] Golden frames are stored from the framebuffer backend and compared exactly; the GPU backend is compared against the framebuffer, never stored. Recommended: keep.
+- [x] IDE proof data comes from `nitpickd` (the language server serves the proof methods), not from a second runner built into the IDE. Recommended: yes; it is a request to the `npkide` maintainers.
+- [x] UI tests are run from the IDE by a separate tool (`ide.test.run_ui`) that asks a human, not through the gated build action. Lexers live in `npkdocview`. An untrusted workspace starts no child process. Machine-driven reads of dotfiles and ignored files need a human grant. Recommended: yes to all four.
 
 ### 0.2 Requests outside the 18 repositories
 
@@ -90,7 +90,7 @@ Work in the stack waits on these. Each is named where it blocks something.
 
 Stage 0 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-00` `nitpick.toml`, `scripts/build.sh` (+3) — `AT-CMP-01`, `AT-CMP-02`
-- [ ] `WP-01` `src/contracts/handles.npk`, `src/contracts/stream_types.npk` (+3) — `AT-CMP-01..03`
+- [x] `WP-01` `src/contracts/handles.npk`, `src/contracts/stream_types.npk` (+3) — `AT-CMP-01..03`
 - [ ] `WP-02` `src/session/bit_io.npk` — `AT-CMP-04`
 - [ ] `WP-03` `src/session/ring_window.npk` — `AT-CMP-04`
 
