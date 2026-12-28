@@ -88,7 +88,7 @@ Work in the stack waits on these. Each is named where it blocks something.
 
 ### npkcompress
 
-`WP-02` and `WP-03` share `AT-CMP-04`. The first checks byte access and bit I/O. The second checks history bounds and overlapping matches. The full gate needs both. `WP-04` and `WP-05` share `AT-CMP-05`. The first checks Adler-32, CRC-32 and CRC-16. The second checks XXH32 and XXH64. The full gate needs both. `WP-08` and `WP-09` share `AT-CMP-08`. The first checks levels `0..3` and `FastPng`. The second checks levels `4..9` and the level `6` Silesia size bound. The full gate needs both.
+`WP-02` and `WP-03` share `AT-CMP-04`. The first checks byte access and bit I/O. The second checks history bounds and overlapping matches. The full gate needs both. `WP-04` and `WP-05` share `AT-CMP-05`. The first checks Adler-32, CRC-32 and CRC-16. The second checks XXH32 and XXH64. The full gate needs both. `WP-08` and `WP-09` share `AT-CMP-08`. The first checks levels `0..3` and `FastPng`. The second checks levels `4..9` and the level `6` Silesia size bound. The full gate needs both. `WP-15` and `WP-16` share `AT-CMP-13`. The first checks stream and meta-block headers, uncompressed and metadata blocks, literal-only compressed blocks and 3-category block switches. The second checks the 4-distance ring, `NPOSTFIX`/`NDIRECT` distances, static-dictionary transforms and full `google/brotli` corpus parity. The full gate needs both.
 
 Stage 0 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-00` `nitpick.toml`, `scripts/build.sh` (+3) — `AT-CMP-01`, `AT-CMP-02`
@@ -110,7 +110,7 @@ Stage 2 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-09` `src/deflate/deflate_enc.npk` (Track B) — `AT-CMP-08`
 - [x] `WP-10` `src/deflate/zlib_gzip.npk` (Track B) — `AT-CMP-09`
 - [x] `WP-14` `src/brotli/brotli_prefix_ctx.npk` (Track D) — `AT-CMP-12`
-- [ ] `WP-15` `src/brotli/brotli_dec.npk` (Track D) — `AT-CMP-12`, `AT-CMP-13`
+- [x] `WP-15` `src/brotli/brotli_dec.npk` (Track D) — `AT-CMP-12`, `AT-CMP-13`
 - [ ] `WP-18` `src/zstd/fse_huf.npk` (Track E) — `AT-CMP-15`
 - [ ] `WP-19` `src/zstd/zstd_dec.npk` (Track E) — `AT-CMP-15`, `AT-CMP-16`
 - [ ] `WP-22` `src/lz4/lz4_codec.npk` (Track C) — `AT-CMP-18`, `AT-CMP-23`
