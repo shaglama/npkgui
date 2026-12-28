@@ -8,7 +8,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
-repos="npkcompress npkimg npktext-bidi npktext-shape npksvg npkshader npkbus npkvulkan npkrender-gpu npkrender-fb npkrender-gui npkaudio npkgui npkvideo npkterm npkdocview npktest-ui npkforge"
+repos="npkcompress npkimg npktext-bidi npktext-shape npksvg npkshader npkbus npkvulkan npkrender-gpu npkrender-fb npkrender-scene npkaudio npkgui npkvideo npkterm npkdocview npktest-ui npkforge"
 for r in $repos; do
     echo "[regen] verifying $r"
     if ! (cd "$root/$r" && ./scripts/verify_seed.sh --require-nikos) > "$logs/$r.log" 2>&1; then

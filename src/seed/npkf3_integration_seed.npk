@@ -27,7 +27,7 @@ pub func:resolve_diag_target_line = int64(int64:one_based_line, int64:doc_total_
     pass (is (zero_idx > max_idx) : max_idx : zero_idx);
 };
 
-// 3. `npkvideo` -> `npkrender-gui` `ExternalSurface` Live Failover Router (`VkSamplerYcbcrConversion` -> `npkrender-fb` SIMD `NV12`).
+// 3. `npkvideo` -> `npkrender-scene` `ExternalSurface` Live Failover Router (`VkSamplerYcbcrConversion` -> `npkrender-fb` SIMD `NV12`).
 pub func:route_video_present_path = int64(int64:active_render_backend, bool:vk_ycbcr_ready, bool:cpu_nv12_mapped) pure never fails {
     if ((active_render_backend == 1i64) && vk_ycbcr_ready) {
         pass 1i64;

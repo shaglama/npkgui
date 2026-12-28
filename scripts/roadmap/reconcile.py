@@ -4,7 +4,7 @@
 import re,glob,os,sys
 R=os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))   # the directory that holds all the repositories side by side
 LOGS=sys.argv[1]
-ORDER='npkcompress npkimg npktext-bidi npktext-shape npksvg npkshader npkbus npkvulkan npkrender-gpu npkrender-fb npkrender-gui npkaudio npkgui npkvideo npkterm npkdocview npktest-ui npkforge'.split()
+ORDER='npkcompress npkimg npktext-bidi npktext-shape npksvg npkshader npkbus npkvulkan npkrender-gpu npkrender-fb npkrender-scene npkaudio npkgui npkvideo npkterm npkdocview npktest-ui npkforge'.split()
 def defs(path):
     s=open(path,encoding='utf-8').read(); out={}
     for line in s.split('\n'):
@@ -59,7 +59,7 @@ def get_row(line):
 def sumc(names): return tuple(sum(C[n][i] for n in names) for i in range(3))
 F='NPKGUI-FONTS-RENDERING-AND-INTEGRATION-BLUEPRINT.md'
 T12=sumc(['NPKCOMPRESS-MASTER-BLUEPRINT.md','NPKTEXT-BIDI-MASTER-BLUEPRINT.md','NPKIMG-MASTER-BLUEPRINT.md','NPKTEXT-SHAPE-MASTER-BLUEPRINT.md',F])
-T34=sumc(['NPKVULKAN-MASTER-BLUEPRINT.md','NPKRENDER-GPU-MASTER-BLUEPRINT.md','NPKRENDER-FB-MASTER-BLUEPRINT.md','NPKRENDER-GUI-MASTER-BLUEPRINT.md','NPKRENDER-INTEGRATION-BLUEPRINT.md'])
+T34=sumc(['NPKVULKAN-MASTER-BLUEPRINT.md','NPKRENDER-GPU-MASTER-BLUEPRINT.md','NPKRENDER-FB-MASTER-BLUEPRINT.md','NPKRENDER-SCENE-MASTER-BLUEPRINT.md','NPKRENDER-INTEGRATION-BLUEPRINT.md'])
 def table_file(path, own):
     L=open(path,encoding='utf-8').read().split('\n'); out=[]; acc=None; changed=0
     for l in L:
@@ -92,10 +92,10 @@ def sub(path, pairs):
         s=s2
     open(path,'w',encoding='utf-8').write(s)
 G=f'{R}/npkgui/research/'
-for f,own in [(G+'NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md','NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md'),(G+F,F),(G+'NPKGUI-WAVE-F1-INTEGRATION-BLUEPRINT.md','NPKGUI-WAVE-F1-INTEGRATION-BLUEPRINT.md'),(G+'NPKGUI-WAVE-F3-INTEGRATION-BLUEPRINT.md','NPKGUI-WAVE-F3-INTEGRATION-BLUEPRINT.md'),(G+'NPKGUI-WAVE-F4-CAPSTONE-INTEGRATION-BLUEPRINT.md','NPKGUI-WAVE-F4-CAPSTONE-INTEGRATION-BLUEPRINT.md'),(f'{R}/npkrender-gui/research/NPKRENDER-INTEGRATION-BLUEPRINT.md','NPKRENDER-INTEGRATION-BLUEPRINT.md')]:
+for f,own in [(G+'NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md','NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md'),(G+F,F),(G+'NPKGUI-WAVE-F1-INTEGRATION-BLUEPRINT.md','NPKGUI-WAVE-F1-INTEGRATION-BLUEPRINT.md'),(G+'NPKGUI-WAVE-F3-INTEGRATION-BLUEPRINT.md','NPKGUI-WAVE-F3-INTEGRATION-BLUEPRINT.md'),(G+'NPKGUI-WAVE-F4-CAPSTONE-INTEGRATION-BLUEPRINT.md','NPKGUI-WAVE-F4-CAPSTONE-INTEGRATION-BLUEPRINT.md'),(f'{R}/npkrender-scene/research/NPKRENDER-INTEGRATION-BLUEPRINT.md','NPKRENDER-INTEGRATION-BLUEPRINT.md')]:
     print(os.path.basename(f), 'rows changed:', table_file(f,own))
 # group totals for text
-b8=['NPKCOMPRESS-MASTER-BLUEPRINT.md','NPKTEXT-BIDI-MASTER-BLUEPRINT.md','NPKIMG-MASTER-BLUEPRINT.md','NPKTEXT-SHAPE-MASTER-BLUEPRINT.md','NPKVULKAN-MASTER-BLUEPRINT.md','NPKRENDER-GPU-MASTER-BLUEPRINT.md','NPKRENDER-FB-MASTER-BLUEPRINT.md','NPKRENDER-GUI-MASTER-BLUEPRINT.md','NPKRENDER-INTEGRATION-BLUEPRINT.md',F,'NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md']
+b8=['NPKCOMPRESS-MASTER-BLUEPRINT.md','NPKTEXT-BIDI-MASTER-BLUEPRINT.md','NPKIMG-MASTER-BLUEPRINT.md','NPKTEXT-SHAPE-MASTER-BLUEPRINT.md','NPKVULKAN-MASTER-BLUEPRINT.md','NPKRENDER-GPU-MASTER-BLUEPRINT.md','NPKRENDER-FB-MASTER-BLUEPRINT.md','NPKRENDER-SCENE-MASTER-BLUEPRINT.md','NPKRENDER-INTEGRATION-BLUEPRINT.md',F,'NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md']
 S8=sumc(b8); S5=sumc(b8[:4]+[F])
 b11=b8+['NPKBUS-MASTER-BLUEPRINT.md','NPKSVG-MASTER-BLUEPRINT.md','NPKSHADER-MASTER-BLUEPRINT.md','NPKGUI-WAVE-F1-INTEGRATION-BLUEPRINT.md']; S11=sumc(b11)
 b15=b11+['NPKAUDIO-MASTER-BLUEPRINT.md','NPKVIDEO-MASTER-BLUEPRINT.md','NPKTERM-MASTER-BLUEPRINT.md','NPKDOCVIEW-MASTER-BLUEPRINT.md','NPKGUI-WAVE-F3-INTEGRATION-BLUEPRINT.md']; S15=sumc(b15)
@@ -106,7 +106,7 @@ sub(G+'NPKGUI-WAVE-F1-INTEGRATION-BLUEPRINT.md',[(r'the full stack totals \*\*`\
 sub(G+'NPKGUI-WAVE-F3-INTEGRATION-BLUEPRINT.md',[(r'`20` Master Blueprints, `\d+` WPs, `\d+` Ports, `\d+` Gates\)',f'`20` Master Blueprints, `{S15[0]}` WPs, `{S15[1]}` Ports, `{S15[2]}` Gates)'),(r'verifying all `\d+` ecosystem gates',f'verifying all `{S15[2]}` ecosystem gates'),(r'`\d+` Live NIKOS `SAFE` Phase-0 Seeds',f'`{NSEED-3}` Live NIKOS `SAFE` Phase-0 Seeds')])
 sub(G+'NPKGUI-WAVE-F4-CAPSTONE-INTEGRATION-BLUEPRINT.md',[(r'`\d+` WPs, `\d+` Ports, `\d+` Gates, `\d+(/\d+)?` live NIKOS `SAFE` Phase-0 seeds',f'`{GT[0]}` WPs, `{GT[1]}` Ports, `{GT[2]}` Gates, `{NSEED}` live NIKOS `SAFE` Phase-0 seeds'),(r'`\d+` Live NIKOS `SAFE` Phase-0 Seeds',f'`{NSEED}` Live NIKOS `SAFE` Phase-0 Seeds'),(r'\*\*\d+ live `npkc --extra-picky=no-wildx` \+ NIKOS `SAFE` Phase-0 seeds\*\*',f'**{NSEED} live `npkc --extra-picky=no-wildx` + NIKOS `SAFE` Phase-0 seeds**'),(r'and all `\d+` Phase-0 seeds / contract ports',f'and all `{NSEED}` Phase-0 seeds / contract ports')])
 # checklists
-for r in ['npkgui','npkrender-gui']:
+for r in ['npkgui','npkrender-scene']:
     p=f'{R}/{r}/roadmap/PHASE0-CHECKLIST.md'; s=open(p,encoding='utf-8').read()
     s=re.sub(r'(\*\*Scope\*\*: )`\d+` Work Packages \| `\d+` Frozen Interface Ports \| `\d+` Acceptance Gates', lambda m: f'{m.group(1)}`{REPO[r][0]}` Work Packages | `{REPO[r][1]}` Frozen Interface Ports | `{REPO[r][2]}` Acceptance Gates', s)
     open(p,'w',encoding='utf-8').write(s)

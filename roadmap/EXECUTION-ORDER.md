@@ -18,8 +18,8 @@ Each has a recommendation; the plans are written as if the recommendation is tak
 
 Stack-wide:
 
-- [ ] Three rendering repositories, one job each. `npkvulkan` is the Vulkan binding and holds no shader. `npkrender-gpu` is the GPU renderer, the twin of `npkrender-fb`: instance records, the built-in shaders, the closed pipeline set, pages, targets. `npkrender-gui` is the scene layer over the two: scene, batching, glyph and asset caches, lowering to each renderer, failover. A later Metal, Direct3D 12 or OpenGL path is a device inside `npkrender-gpu`, and nothing above it changes. The alternative, folding `npkrender-gui` into `npkrender-gpu`, was not taken: a repository named for the GPU would then hold the CPU failover and the scene layer. Recommended: keep. The name `npkrender-gui` is historical; if it still causes confusion, rename it (to `npkrender-scene`, say) before any code lands, since after that the rename costs every import.
-- [ ] Glyph rasterization, colour-glyph compositing, the Slug packer and the glyph cache live in `npkrender-gui` (`WP-RGUI-29..36`), and `npkgui` Phase 1 is text layout only. This was a restructuring made in the third review pass, because a renderer in a lower tier could not import a rasterizer from `npkgui`. Recommended: keep.
+- [ ] Three rendering repositories, one job each. `npkvulkan` is the Vulkan binding and holds no shader. `npkrender-gpu` is the GPU renderer, the twin of `npkrender-fb`: instance records, the built-in shaders, the closed pipeline set, pages, targets. `npkrender-scene` is the scene layer over the two: scene, batching, glyph and asset caches, lowering to each renderer, failover. A later Metal, Direct3D 12 or OpenGL path is a device inside `npkrender-gpu`, and nothing above it changes. The alternative, folding the scene layer into `npkrender-gpu`, was not taken: a repository named for the GPU would then hold the CPU failover and the scene layer. Recommended: keep. The scene layer was named `npkrender-gui` until 2026-12-27; it was renamed because that name was confused with `npkgui`. Its identifiers keep the `RGUI` prefix.
+- [ ] Glyph rasterization, colour-glyph compositing, the Slug packer and the glyph cache live in `npkrender-scene` (`WP-RGUI-29..36`), and `npkgui` Phase 1 is text layout only. This was a restructuring made in the third review pass, because a renderer in a lower tier could not import a rasterizer from `npkgui`. Recommended: keep.
 - [ ] Threads: one UI thread owns all toolkit state, and a `WorkPool` built from thread functions and channels (`npkgui` master blueprint, section 2.5) takes file reads, decoding and scanning. Libraries export thread bodies and the application starts them. Recommended: keep. The framebuffer renderer stays on one thread until its benchmark exists.
 - [ ] Reference machine for every timing gate. Recommended: one sentence used everywhere ("x86-64 desktop core of 2020 or later, `-O2`, median of five runs"), recorded with the machine's name in `roadmap/PERF-BASELINE.md` by the first work package that measures anything; CI compares against its own recorded baseline with a 25% allowance.
 - [ ] Bundled fonts (`WP-25`): pick one UI sans and one monospace family under the SIL Open Font License, and STIX Two Math for `npkdocview` (needs CFF outlines in `npktext-shape`). The embedded fallback is a Latin subset of the UI sans of at most `96 KiB`.
@@ -35,7 +35,7 @@ Foundations (`npkcompress`, `npkimg`, `npktext-bidi`, `npktext-shape`):
 - [ ] Complex-script shapers (Indic, Universal Shaping Engine, Myanmar, Khmer, Thai) do not block the first release: consumers integrate at `npktext-shape` `WP-27` with a flagged default fallback. Recommended: yes.
 - [ ] Shaping and font-data references are fontTools and a pinned `hb-shape` build; font files are read onto the heap (no mapping); `avar` version 2 is deferred. Recommended: yes to all three.
 
-Rendering (`npkvulkan`, `npkrender-gpu`, `npkrender-fb`, `npkrender-gui`):
+Rendering (`npkvulkan`, `npkrender-gpu`, `npkrender-fb`, `npkrender-scene`):
 
 - [ ] Driver watchdog deadlines of `2 s` / `10 s` / `30 s` instead of `50 ms`, so a first shader compile cannot kill the driver. The cost is slower failover after a hang (a crash is still immediate). Recommended: keep.
 - [ ] Explicit sync (`linux-drm-syncobj-v1`) deferred; the retained shadow frame on by default in `npkrender-fb` (`7.9 MiB` at 1080p, `31.6 MiB` at 4K per window). Recommended: accept both.
@@ -576,7 +576,7 @@ Checkpoints:
 
 ## Step 5. The scene layer and audio (side by side)
 
-### npkrender-gui
+### npkrender-scene
 
 Needs Step 4's two renderers, `npkrender-gpu` and `npkrender-fb`. Its framebuffer path does not wait for the GPU renderer. The glyph work packages (`WP-RGUI-29..36`) need `npktext-shape`'s outline and colour ports and `npkimg`.
 
@@ -640,7 +640,7 @@ Round 12:
 - [ ] `WP-RGUI-28` `README.md` — `AT-RGUI-22`
 
 
-### npkrender-gui integration (eight repositories)
+### npkrender-scene integration (eight repositories)
 
 Runs alongside the later rounds above.
 
@@ -749,7 +749,7 @@ Round 11:
 
 ### Phase 1: fonts and text layout
 
-Needs `npktext-bidi`, `npktext-shape` (from its `WP-27`), `npkimg` and `npkcompress`. Golden frames (`WP-29`, `WP-23`) need `npkrender-gui`'s `R1` and glyph work packages.
+Needs `npktext-bidi`, `npktext-shape` (from its `WP-27`), `npkimg` and `npkcompress`. Golden frames (`WP-29`, `WP-23`) need `npkrender-scene`'s `R1` and glyph work packages.
 
 Stage 0 (tracks can run side by side; within a track, in the order listed):
 - [ ] `WP-00` `nitpick.toml`, `scripts/build.sh` (+3) — `AT-GUI-01`, `AT-GUI-02`
@@ -783,7 +783,7 @@ Stage 4:
 Checkpoints:
 
 - [ ] `G3` paragraphs: `ParagraphEngine` lays out bidirectional, multi-script text; every layout gate compares numbers, not pixels.
-- [ ] `G4` golden frames: laid-out scenes rendered by `npkrender-gui` on a headless target match their stored frames at `-O0` and `-O2`.
+- [ ] `G4` golden frames: laid-out scenes rendered by `npkrender-scene` on a headless target match their stored frames at `-O0` and `-O2`.
 
 ### Phase 2: the toolkit
 
@@ -859,7 +859,7 @@ Round 14:
 - [ ] `WP-TK-36` `README.md` — `AT-TK-26`
 
 
-First thing on a real screen: a window with text needs `npktext-bidi`, `npktext-shape` to `WP-27`, `npkrender-fb` to `WP-FB-17`, `npkrender-gui`'s framebuffer path with its glyph work packages (`WP-RGUI-01..07`, `11..13`, `17`, `29..34`, `36`), Phase 1 above, and from this table the contracts, the reactor, one host (Wayland is the best specified) and one widget that shows text. Aim agents at that path before widening; it exercises almost every port between the repositories while little has been built on top of them.
+First thing on a real screen: a window with text needs `npktext-bidi`, `npktext-shape` to `WP-27`, `npkrender-fb` to `WP-FB-17`, `npkrender-scene`'s framebuffer path with its glyph work packages (`WP-RGUI-01..07`, `11..13`, `17`, `29..34`, `36`), Phase 1 above, and from this table the contracts, the reactor, one host (Wayland is the best specified) and one widget that shows text. Aim agents at that path before widening; it exercises almost every port between the repositories while little has been built on top of them.
 
 ## Step 7. Wave F1: desktop services, icons and shaders into the toolkit
 
@@ -915,7 +915,7 @@ Checkpoints:
 
 ### npkvideo
 
-Needs `npkrender-gui` (and through it `npkrender-gpu`'s decode relay), type definitions from `npkvulkan` and `npkaudio`, `npkimg` and `npkcompress`. It does not need `npkgui`.
+Needs `npkrender-scene` (and through it `npkrender-gpu`'s decode relay), type definitions from `npkvulkan` and `npkaudio`, `npkimg` and `npkcompress`. It does not need `npkgui`.
 
 Round 1:
 - [ ] `WP-VID-01` `nitpick.toml`, `src/contracts/media_types.npk` — `AT-VID-01`
@@ -1066,7 +1066,7 @@ Round 6 (these can run side by side):
 - [ ] `WP-TRM-12` Logical-Line Soft-Wrap Reflow & Selection Anchor Preservation — `AT-TRM-10`
 - [ ] `WP-TRM-16` SGR `1006` Cell/Pixel (`1016`) Mouse, `DECSET 2004` & `2048` In-Band Resize — `AT-TRM-12`
 - [ ] `WP-TRM-19` Unspoofed `OSC 8` Hyperlinks & `npkc`/`NIKOS`/`npkprove` Diagnostic Scanner — `AT-TRM-15`
-- [ ] `WP-TRM-21` Row-Dirty `npkrender-gui` Renderer & Cell Glyph Mapper — `AT-TRM-17`
+- [ ] `WP-TRM-21` Row-Dirty `npkrender-scene` Renderer & Cell Glyph Mapper — `AT-TRM-17`
 
 Round 7 (these can run side by side):
 - [ ] `WP-TRM-13` `Lz4ScrollbackRing` (`2,048` Hot + `100,000` `npkcompress` Cold Rows, `PORT-TRM-07`) — `AT-TRM-11`

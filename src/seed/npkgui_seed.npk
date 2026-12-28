@@ -60,7 +60,7 @@ pub func:nikos_proof_harness = int32() never fails {
     FlexPairQ6:fp = raw solve_flex_row_2_q6(64000i64, 6400i64, 1i64, 6400i64, 2i64);
     if ((fp.w0_q6 + fp.w1_q6) != 64000i64) { pass 1i32; }
 
-    // Fits at full width: hidden (same rule as npkrender-gui's seed). Overflows at full width: shown
+    // Fits at full width: hidden (same rule as npkrender-scene's seed). Overflows at full width: shown
     if (raw resolve_scrollbar_visible(40000i64, 40000i64)) { pass 2i32; }
     if (!(raw resolve_scrollbar_visible(40001i64, 40000i64))) { pass 3i32; }
 

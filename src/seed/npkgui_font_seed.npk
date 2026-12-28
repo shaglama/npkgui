@@ -1,5 +1,5 @@
 // Phase-0 Executable Seed & NIKOS Soundness Harness for npkgui Phase 1: fonts, shaping and line layout (shaglama/npkgui).
-// The glyph rasterizer contracts that used to be here are in npkrender-gui/src/seed/npkrender_glyph_seed.npk.
+// The glyph rasterizer contracts that used to be here are in npkrender-scene/src/seed/npkrender_glyph_seed.npk.
 mod:npkgui_font_seed;
 
 pub fixed int64:Q26_6_ONE_PIXEL = 64i64;
