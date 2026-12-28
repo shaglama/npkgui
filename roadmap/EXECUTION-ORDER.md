@@ -88,10 +88,12 @@ Work in the stack waits on these. Each is named where it blocks something.
 
 ### npkcompress
 
+`WP-02` and `WP-03` share `AT-CMP-04`. The first checks byte access and bit I/O. The second checks history bounds and overlapping matches. The full gate needs both.
+
 Stage 0 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-00` `nitpick.toml`, `scripts/build.sh` (+3) — `AT-CMP-01`, `AT-CMP-02`
 - [x] `WP-01` `src/contracts/handles.npk`, `src/contracts/stream_types.npk` (+3) — `AT-CMP-01..03`
-- [ ] `WP-02` `src/session/bit_io.npk` — `AT-CMP-04`
+- [x] `WP-02` `src/session/bit_io.npk` — `AT-CMP-04`
 - [ ] `WP-03` `src/session/ring_window.npk` — `AT-CMP-04`
 
 Stage 1 (tracks can run side by side; within a track, in the order listed):
