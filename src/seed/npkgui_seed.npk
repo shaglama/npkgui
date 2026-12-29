@@ -38,7 +38,7 @@ pub func:solve_flex_row_2_q6 = FlexPairQ6(int64:avail_w_q6, int64:base0_q6, int6
 // The full-width measurement decides alone, once: if content fits without a scrollbar none is opened, even though the narrower
 // wrap would overflow (re-testing after narrowing is what oscillates). The second pass only lays out again at the narrow width.
 pub func:resolve_scrollbar_visible = bool(int64:content_h_wide_q6, int64:viewport_h_q6) pure never fails {
-    pass (content_h_wide_q6 > viewport_h_q6);
+    pass (content_h_wide_q6 >= viewport_h_q6);
 };
 
 // 3. Wayland `wp-fractional-scale-v1` (`scale_120`: 120=1.0x, 150=1.25x, 180=1.5x, 240=2.0x) Zero-Seam Physical Edge Snapper.
