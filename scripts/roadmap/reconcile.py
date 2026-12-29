@@ -29,7 +29,7 @@ SEEDS={}
 for r in ORDER:
     SEEDS[r]=[]
     for l in open(f'{LOGS}/{r}.log'):
-        m=re.search(r'\] (\w+): NIKOS safe on the harness: (\d+) checks, (\d+) ok, (\d+) unreachable',l)
+        m=re.search(r'\] (\w+): (?:NIKOS safe on the harness|Phase-0 NIKOS counts): (\d+) checks, (\d+) ok, (\d+) unreachable',l)
         if m: SEEDS[r].append((m.group(1),int(m.group(2)),int(m.group(3)),int(m.group(4))))
     assert SEEDS[r],r
 GT=tuple(sum(REPO[r][i] for r in ORDER) for i in range(3))
