@@ -131,7 +131,7 @@ Stage 4 (tracks can run side by side; within a track, in the order listed):
 
 Stage 0 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-00` `nitpick.toml`, `scripts/build.sh` (+8) — `AT-BIDI-01`, `AT-BIDI-02`
-- [ ] `WP-01` `src/contracts/handles.npk`, `src/contracts/bidi_types.npk` (+3) — `AT-BIDI-01..03`
+- [x] `WP-01` `src/contracts/handles.npk`, `src/contracts/bidi_types.npk` (+3) — `AT-BIDI-01..03`
 - [ ] `WP-02` `src/session/utf8_fastpath.npk` — `AT-BIDI-04`
 
 Stage 1 (tracks can run side by side; within a track, in the order listed):
