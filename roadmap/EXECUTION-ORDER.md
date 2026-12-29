@@ -140,7 +140,7 @@ Stage 1 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-05` `src/core/paragraph_p1_p3.npk` (Track B) — `AT-BIDI-06`
 - [x] `WP-06` `src/core/explicit_x1_x8.npk` (Track B) — `AT-BIDI-07`
 - [x] `WP-07` `src/core/isolating_runs_x9_x10.npk` (Track B) — `AT-BIDI-08`
-- [ ] `WP-08` `src/core/weak_w1_w7.npk` (Track B) — `AT-BIDI-09`
+- [x] `WP-08` `src/core/weak_w1_w7.npk` (Track B) — `AT-BIDI-09`
 - [ ] `WP-15` `src/security/trojan_hl4.npk`, `tests/trojan_source_suite.py` (Track D) — `AT-BIDI-15`
 
 Stage 2 (tracks can run side by side; within a track, in the order listed):
