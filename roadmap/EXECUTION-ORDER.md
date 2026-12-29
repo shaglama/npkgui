@@ -120,7 +120,7 @@ Stage 3 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-16` `src/brotli/brotli_dec.npk` (Track D) — `AT-CMP-13`, `AT-CMP-23`
 - [ ] `WP-17` `src/brotli/brotli_enc.npk` (Track D; deferred: skip for the first release) — `AT-CMP-14`
 - [x] `WP-20` `src/zstd/zstd_dec.npk` (Track E) — `AT-CMP-16`, `AT-CMP-23`
-- [x] `WP-21` `src/zstd/zstd_enc.npk` (Track E) — `AT-CMP-17`
+- [x] `WP-21` `src/zstd/zstd_enc.npk` (Track E) — `AT-CMP-17`, `AT-CMP-23`
 
 Stage 4 (tracks can run side by side; within a track, in the order listed):
 - [ ] `WP-24` `src/api/npkcompress_api.npk`, `src/api/tar_ustar.npk` (+2) — `AT-CMP-19`, `AT-CMP-20`, `AT-CMP-24`
