@@ -149,7 +149,7 @@ Stage 2 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-11` `src/layout/reorder_l1_l4.npk` (Track C) — `AT-BIDI-12`
 - [x] `WP-12` `src/layout/reorder_l1_l4.npk` (Track C) — `AT-BIDI-13`
 - [x] `WP-13` `src/layout/caret_selection.npk` (Track C) — `AT-BIDI-14`
-- [ ] `WP-14` `src/layout/caret_selection.npk` (Track C) — `AT-BIDI-14`
+- [x] `WP-14` `src/layout/caret_selection.npk` (Track C) — `AT-BIDI-14`
 - [ ] `WP-16` `src/security/trojan_hl4.npk` (Track D) — `AT-BIDI-15`
 
 Stage 3:
