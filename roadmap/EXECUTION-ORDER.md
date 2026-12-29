@@ -123,7 +123,7 @@ Stage 3 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-21` `src/zstd/zstd_enc.npk` (Track E) — `AT-CMP-17`, `AT-CMP-23`
 
 Stage 4 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-24` `src/api/npkcompress_api.npk`, `src/api/tar_ustar.npk` (+2) — `AT-CMP-19`, `AT-CMP-20`, `AT-CMP-24`
+- [x] `WP-24` `src/api/npkcompress_api.npk`, `src/api/tar_ustar.npk` (+2) — `AT-CMP-19`, `AT-CMP-20`, `AT-CMP-24`
 - [ ] `WP-25` `tests/differential_corpus_oracle.py`, `tests/cve_zipbomb_fuzzer.py` (+3) — `AT-CMP-21`, `AT-CMP-22`, `AT-CMP-23`
 
 
