@@ -192,7 +192,7 @@ Round 5 (these can run side by side):
 - [x] `WP-SHD-29` `src/api_cli/ide_lsp_diagnostics.npk` — `AT-SHD-04`, `AT-SHD-27`
 
 Round 6:
-- [ ] `WP-SHD-18` `src/api_cli/compiler_driver.npk` — `AT-SHD-19`
+- [x] `WP-SHD-18` `src/api_cli/compiler_driver.npk` — `AT-SHD-19`
 
 Round 7 (these can run side by side):
 - [ ] `WP-SHD-19` `src/api_cli/npkshaderc_main.npk` — `AT-SHD-19`, `AT-SHD-20`
