@@ -240,7 +240,7 @@ Stage 1 (tracks can run side by side; within a track, in the order listed):
 Stage 2 (tracks can run side by side; within a track, in the order listed):
 - [ ] `WP-11` `src/codecs/bmp_ico_cur.npk` (Track B) — `AT-IMG-08`
 - [x] `WP-13` `src/codecs/png_apng.npk` (Track C) — `AT-IMG-09`, `AT-IMG-10`
-- [ ] `WP-14` `src/codecs/png_apng.npk` (Track C) — `AT-IMG-11`
+- [x] `WP-14` `src/codecs/png_apng.npk` (Track C) — `AT-IMG-11`
 - [ ] `WP-16` `src/codecs/gif.npk` (Track D) — `AT-IMG-12`
 - [ ] `WP-18` `src/codecs/jpeg_exif.npk` (Track D) — `AT-IMG-13`, `AT-IMG-14`
 - [ ] `WP-19` `src/codecs/jpeg_exif.npk` (Track D) — `AT-IMG-14`
