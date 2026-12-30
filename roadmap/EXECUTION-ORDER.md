@@ -282,8 +282,8 @@ Stage 2 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-12` `src/sfnt/outlines_glyf.npk` (Track C) — `AT-SHP-09`
 - [x] `WP-13` `src/sfnt/outlines_glyf.npk` (Track C) — `AT-SHP-09`
 - [x] `WP-14` `src/sfnt/outlines_cff.npk` (Track C) — `AT-SHP-10`
-- [ ] `WP-15` `src/sfnt/color_emoji.npk` (Track C) — `AT-SHP-11`
-- [ ] `WP-16` `src/sfnt/color_emoji.npk` (Track C) — `AT-SHP-11`
+- [x] `WP-15` `src/sfnt/color_emoji.npk` (Track C) — `AT-SHP-11`
+- [x] `WP-16` `src/sfnt/color_emoji.npk` (Track C) — `AT-SHP-11`
 - [ ] `WP-19` `src/layout/gsub_engine.npk` (Track D) — `AT-SHP-13`
 - [ ] `WP-20` `src/layout/gsub_engine.npk` (Track D) — `AT-SHP-13`, `AT-SHP-14`
 - [ ] `WP-21` `src/layout/gsub_engine.npk` (Track D) — `AT-SHP-14`
