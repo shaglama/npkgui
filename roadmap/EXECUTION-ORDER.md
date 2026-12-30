@@ -267,8 +267,8 @@ Stage 0 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-03` `src/contracts/outline_paint_sink.npk`, `src/contracts/ext_ports.npk` — `AT-SHP-04`
 
 Stage 1 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-04` `src/session/sfnt_cursor.npk` (Track A) — `AT-SHP-05`
-- [ ] `WP-05` `src/sfnt/directory_woff.npk` (Track A) — `AT-SHP-05`
+- [x] `WP-04` `src/session/sfnt_cursor.npk` (Track A) — `AT-SHP-05`
+- [x] `WP-05` `src/sfnt/directory_woff.npk` (Track A) — `AT-SHP-05`
 - [ ] `WP-06` `tools/gen_unicode_shaping_tables.py`, `tools/gen_syllable_dfas.py` (Track B) — `AT-SHP-06`
 - [ ] `WP-07` `src/ucd/norm_tables_u18.npk`, `src/ucd/script_join_tables_u18.npk` (+1) (Track B) — `AT-SHP-06`
 - [ ] `WP-08` `src/sfnt/metrics_cmap.npk` (Track A) — `AT-SHP-07`
