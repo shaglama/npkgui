@@ -102,7 +102,7 @@ Work in the stack waits on these. Each is named where it blocks something.
 
 ## Step 2. Foundations that use them (side by side)
 
-`npkimg` and `npktext-shape` can start at once on their stand-in inflater and stub hooks; they finish after `npkcompress` exports its facade.
+`npkcompress` is finished, so `npkimg` uses it from the start and needs no stand-in.
 
 ### npkimg
 
@@ -114,7 +114,7 @@ Work in the stack waits on these. Each is named where it blocks something.
 
 Checkpoints:
 
-- [ ] `G1` compression cutover: `npkimg` runs on `npkcompress` instead of its stand-in (`AT-IMG-23`), and `npktext-shape` reads WOFF through it.
+- [ ] `G1` compression: `npkimg` runs on `npkcompress` (done, `AT-IMG-23`), and `npktext-shape` reads WOFF through it.
 - [ ] `G2` bitmap strikes: `npkimg::decode_font_bitmap_strike` decodes the strike bytes `npktext-shape` returns (`AT-IMG-20`).
 
 ## Step 3. npksvg

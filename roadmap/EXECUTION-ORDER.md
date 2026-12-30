@@ -215,15 +215,15 @@ Round 10:
 
 ## Step 2. Foundations that use them (side by side)
 
-`npkimg` and `npktext-shape` can start at once on their stand-in inflater and stub hooks; they finish after `npkcompress` exports its facade.
+`npkcompress` is finished, so `npkimg` uses it from the start and needs no stand-in.
 
 ### npkimg
 
 Stage 0 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-00` `nitpick.toml`, `scripts/build.sh` (+2) — `AT-IMG-01`
-- [ ] `WP-01` `src/contracts/handles.npk`, `src/session/img_session.npk` — `AT-IMG-01`, `AT-IMG-02`
-- [ ] `WP-02` `src/contracts/pixel_types.npk`, `src/contracts/errors.npk` (+2) — `AT-IMG-01..03`
-- [ ] `WP-03` `src/contracts/compress_port.npk` — `AT-IMG-04`
+- [x] `WP-00` `nitpick.toml`, `scripts/build.sh` (+2) — `AT-IMG-01`
+- [x] `WP-01` `src/contracts/handles.npk`, `src/session/img_session.npk` — `AT-IMG-01`, `AT-IMG-02`
+- [x] `WP-02` `src/contracts/pixel_types.npk`, `src/contracts/errors.npk` (+2) — `AT-IMG-01..03`
+- [x] `WP-03` `src/contracts/compress_port.npk` — `AT-IMG-04`, `AT-IMG-23`
 
 Stage 1 (tracks can run side by side; within a track, in the order listed):
 - [ ] `WP-04` `src/color/srgb_lut.npk`, `tools/gen_srgb_lut.py` (Track A) — `AT-IMG-05`
@@ -254,7 +254,7 @@ Stage 3 (tracks can run side by side; within a track, in the order listed):
 - [ ] `WP-22` `src/codecs/webp_vp8_riff.npk` (Track E) — `AT-IMG-15`, `AT-IMG-16`
 
 Stage 4 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-26` `src/api/npkimg_api.npk`, `src/bin/npkimg_cli.npk` (+3) — `AT-IMG-20`, `AT-IMG-23`
+- [ ] `WP-26` `src/api/npkimg_api.npk`, `src/bin/npkimg_cli.npk` (+1) — `AT-IMG-20`
 - [ ] `WP-27` `tests/check_npkimg_plan.py`, `tests/differential_oracle.py` (+3) — `AT-IMG-21`, `AT-IMG-22`, `AT-IMG-24`
 
 
@@ -305,7 +305,7 @@ Stage 4:
 
 Checkpoints:
 
-- [ ] `G1` compression cutover: `npkimg` runs on `npkcompress` instead of its stand-in (`AT-IMG-23`), and `npktext-shape` reads WOFF through it.
+- [ ] `G1` compression: `npkimg` runs on `npkcompress` (done, `AT-IMG-23`), and `npktext-shape` reads WOFF through it.
 - [ ] `G2` bitmap strikes: `npkimg::decode_font_bitmap_strike` decodes the strike bytes `npktext-shape` returns (`AT-IMG-20`).
 
 ## Step 3. npksvg
