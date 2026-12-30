@@ -203,14 +203,14 @@ Round 7 (these can run side by side):
 Round 8 (these can run side by side):
 - [x] `WP-SHD-27` `tests/test_generated_npk_nikos.sh` — `AT-SHD-17`, `AT-SHD-24`
 - [x] `WP-SHD-28` `tests/test_reproducible_aot_builds.npk` — `AT-SHD-20`
-- [ ] `WP-SHD-30` `tests/bench_compile_throughput.npk`, `roadmap/PERF-BASELINE.md` — `AT-SHD-27`
+- [x] `WP-SHD-30` `tests/bench_compile_throughput.npk`, `roadmap/PERF-BASELINE.md` — `AT-SHD-27`
 - [x] `WP-SHD-34` `src/backends/interp_q16.npk`, `tests/test_interp_kernel_bitexact.npk` — `AT-SHD-26`
 
 Round 9:
 - [ ] `WP-SHD-31` `roadmap/MILESTONES.md` — `AT-SHD-01..27`
 
 Round 10:
-- [ ] `WP-SHD-32` `README.md` — `AT-SHD-19`
+- [x] `WP-SHD-32` `README.md` — `AT-SHD-19`
 
 
 ## Step 2. Foundations that use them (side by side)
