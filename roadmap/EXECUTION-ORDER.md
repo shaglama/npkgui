@@ -183,7 +183,7 @@ Round 4 (these can run side by side):
 - [x] `WP-SHD-15` `src/backends/emit_cpu_simd_fb.npk` — `AT-SHD-17`, `AT-SHD-26`
 
 Round 5 (these can run side by side):
-- [ ] `WP-SHD-16` `src/api_cli/stdlib_ui_sdf.npk` — `AT-SHD-06`, `AT-SHD-18`, `AT-SHD-26`
+- [x] `WP-SHD-16` `src/api_cli/stdlib_ui_sdf.npk` — `AT-SHD-06`, `AT-SHD-18`, `AT-SHD-26`
 - [ ] `WP-SHD-17` `tests/test_darthshader_ast_ir_fuzz.npk` — `AT-SHD-23`
 - [ ] `WP-SHD-23` `src/backends/spirv_disasm_debug.npk` — `AT-SHD-12`
 - [ ] `WP-SHD-24` `src/sema_safety/const_fold_q16.npk` — `AT-SHD-20`, `AT-SHD-25`
