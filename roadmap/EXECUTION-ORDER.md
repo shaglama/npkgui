@@ -229,7 +229,7 @@ Stage 1 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-04` `src/color/srgb_lut.npk`, `tools/gen_srgb_lut.py` (Track A) — `AT-IMG-05`
 - [x] `WP-05` `src/color/premul_swizzle.npk` (Track A) — `AT-IMG-05`
 - [x] `WP-06` `src/color/cicp_ycbcr.npk` (Track A) — `AT-IMG-05`
-- [ ] `WP-07` `src/codecs/probe.npk` (Track B) — `AT-IMG-06`
+- [x] `WP-07` `src/codecs/probe.npk` (Track B) — `AT-IMG-06`
 - [x] `WP-08` `src/codecs/netpbm_tga.npk` (Track B) — `AT-IMG-06`
 - [x] `WP-09` `src/codecs/qoi.npk` (Track B) — `AT-IMG-07`
 - [x] `WP-10` `src/codecs/bmp_ico_cur.npk` (Track B) — `AT-IMG-08`
