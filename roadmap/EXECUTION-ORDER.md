@@ -163,7 +163,7 @@ Round 1:
 
 Round 2 (these can run side by side):
 - [x] `WP-SHD-02` `src/contracts/shader_ir.npk` — `AT-SHD-02`
-- [ ] `WP-SHD-04` `src/frontend/lexer_wgsl.npk` — `AT-SHD-04`
+- [x] `WP-SHD-04` `src/frontend/lexer_wgsl.npk` — `AT-SHD-04`
 - [ ] `WP-SHD-33` `src/rt/q16_rt.npk`, `tests/test_q16_rt.npk` (+2) — `AT-SHD-25`
 
 Round 3 (these can run side by side):
