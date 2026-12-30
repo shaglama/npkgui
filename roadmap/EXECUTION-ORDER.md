@@ -262,9 +262,9 @@ Stage 4 (tracks can run side by side; within a track, in the order listed):
 
 Stage 0 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-00` `nitpick.toml`, `scripts/build.sh` (+6) — `AT-SHP-01`, `AT-SHP-02`
-- [ ] `WP-01` `src/contracts/handles.npk`, `src/contracts/ot_types.npk` (+2) — `AT-SHP-01..03`
-- [ ] `WP-02` `src/contracts/buffer_types.npk`, `src/buffer/hb_buffer.npk` — `AT-SHP-04`
-- [ ] `WP-03` `src/contracts/outline_paint_sink.npk`, `src/contracts/ext_ports.npk` — `AT-SHP-04`
+- [x] `WP-01` `src/contracts/handles.npk`, `src/contracts/ot_types.npk` (+2) — `AT-SHP-01..03`
+- [x] `WP-02` `src/contracts/buffer_types.npk`, `src/buffer/hb_buffer.npk` — `AT-SHP-04`
+- [x] `WP-03` `src/contracts/outline_paint_sink.npk`, `src/contracts/ext_ports.npk` — `AT-SHP-04`
 
 Stage 1 (tracks can run side by side; within a track, in the order listed):
 - [ ] `WP-04` `src/session/sfnt_cursor.npk` (Track A) — `AT-SHP-05`
