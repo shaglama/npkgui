@@ -159,7 +159,7 @@ Stage 3:
 ### npkshader
 
 Round 1:
-- [ ] `WP-SHD-01` `nitpick.toml`, `src/contracts/ast_types.npk` — `AT-SHD-01`
+- [x] `WP-SHD-01` `nitpick.toml`, `src/contracts/ast_types.npk` — `AT-SHD-01`
 
 Round 2 (these can run side by side):
 - [ ] `WP-SHD-02` `src/contracts/shader_ir.npk` — `AT-SHD-02`
