@@ -244,14 +244,14 @@ Stage 2 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-16` `src/codecs/gif.npk` (Track D) — `AT-IMG-12`
 - [x] `WP-18` `src/codecs/jpeg_exif.npk` (Track D) — `AT-IMG-13`, `AT-IMG-14`
 - [x] `WP-19` `src/codecs/jpeg_exif.npk` (Track D) — `AT-IMG-14`
-- [ ] `WP-20` `src/codecs/webp_vp8l.npk` (Track E) — `AT-IMG-15`
+- [x] `WP-20` `src/codecs/webp_vp8l.npk` (Track E) — `AT-IMG-15`
 - [ ] `WP-23` `src/ops/resample.npk` (Track F) — `AT-IMG-17`
 - [ ] `WP-24` `src/ops/transform_blit.npk` (Track F) — `AT-IMG-18`
 - [ ] `WP-25` `src/ops/atlas_packer.npk` (Track F) — `AT-IMG-19`
 
 Stage 3 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-21` `src/codecs/webp_vp8_riff.npk` (Track E) — `AT-IMG-16`
-- [ ] `WP-22` `src/codecs/webp_vp8_riff.npk` (Track E) — `AT-IMG-15`, `AT-IMG-16`
+- [x] `WP-21` `src/codecs/webp_vp8_riff.npk` (Track E) — `AT-IMG-16`
+- [x] `WP-22` `src/codecs/webp_vp8_riff.npk` (Track E) — `AT-IMG-15`, `AT-IMG-16`
 
 Stage 4 (tracks can run side by side; within a track, in the order listed):
 - [ ] `WP-26` `src/api/npkimg_api.npk`, `src/bin/npkimg_cli.npk` (+1) — `AT-IMG-20`
