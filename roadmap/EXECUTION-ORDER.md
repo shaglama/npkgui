@@ -168,7 +168,7 @@ Round 2 (these can run side by side):
 
 Round 3 (these can run side by side):
 - [x] `WP-SHD-03` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-SHD-03`
-- [ ] `WP-SHD-05` `src/frontend/parser_ast.npk` — `AT-SHD-04`, `AT-SHD-05`
+- [x] `WP-SHD-05` `src/frontend/parser_ast.npk` — `AT-SHD-04`, `AT-SHD-05`
 - [ ] `WP-SHD-08` `src/sema_safety/uniformity_loops.npk` — `AT-SHD-07`, `AT-SHD-08`
 - [ ] `WP-SHD-09` `src/sema_safety/bounds_arith_sanitize.npk` — `AT-SHD-09`, `AT-SHD-10`
 - [ ] `WP-SHD-10` `src/sema_safety/layout_solver.npk` — `AT-SHD-11`, `AT-SHD-22`
