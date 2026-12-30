@@ -254,7 +254,7 @@ Stage 3 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-22` `src/codecs/webp_vp8_riff.npk` (Track E) — `AT-IMG-15`, `AT-IMG-16`
 
 Stage 4 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-26` `src/api/npkimg_api.npk`, `src/bin/npkimg_cli.npk` (+1) — `AT-IMG-20`
+- [x] `WP-26` `src/api/npkimg_api.npk`, `src/bin/npkimg_cli.npk` (+1) — `AT-IMG-20`
 - [ ] `WP-27` `tests/check_npkimg_plan.py`, `tests/differential_oracle.py` (+3) — `AT-IMG-21`, `AT-IMG-22`, `AT-IMG-24`
 
 
