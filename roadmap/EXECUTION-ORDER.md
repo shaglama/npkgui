@@ -180,7 +180,7 @@ Round 4 (these can run side by side):
 - [ ] `WP-SHD-12` `src/backends/emit_msl.npk` (deferred: skip for the first release) — `AT-SHD-14`
 - [ ] `WP-SHD-13` `src/backends/emit_hlsl_sm6.npk` (deferred: skip for the first release) — `AT-SHD-15`
 - [x] `WP-SHD-14` `src/backends/emit_npk_reflection.npk` — `AT-SHD-16`
-- [ ] `WP-SHD-15` `src/backends/emit_cpu_simd_fb.npk` — `AT-SHD-17`, `AT-SHD-26`
+- [x] `WP-SHD-15` `src/backends/emit_cpu_simd_fb.npk` — `AT-SHD-17`, `AT-SHD-26`
 
 Round 5 (these can run side by side):
 - [ ] `WP-SHD-16` `src/api_cli/stdlib_ui_sdf.npk` — `AT-SHD-06`, `AT-SHD-18`, `AT-SHD-26`
