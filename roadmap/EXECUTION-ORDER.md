@@ -176,7 +176,7 @@ Round 3 (these can run side by side):
 Round 4 (these can run side by side):
 - [x] `WP-SHD-06` `tests/test_frontend_parser.npk`, `tests/corpus/*.npksl` — `AT-SHD-04`, `AT-SHD-05`
 - [x] `WP-SHD-07` `src/sema_safety/typechecker.npk` — `AT-SHD-06`
-- [ ] `WP-SHD-11` `src/backends/emit_spirv_1_6.npk` — `AT-SHD-12`
+- [x] `WP-SHD-11` `src/backends/emit_spirv_1_6.npk` — `AT-SHD-12`
 - [ ] `WP-SHD-12` `src/backends/emit_msl.npk` (deferred: skip for the first release) — `AT-SHD-14`
 - [ ] `WP-SHD-13` `src/backends/emit_hlsl_sm6.npk` (deferred: skip for the first release) — `AT-SHD-15`
 - [ ] `WP-SHD-14` `src/backends/emit_npk_reflection.npk` — `AT-SHD-16`
