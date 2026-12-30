@@ -189,7 +189,7 @@ Round 5 (these can run side by side):
 - [x] `WP-SHD-24` `src/sema_safety/const_fold_q16.npk` — `AT-SHD-20`, `AT-SHD-25`
 - [x] `WP-SHD-25` `src/sema_safety/dead_binding_elim.npk` — `AT-SHD-12`
 - [ ] `WP-SHD-26` `tests/test_msl_hlsl_golden_syntax.npk` (deferred: skip for the first release) — `AT-SHD-14`, `AT-SHD-15`
-- [ ] `WP-SHD-29` `src/api_cli/ide_lsp_diagnostics.npk` — `AT-SHD-04`, `AT-SHD-27`
+- [x] `WP-SHD-29` `src/api_cli/ide_lsp_diagnostics.npk` — `AT-SHD-04`, `AT-SHD-27`
 
 Round 6:
 - [ ] `WP-SHD-18` `src/api_cli/compiler_driver.npk` — `AT-SHD-19`
