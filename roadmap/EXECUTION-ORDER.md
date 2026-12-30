@@ -207,7 +207,7 @@ Round 8 (these can run side by side):
 - [x] `WP-SHD-34` `src/backends/interp_q16.npk`, `tests/test_interp_kernel_bitexact.npk` — `AT-SHD-26`
 
 Round 9:
-- [ ] `WP-SHD-31` `roadmap/MILESTONES.md` — `AT-SHD-01..27`
+- [ ] `WP-SHD-31` `roadmap/MILESTONES.md` — `AT-SHD-01..27` (written; its last rows come with `WP-SHD-22`)
 
 Round 10:
 - [x] `WP-SHD-32` `README.md` — `AT-SHD-19`
