@@ -247,7 +247,7 @@ Stage 2 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-20` `src/codecs/webp_vp8l.npk` (Track E) — `AT-IMG-15`
 - [x] `WP-23` `src/ops/resample.npk` (Track F) — `AT-IMG-17`
 - [x] `WP-24` `src/ops/transform_blit.npk` (Track F) — `AT-IMG-18`
-- [ ] `WP-25` `src/ops/atlas_packer.npk` (Track F) — `AT-IMG-19`
+- [x] `WP-25` `src/ops/atlas_packer.npk` (Track F) — `AT-IMG-19`
 
 Stage 3 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-21` `src/codecs/webp_vp8_riff.npk` (Track E) — `AT-IMG-16`
