@@ -370,25 +370,25 @@ Round 10:
 ### npkrender-fb
 
 Round 1:
-- [ ] `WP-FB-01` `nitpick.toml`, `src/contracts/pixel_scanout.npk` (+1) — `AT-FB-01`, `AT-FB-02`
+- [x] `WP-FB-01` `nitpick.toml`, `src/contracts/pixel_scanout.npk` (+1) — `AT-FB-01`, `AT-FB-02`
 
 Round 2 (these can run side by side):
-- [ ] `WP-FB-02` `scripts/build.sh`, `scripts/verify_seed.sh` — `AT-FB-03`
-- [ ] `WP-FB-03` `src/damage/dirty_region.npk` — `AT-FB-04`, `AT-FB-05`
-- [ ] `WP-FB-06` `src/kernels/sdf_shadow_q6.npk` — `AT-FB-07`, `AT-FB-08`
-- [ ] `WP-FB-08` `src/kernels/gradient_blend_simd.npk`, `tests/test_blend_gradient_parity.npk` — `AT-FB-09`, `AT-FB-10`
-- [ ] `WP-FB-09` `src/kernels/sparse_strips.npk`, `tests/test_sparse_strips_clamp.npk` — `AT-FB-11`
-- [ ] `WP-FB-10` `src/kernels/scanout_convert.npk`, `tests/test_scanout_convert.npk` — `AT-FB-12`, `AT-FB-13`
+- [x] `WP-FB-02` `scripts/build.sh`, `scripts/verify_seed.sh` — `AT-FB-03`
+- [x] `WP-FB-03` `src/damage/dirty_region.npk` — `AT-FB-04`, `AT-FB-05`
+- [x] `WP-FB-06` `src/kernels/sdf_shadow_q6.npk` — `AT-FB-07`, `AT-FB-08`
+- [x] `WP-FB-08` `src/kernels/gradient_blend_simd.npk`, `tests/test_blend_gradient_parity.npk` — `AT-FB-09`, `AT-FB-10`
+- [x] `WP-FB-09` `src/kernels/sparse_strips.npk`, `tests/test_sparse_strips_clamp.npk` — `AT-FB-11`
+- [x] `WP-FB-10` `src/kernels/scanout_convert.npk`, `tests/test_scanout_convert.npk` — `AT-FB-12`, `AT-FB-13`
 
 Round 3 (these can run side by side):
-- [ ] `WP-FB-04` `src/damage/tile_binner.npk` — `AT-FB-06`
-- [ ] `WP-FB-07` `tests/test_sdf_shadow_parity.npk` — `AT-FB-07`, `AT-FB-08`
+- [x] `WP-FB-04` `src/damage/tile_binner.npk` — `AT-FB-06`
+- [x] `WP-FB-07` `tests/test_sdf_shadow_parity.npk` — `AT-FB-07`, `AT-FB-08`
 - [ ] `WP-FB-11` `src/backends/headless_mem.npk` — `AT-FB-14`, `AT-FB-15`
 - [ ] `WP-FB-13` `src/backends/linux_fbdev.npk` — `AT-FB-16`
 - [ ] `WP-FB-14` `src/backends/linux_drm_kms.npk` — `AT-FB-17`, `AT-FB-18`
 
 Round 4 (these can run side by side):
-- [ ] `WP-FB-05` `tests/test_damage_occlusion.npk` — `AT-FB-04..06`
+- [x] `WP-FB-05` `tests/test_damage_occlusion.npk` — `AT-FB-04..06`
 - [ ] `WP-FB-12` `tests/test_scanout_cve_bounds.npk` — `AT-FB-02`, `AT-FB-15`
 - [ ] `WP-FB-15` `src/backends/linux_drm_atomic_flip.npk` — `AT-FB-18`, `AT-FB-19`
 
