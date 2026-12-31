@@ -477,46 +477,46 @@ Round 11:
 The GPU renderer. Its shader, pipeline, resource and frame rounds need `npkvulkan`'s facade (`WP-VK-23`).
 
 Round 1:
-- [ ] `WP-GPU-01` `nitpick.toml`, `src/contracts/gpu_types.npk` (+2) — `AT-GPU-01`, `AT-GPU-02`
+- [x] `WP-GPU-01` `nitpick.toml`, `src/contracts/gpu_types.npk` (+2) — `AT-GPU-01`, `AT-GPU-02`
 
 Round 2 (these can run side by side):
-- [ ] `WP-GPU-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-GPU-02`, `AT-GPU-19`
-- [ ] `WP-GPU-03` `src/plan/frame_validate.npk` — `AT-GPU-05`
-- [ ] `WP-GPU-06` `src/vulkan/shaders` (rectangles, gradients, pictures, video, coverage) — `AT-GPU-03`, `AT-GPU-04`
-- [ ] `WP-GPU-07` `src/vulkan/shaders` (shadows, layers, masks, blurs) — `AT-GPU-03`, `AT-GPU-04`
-- [ ] `WP-GPU-08` `src/vulkan/shaders` (glyphs) — `AT-GPU-03`, `AT-GPU-04`, `AT-GPU-11`
-- [ ] `WP-GPU-09` `src/vulkan/shaders` (outlines from their curves) — `AT-GPU-03`, `AT-GPU-04`, `AT-GPU-10`
+- [x] `WP-GPU-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-GPU-02`, `AT-GPU-19`
+- [x] `WP-GPU-03` `src/plan/frame_validate.npk` — `AT-GPU-05`
+- [x] `WP-GPU-06` `src/vulkan/shaders` (rectangles, gradients, pictures, video, coverage) — `AT-GPU-03`, `AT-GPU-04`
+- [x] `WP-GPU-07` `src/vulkan/shaders` (shadows, layers, masks, blurs) — `AT-GPU-03`, `AT-GPU-04`
+- [x] `WP-GPU-08` `src/vulkan/shaders` (glyphs) — `AT-GPU-03`, `AT-GPU-04`, `AT-GPU-11`
+- [x] `WP-GPU-09` `src/vulkan/shaders` (outlines from their curves) — `AT-GPU-03`, `AT-GPU-04`, `AT-GPU-10`
 
 Round 3 (these can run side by side):
-- [ ] `WP-GPU-04` `src/plan/frame_plan.npk` — `AT-GPU-06`
-- [ ] `WP-GPU-10` `src/vulkan/spirv`, `scripts/shaders.sh`, `tests/wp10_shaders.py` — `AT-GPU-03`, `AT-GPU-04`
-- [ ] `WP-GPU-11` `src/vulkan/pipelines.npk` — `AT-GPU-08`
-- [ ] `WP-GPU-12` `src/vulkan/pipelines.npk` (text) — `AT-GPU-11`
-- [ ] `WP-GPU-14` `src/vulkan/pages.npk` — `AT-GPU-09`
-- [ ] `WP-GPU-17` `src/vulkan/targets.npk` — `AT-GPU-14`, `AT-GPU-15`
+- [x] `WP-GPU-04` `src/plan/frame_plan.npk` — `AT-GPU-06`
+- [x] `WP-GPU-10` `src/vulkan/spirv`, `scripts/shaders.sh`, `tests/wp10_shaders.py` — `AT-GPU-03`, `AT-GPU-04`
+- [x] `WP-GPU-11` `src/vulkan/pipelines.npk` — `AT-GPU-08`
+- [x] `WP-GPU-12` `src/vulkan/pipelines.npk` (text) — `AT-GPU-11`
+- [x] `WP-GPU-14` `src/vulkan/pages.npk` — `AT-GPU-09`
+- [x] `WP-GPU-17` `src/vulkan/targets.npk` — `AT-GPU-14`, `AT-GPU-15`
 - [ ] `WP-GPU-25` `src/device/future_devices.npk` (deferred: skip for the first release) — `AT-GPU-19`
 
 Round 4 (these can run side by side):
-- [ ] `WP-GPU-05` `tests/wp05_plan.npk` (+1) — `AT-GPU-05`, `AT-GPU-06`
-- [ ] `WP-GPU-13` `src/vulkan/pipelines.npk` (shaders of widgets) — `AT-GPU-08`, `AT-GPU-12`
+- [x] `WP-GPU-05` `tests/wp05_plan.npk` (+1) — `AT-GPU-05`, `AT-GPU-06`
+- [x] `WP-GPU-13` `src/vulkan/pipelines.npk` (shaders of widgets) — `AT-GPU-08`, `AT-GPU-12`
 - [ ] `WP-GPU-16` `src/vulkan/pages.npk` (external images, done; the decode relay needs `WP-VK-31` and `npkvideo`) — `AT-GPU-16`
-- [ ] `WP-GPU-18` `src/vulkan/frame_encode.npk` — `AT-GPU-07`, `AT-GPU-08`, `AT-GPU-15`
+- [x] `WP-GPU-18` `src/vulkan/frame_encode.npk` — `AT-GPU-07`, `AT-GPU-08`, `AT-GPU-15`
 
 Round 5 (these can run side by side):
-- [ ] `WP-GPU-19` `src/plan/blur_plan.npk`, `src/vulkan/frame_encode.npk` (layers) — `AT-GPU-12`, `AT-GPU-13`
-- [ ] `WP-GPU-20` `src/vulkan/vulkan_device.npk` — `AT-GPU-17`, `AT-GPU-20`
+- [x] `WP-GPU-19` `src/plan/blur_plan.npk`, `src/vulkan/frame_encode.npk` (layers) — `AT-GPU-12`, `AT-GPU-13`
+- [x] `WP-GPU-20` `src/vulkan/vulkan_device.npk` — `AT-GPU-17`, `AT-GPU-20`
 
 Round 6:
-- [ ] `WP-GPU-21` `src/api/gpu_renderer.npk` — `AT-GPU-17`, `AT-GPU-19`
+- [x] `WP-GPU-21` `src/api/gpu_renderer.npk` — `AT-GPU-17`, `AT-GPU-19`
 
 Round 7 (these can run side by side):
-- [ ] `WP-GPU-15` `tests/wp15_pages.py` — `AT-GPU-09`
-- [ ] `WP-GPU-22` `tests/wp22_pictures.py` — `AT-GPU-07`, `AT-GPU-10..16`, `AT-GPU-18`
-- [ ] `WP-GPU-23` `tests/wp23_loss.py` — `AT-GPU-17`
-- [ ] `WP-GPU-24` `tests/wp24_bench.py`, `roadmap/PERF-BASELINE.md` — `AT-GPU-20`
+- [x] `WP-GPU-15` `tests/wp15_pages.py` — `AT-GPU-09`
+- [x] `WP-GPU-22` `tests/wp22_pictures.py` — `AT-GPU-07`, `AT-GPU-10..16`, `AT-GPU-18`
+- [x] `WP-GPU-23` `tests/wp23_loss.py` — `AT-GPU-17`
+- [x] `WP-GPU-24` `tests/wp24_bench.py`, `roadmap/PERF-BASELINE.md` — `AT-GPU-20`
 
 Round 8:
-- [ ] `WP-GPU-26` `roadmap/MILESTONES.md`, `README.md` — `AT-GPU-01..20`
+- [x] `WP-GPU-26` `roadmap/MILESTONES.md`, `README.md` — `AT-GPU-01..20`
 
 
 ### npkbus
