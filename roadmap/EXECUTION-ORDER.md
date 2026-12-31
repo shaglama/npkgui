@@ -522,29 +522,29 @@ Round 8:
 ### npkbus
 
 Round 1:
-- [ ] `WP-BUS-01` `nitpick.toml`, `src/contracts/types_errors.npk` (+1) — `AT-BUS-01`
+- [x] `WP-BUS-01` `nitpick.toml`, `src/contracts/types_errors.npk` (+1) — `AT-BUS-01`
 
 Round 2 (these can run side by side):
-- [ ] `WP-BUS-02` `scripts/build.sh`, `scripts/verify_seed.sh` — `AT-BUS-02`
-- [ ] `WP-BUS-03` `src/wire/signature_align.npk` — `AT-BUS-03`
-- [ ] `WP-BUS-07` `src/transport/address_sasl.npk` — `AT-BUS-07`
-- [ ] `WP-BUS-08` `src/transport/scm_socket.npk` — `AT-BUS-08`
-- [ ] `WP-BUS-23` `src/wire/introspect_xml_gen.npk` — `AT-BUS-12`
+- [x] `WP-BUS-02` `scripts/build.sh`, `scripts/verify_seed.sh` — `AT-BUS-02`
+- [x] `WP-BUS-03` `src/wire/signature_align.npk` — `AT-BUS-03`
+- [x] `WP-BUS-07` `src/transport/address_sasl.npk` — `AT-BUS-07`
+- [x] `WP-BUS-08` `src/transport/scm_socket.npk` — `AT-BUS-08`
+- [x] `WP-BUS-23` `src/wire/introspect_xml_gen.npk` — `AT-BUS-12`
 
 Round 3 (these can run side by side):
-- [ ] `WP-BUS-04` `src/wire/marshaler.npk` — `AT-BUS-04`
-- [ ] `WP-BUS-05` `src/wire/demarshaler.npk` — `AT-BUS-05`, `AT-BUS-06`
+- [x] `WP-BUS-04` `src/wire/marshaler.npk` — `AT-BUS-04`
+- [x] `WP-BUS-05` `src/wire/demarshaler.npk` — `AT-BUS-05`, `AT-BUS-06`
 
 Round 4 (these can run side by side):
-- [ ] `WP-BUS-06` `tests/test_wire_alignment_cve.npk`, `tests/vectors/` — `AT-BUS-03..06`, `AT-BUS-22`
-- [ ] `WP-BUS-09` `src/transport/bus_connection.npk` — `AT-BUS-09`, `AT-BUS-10`
+- [x] `WP-BUS-06` `tests/test_wire_alignment_cve.npk`, `tests/vectors/` — `AT-BUS-03..06`, `AT-BUS-22`
+- [x] `WP-BUS-09` `src/transport/bus_connection.npk` — `AT-BUS-09`, `AT-BUS-10`
 - [ ] `WP-BUS-11` `src/desktop/atspi2_types_cache.npk` — `AT-BUS-11`
-- [ ] `WP-BUS-17` `src/testing/mock_dbus_broker.npk`, `src/testing/mock_peers.npk` — `AT-BUS-20`
-- [ ] `WP-BUS-24` `tests/test_demarshaler_fuzz_100k.npk` — `AT-BUS-05`, `AT-BUS-22`
-- [ ] `WP-BUS-26` `tests/test_nikos_wire_proofs.sh` — `AT-BUS-02`
+- [x] `WP-BUS-17` `src/testing/mock_dbus_broker.npk`, `src/testing/mock_peers.npk` — `AT-BUS-20`
+- [x] `WP-BUS-24` `tests/test_demarshaler_fuzz_100k.npk` — `AT-BUS-05`, `AT-BUS-22`
+- [x] `WP-BUS-26` `tests/test_nikos_wire_proofs.sh` — `AT-BUS-02`
 
 Round 5 (these can run side by side):
-- [ ] `WP-BUS-10` `tests/test_reply_spoof_fd_leak.npk` — `AT-BUS-08..10`
+- [x] `WP-BUS-10` `tests/test_reply_spoof_fd_leak.npk` — `AT-BUS-08..10`
 - [ ] `WP-BUS-12` `src/desktop/atspi2_bridge.npk` — `AT-BUS-12`, `AT-BUS-13`
 - [ ] `WP-BUS-14` `src/desktop/portal_request_core.npk` — `AT-BUS-14`
 - [ ] `WP-BUS-16` `src/desktop/logind_session.npk` — `AT-BUS-18`, `AT-BUS-19`
