@@ -318,7 +318,7 @@ Round 1:
 Round 2 (these can run side by side):
 - [x] `WP-SVG-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-SVG-02`
 - [x] `WP-SVG-03` `src/xml/svgz_inflate.npk` — `AT-SVG-03`
-- [ ] `WP-SVG-15` `src/lower/text_image_hooks.npk` — `AT-SVG-17`
+- [x] `WP-SVG-15` `src/lower/text_image_hooks.npk` — `AT-SVG-17`
 - [x] `WP-SVG-30` `src/geom/fixed_math.npk`, `tests/test_fixed_math.npk` (+2) — `AT-SVG-26`
 
 Round 3 (these can run side by side):
@@ -332,35 +332,35 @@ Round 4 (these can run side by side):
 - [x] `WP-SVG-07` `src/style/cascade_defs.npk` — `AT-SVG-06`, `AT-SVG-08`
 - [x] `WP-SVG-10` `tests/test_path_arc_w3c.npk` — `AT-SVG-09..11`
 - [x] `WP-SVG-11` `src/geom/dash_stepper.npk` — `AT-SVG-12`
-- [ ] `WP-SVG-14` `src/lower/gradient_clip_mask.npk` — `AT-SVG-15`, `AT-SVG-16`
-- [ ] `WP-SVG-24` `tests/test_nikos_svg_proofs.sh` — `AT-SVG-02`
-- [ ] `WP-SVG-28` `src/lower/marker_expand.npk`, `tests/test_markers.npk` — `AT-SVG-24`
+- [x] `WP-SVG-14` `src/lower/gradient_clip_mask.npk` — `AT-SVG-15`, `AT-SVG-16`
+- [x] `WP-SVG-24` `tests/test_nikos_svg_proofs.sh` — `AT-SVG-02`
+- [x] `WP-SVG-28` `src/lower/marker_expand.npk`, `tests/test_markers.npk` — `AT-SVG-24`
 
 Round 5:
 - [x] `WP-SVG-12` `src/geom/stroke_dash_expand.npk` — `AT-SVG-13`, `AT-SVG-14`
 
 Round 6:
-- [ ] `WP-SVG-16` `src/lower/scene_emitter.npk`, `src/lower/asset_space.npk` — `AT-SVG-16`, `AT-SVG-18`, `AT-SVG-23`
+- [x] `WP-SVG-16` `src/lower/scene_emitter.npk`, `src/lower/asset_space.npk` — `AT-SVG-16`, `AT-SVG-18`, `AT-SVG-23`
 
 Round 7 (these can run side by side):
-- [ ] `WP-SVG-17` `src/lower/binary_svg_cache.npk` — `AT-SVG-20`
-- [ ] `WP-SVG-19` `tests/test_nested_data_uri_bomb.npk` — `AT-SVG-06`, `AT-SVG-17`
-- [ ] `WP-SVG-22` `src/lower/hit_test_svg.npk` — `AT-SVG-21`
-- [ ] `WP-SVG-27` `tests/support/ref_coverage_raster.npk`, `tests/corpus/` (+4) — `AT-SVG-23`
+- [x] `WP-SVG-17` `src/lower/binary_svg_cache.npk` — `AT-SVG-20`
+- [x] `WP-SVG-19` `tests/test_nested_data_uri_bomb.npk` — `AT-SVG-06`, `AT-SVG-17`
+- [x] `WP-SVG-22` `src/lower/hit_test_svg.npk` — `AT-SVG-21`
+- [x] `WP-SVG-27` `tests/support/ref_coverage_raster.npk`, `tests/corpus/` (+4) — `AT-SVG-23`
 
 Round 8 (these can run side by side):
 - [x] `WP-SVG-13` `tests/test_stroke_dash_joins.npk` — `AT-SVG-12..14`
 - [ ] `WP-SVG-18` `tests/test_lucide_tabler_theme_golden.npk`, `scripts/run_resvg_corpus.sh` — `AT-SVG-19`
-- [ ] `WP-SVG-20` `tests/test_svg_zoom_invariance.npk` — `AT-SVG-14`, `AT-SVG-23`
-- [ ] `WP-SVG-21` `tests/test_svg_fuzz_50k.npk` — `AT-SVG-20`, `AT-SVG-22`
-- [ ] `WP-SVG-23` `tools/npksvgc_cli.npk` — `AT-SVG-20`
-- [ ] `WP-SVG-29` `tests/bench_svg_compile.npk`, `roadmap/PERF-BASELINE.md` — `AT-SVG-18`, `AT-SVG-25`
+- [x] `WP-SVG-20` `tests/test_svg_zoom_invariance.npk` — `AT-SVG-14`, `AT-SVG-23`
+- [x] `WP-SVG-21` `tests/test_svg_fuzz_50k.npk` — `AT-SVG-20`, `AT-SVG-22`
+- [x] `WP-SVG-23` `tools/npksvgc_cli.npk` — `AT-SVG-20`
+- [x] `WP-SVG-29` `tests/bench_svg_compile.npk`, `roadmap/PERF-BASELINE.md` — `AT-SVG-18`, `AT-SVG-25`
 
 Round 9:
-- [ ] `WP-SVG-25` `roadmap/MILESTONES.md` — `AT-SVG-01..26`
+- [x] `WP-SVG-25` `roadmap/MILESTONES.md` — `AT-SVG-01..26`
 
 Round 10:
-- [ ] `WP-SVG-26` `README.md` — `AT-SVG-23`
+- [x] `WP-SVG-26` `README.md` — `AT-SVG-23`
 
 
 ## Step 4. Transports, the Vulkan binding and the two renderers
