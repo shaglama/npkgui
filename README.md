@@ -24,7 +24,7 @@ What it's meant to be good at:
 | [npkvulkan](https://github.com/shaglama/npkvulkan) | Vulkan from a process of its own, windows, uploads, frames as graphs | Done, but for decoding video |
 | [npkrender-gpu](https://github.com/shaglama/npkrender-gpu) | GPU renderer: the same pictures as the CPU's, outlines from their curves, video, blurs | Done, but for decoding video |
 | [npkrender-fb](https://github.com/shaglama/npkrender-fb) | CPU renderer: into memory, window buffers and screens | Done |
-| [npkrender-scene](https://github.com/shaglama/npkrender-scene) | Scenes, glyph and picture pages, the choice of a renderer | Planned |
+| [npkrender-scene](https://github.com/shaglama/npkrender-scene) | Scenes, glyph and picture pages, the choice of a renderer, and a frame also when a driver dies | Done |
 | [npkbus](https://github.com/shaglama/npkbus) | Desktop services over D-Bus: screen readers, portals, notifications, media keys, input methods, logind | Done |
 | [npkaudio](https://github.com/shaglama/npkaudio), [npkvideo](https://github.com/shaglama/npkvideo) | Sound, video | Planned |
 | **npkgui** | Windows, layout, widgets, input | Planned |
