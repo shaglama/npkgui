@@ -419,25 +419,25 @@ Round 10:
 ### npkvulkan
 
 Round 1:
-- [ ] `WP-VK-01` `nitpick.toml`, `src/contracts/handles.npk` (+1) — `AT-VK-01`
+- [x] `WP-VK-01` `nitpick.toml`, `src/contracts/handles.npk` (+1) — `AT-VK-01`
 
 Round 2 (these can run side by side):
-- [ ] `WP-VK-02` `src/contracts/wire_opcodes.npk`, `driver/npkvk_wire_abi.h` — `AT-VK-02`
-- [ ] `WP-VK-08` `src/memory/tlsf_allocator.npk` — `AT-VK-08`, `AT-VK-09`
-- [ ] `WP-VK-11` `src/spirv/spirv_builder.npk` — `AT-VK-11`
-- [ ] `WP-VK-15` `src/sync_graph/hazard_tracker.npk` — `AT-VK-14`
+- [x] `WP-VK-02` `src/contracts/wire_opcodes.npk`, `driver/npkvk_wire_abi.h` — `AT-VK-02`
+- [x] `WP-VK-08` `src/memory/tlsf_allocator.npk` — `AT-VK-08`, `AT-VK-09`
+- [x] `WP-VK-11` `src/spirv/spirv_builder.npk` — `AT-VK-11`
+- [x] `WP-VK-15` `src/sync_graph/hazard_tracker.npk` — `AT-VK-14`
 
 Round 3 (these can run side by side):
-- [ ] `WP-VK-03` `scripts/verify_seed.sh`, `scripts/build_npk.sh` — `AT-VK-03`
+- [x] `WP-VK-03` `scripts/verify_seed.sh`, `scripts/build_npk.sh` — `AT-VK-03`
 - [ ] `WP-VK-04` `driver/vk_dispatch_min.h`, `driver/third_party/vulkan/**` — `AT-VK-04`
 - [ ] `WP-VK-06` `src/bridge/driver_supervisor.npk` — `AT-VK-06`
-- [ ] `WP-VK-12` `src/spirv/spirv_validator.npk` — `AT-VK-12`
-- [ ] `WP-VK-18` `src/encode/cmd_stream.npk` — `AT-VK-16`
+- [x] `WP-VK-12` `src/spirv/spirv_validator.npk` — `AT-VK-12`
+- [x] `WP-VK-18` `src/encode/cmd_stream.npk` — `AT-VK-16`
 
 Round 4 (these can run side by side):
 - [ ] `WP-VK-05` `driver/npkvk_drv.c`, `scripts/build_driver.sh` — `AT-VK-05`, `AT-VK-06`
 - [ ] `WP-VK-07` `src/bridge/shm_arena.npk` — `AT-VK-07`
-- [ ] `WP-VK-14` `tests/test_spirv_val.npk`, `tests/fixtures_spv.npk` — `AT-VK-11`, `AT-VK-12`, `AT-VK-13`
+- [x] `WP-VK-14` `tests/test_spirv_val.npk`, `tests/fixtures_spv.npk` — `AT-VK-11`, `AT-VK-12`, `AT-VK-13`
 - [ ] `WP-VK-16` `src/sync_graph/render_graph.npk` — `AT-VK-15`
 - [ ] `WP-VK-19` `src/encode/pipeline_cache.npk` — `AT-VK-17`
 - [ ] `WP-VK-20` `src/encode/descriptor_table.npk` — `AT-VK-18`
