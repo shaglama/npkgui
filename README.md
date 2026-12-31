@@ -20,7 +20,7 @@ What it's meant to be good at:
 | [npkshader](https://github.com/shaglama/npkshader) | WGSL subset to SPIR-V, host structs and CPU kernels | Done, but for tests that need npkvulkan |
 | [npkimg](https://github.com/shaglama/npkimg) | PNG, JPEG, WebP, GIF, QOI, BMP and more; scaling, atlas packing | Done |
 | [npktext-shape](https://github.com/shaglama/npktext-shape) | OpenType fonts, text shaping for every script | Done |
-| [npksvg](https://github.com/shaglama/npksvg) | SVG | In work |
+| [npksvg](https://github.com/shaglama/npksvg) | SVG as outlines and paints for any size and theme, icon packs | Done |
 | [npkvulkan](https://github.com/shaglama/npkvulkan), [npkrender-gpu](https://github.com/shaglama/npkrender-gpu) | Vulkan binding, GPU renderer | Planned |
 | [npkrender-fb](https://github.com/shaglama/npkrender-fb), [npkrender-scene](https://github.com/shaglama/npkrender-scene) | CPU renderer, scenes and glyphs | Planned |
 | [npkbus](https://github.com/shaglama/npkbus), [npkaudio](https://github.com/shaglama/npkaudio), [npkvideo](https://github.com/shaglama/npkvideo) | Desktop services, sound, video | Planned |
