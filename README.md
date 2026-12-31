@@ -21,7 +21,8 @@ What it's meant to be good at:
 | [npkimg](https://github.com/shaglama/npkimg) | PNG, JPEG, WebP, GIF, QOI, BMP and more; scaling, atlas packing | Done |
 | [npktext-shape](https://github.com/shaglama/npktext-shape) | OpenType fonts, text shaping for every script | Done |
 | [npksvg](https://github.com/shaglama/npksvg) | SVG as outlines and paints for any size and theme, icon packs | Done |
-| [npkvulkan](https://github.com/shaglama/npkvulkan), [npkrender-gpu](https://github.com/shaglama/npkrender-gpu) | Vulkan binding, GPU renderer | Planned |
+| [npkvulkan](https://github.com/shaglama/npkvulkan) | Vulkan from a process of its own, windows, uploads, frames as graphs | Done, but for decoding video |
+| [npkrender-gpu](https://github.com/shaglama/npkrender-gpu) | GPU renderer | Being built |
 | [npkrender-fb](https://github.com/shaglama/npkrender-fb) | CPU renderer: into memory, window buffers and screens | Done |
 | [npkrender-scene](https://github.com/shaglama/npkrender-scene) | Scenes, glyph and picture pages, the choice of a renderer | Planned |
 | [npkbus](https://github.com/shaglama/npkbus), [npkaudio](https://github.com/shaglama/npkaudio), [npkvideo](https://github.com/shaglama/npkvideo) | Desktop services, sound, video | Planned |
