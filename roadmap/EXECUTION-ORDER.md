@@ -383,25 +383,25 @@ Round 2 (these can run side by side):
 Round 3 (these can run side by side):
 - [x] `WP-FB-04` `src/damage/tile_binner.npk` — `AT-FB-06`
 - [x] `WP-FB-07` `tests/test_sdf_shadow_parity.npk` — `AT-FB-07`, `AT-FB-08`
-- [ ] `WP-FB-11` `src/backends/headless_mem.npk` — `AT-FB-14`, `AT-FB-15`
+- [x] `WP-FB-11` `src/backends/headless_mem.npk` — `AT-FB-14`, `AT-FB-15`
 - [ ] `WP-FB-13` `src/backends/linux_fbdev.npk` — `AT-FB-16`
 - [ ] `WP-FB-14` `src/backends/linux_drm_kms.npk` — `AT-FB-17`, `AT-FB-18`
 
 Round 4 (these can run side by side):
 - [x] `WP-FB-05` `tests/test_damage_occlusion.npk` — `AT-FB-04..06`
-- [ ] `WP-FB-12` `tests/test_scanout_cve_bounds.npk` — `AT-FB-02`, `AT-FB-15`
+- [x] `WP-FB-12` `tests/test_scanout_cve_bounds.npk` — `AT-FB-02`, `AT-FB-15`
 - [ ] `WP-FB-15` `src/backends/linux_drm_atomic_flip.npk` — `AT-FB-18`, `AT-FB-19`
 
 Round 5 (these can run side by side):
-- [ ] `WP-FB-16` `src/api/fb_renderer.npk` — `AT-FB-20`
+- [x] `WP-FB-16` `src/api/fb_renderer.npk` — `AT-FB-20`
 - [ ] `WP-FB-21` `tests/test_drm_struct_abi.npk`, `tests/support/kms_mock.npk` — `AT-FB-16..18`
 
 Round 6 (these can run side by side):
-- [ ] `WP-FB-17` `src/api/atlas_shelf_fb.npk` — `AT-FB-20`
-- [ ] `WP-FB-18` `src/api/blur_filter_fb.npk` — `AT-FB-21`
-- [ ] `WP-FB-19` `src/api/cursor_overlay_fb.npk` — `AT-FB-19`
+- [x] `WP-FB-17` `src/api/atlas_shelf_fb.npk` — `AT-FB-20`
+- [x] `WP-FB-18` `src/api/blur_filter_fb.npk` — `AT-FB-21`
+- [x] `WP-FB-19` `src/api/cursor_overlay_fb.npk` — `AT-FB-19`
 - [ ] `WP-FB-22` `tests/test_vt_switch_restore.npk` — `AT-FB-18`, `AT-FB-19`
-- [ ] `WP-FB-23` `src/api/perf_counters_fb.npk` — `AT-FB-20`
+- [x] `WP-FB-23` `src/api/perf_counters_fb.npk` — `AT-FB-20`
 
 Round 7:
 - [ ] `WP-FB-20` `tests/test_golden_scenes.npk`, `scripts/run_headless_golden.sh` — `AT-FB-20..22`
