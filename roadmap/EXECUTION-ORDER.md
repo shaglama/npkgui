@@ -407,13 +407,13 @@ Round 7:
 - [x] `WP-FB-20` `tests/test_golden_scenes.npk`, `scripts/run_headless_golden.sh` — `AT-FB-20..22`
 
 Round 8:
-- [ ] `WP-FB-24` `tests/bench_1080p_ide_frame.npk` — `AT-FB-22`
+- [x] `WP-FB-24` `tests/bench_1080p_ide_frame.npk` — `AT-FB-22`
 
 Round 9:
-- [ ] `WP-FB-25` `roadmap/MILESTONES.md` — `AT-FB-01..22`
+- [x] `WP-FB-25` `roadmap/MILESTONES.md` — `AT-FB-01..22`
 
 Round 10:
-- [ ] `WP-FB-26` `README.md` — `AT-FB-22`
+- [x] `WP-FB-26` `README.md` — `AT-FB-22`
 
 
 ### npkvulkan
