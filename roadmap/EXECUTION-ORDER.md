@@ -462,14 +462,14 @@ Round 8:
 Round 9 (these can run side by side):
 - [x] `WP-VK-24` `tests/test_lavapipe_golden.npk`, `tests/bench_ipc_roundtrip.npk` (+1) — `AT-VK-22`, `AT-VK-23`
 - [x] `WP-VK-25` `tests/test_driver_fault_survival.npk` — `AT-VK-24`
-- [ ] `WP-VK-26` `src/spirv/compute_helpers.npk` — `AT-VK-13`
-- [ ] `WP-VK-32` `src/encode/ycbcr_sampler.npk`, `tests/test_video_ycbcr.npk` — `AT-VK-25`, `AT-VK-26`
+- [x] `WP-VK-26` `src/spirv/compute_helpers.npk` — `AT-VK-13`
+- [x] `WP-VK-32` `src/encode/ycbcr_sampler.npk`, `tests/test_video_ycbcr.npk` — `AT-VK-25`, `AT-VK-26`
 
 Round 10:
-- [ ] `WP-VK-29` `roadmap/MILESTONES.md` — `AT-VK-01..26`
+- [x] `WP-VK-29` `roadmap/MILESTONES.md` — `AT-VK-01..26`
 
 Round 11:
-- [ ] `WP-VK-30` `README.md` — `AT-VK-24`
+- [x] `WP-VK-30` `README.md` — `AT-VK-24`
 
 
 ### npkrender-gpu
