@@ -329,7 +329,7 @@ Round 3 (these can run side by side):
 
 Round 4 (these can run side by side):
 - [x] `WP-SVG-05` `tests/test_xml_use_bombs_cve.npk` — `AT-SVG-03..05`
-- [ ] `WP-SVG-07` `src/style/cascade_defs.npk` — `AT-SVG-06`, `AT-SVG-08`
+- [x] `WP-SVG-07` `src/style/cascade_defs.npk` — `AT-SVG-06`, `AT-SVG-08`
 - [x] `WP-SVG-10` `tests/test_path_arc_w3c.npk` — `AT-SVG-09..11`
 - [ ] `WP-SVG-11` `src/geom/dash_stepper.npk` — `AT-SVG-12`
 - [ ] `WP-SVG-14` `src/lower/gradient_clip_mask.npk` — `AT-SVG-15`, `AT-SVG-16`
