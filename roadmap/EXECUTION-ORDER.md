@@ -331,13 +331,13 @@ Round 4 (these can run side by side):
 - [x] `WP-SVG-05` `tests/test_xml_use_bombs_cve.npk` — `AT-SVG-03..05`
 - [x] `WP-SVG-07` `src/style/cascade_defs.npk` — `AT-SVG-06`, `AT-SVG-08`
 - [x] `WP-SVG-10` `tests/test_path_arc_w3c.npk` — `AT-SVG-09..11`
-- [ ] `WP-SVG-11` `src/geom/dash_stepper.npk` — `AT-SVG-12`
+- [x] `WP-SVG-11` `src/geom/dash_stepper.npk` — `AT-SVG-12`
 - [ ] `WP-SVG-14` `src/lower/gradient_clip_mask.npk` — `AT-SVG-15`, `AT-SVG-16`
 - [ ] `WP-SVG-24` `tests/test_nikos_svg_proofs.sh` — `AT-SVG-02`
 - [ ] `WP-SVG-28` `src/lower/marker_expand.npk`, `tests/test_markers.npk` — `AT-SVG-24`
 
 Round 5:
-- [ ] `WP-SVG-12` `src/geom/stroke_dash_expand.npk` — `AT-SVG-13`, `AT-SVG-14`
+- [x] `WP-SVG-12` `src/geom/stroke_dash_expand.npk` — `AT-SVG-13`, `AT-SVG-14`
 
 Round 6:
 - [ ] `WP-SVG-16` `src/lower/scene_emitter.npk`, `src/lower/asset_space.npk` — `AT-SVG-16`, `AT-SVG-18`, `AT-SVG-23`
@@ -349,7 +349,7 @@ Round 7 (these can run side by side):
 - [ ] `WP-SVG-27` `tests/support/ref_coverage_raster.npk`, `tests/corpus/` (+4) — `AT-SVG-23`
 
 Round 8 (these can run side by side):
-- [ ] `WP-SVG-13` `tests/test_stroke_dash_joins.npk` — `AT-SVG-12..14`
+- [x] `WP-SVG-13` `tests/test_stroke_dash_joins.npk` — `AT-SVG-12..14`
 - [ ] `WP-SVG-18` `tests/test_lucide_tabler_theme_golden.npk`, `scripts/run_resvg_corpus.sh` — `AT-SVG-19`
 - [ ] `WP-SVG-20` `tests/test_svg_zoom_invariance.npk` — `AT-SVG-14`, `AT-SVG-23`
 - [ ] `WP-SVG-21` `tests/test_svg_fuzz_50k.npk` — `AT-SVG-20`, `AT-SVG-22`
