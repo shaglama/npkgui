@@ -17,7 +17,7 @@ What it's meant to be good at:
 |---|---|---|
 | [npkcompress](https://github.com/shaglama/npkcompress) | DEFLATE, gzip, Zstandard, Brotli, LZ4, LZW | Done |
 | [npktext-bidi](https://github.com/shaglama/npktext-bidi) | Text from right to left, carets and selections | Done |
-| [npkshader](https://github.com/shaglama/npkshader) | WGSL subset to SPIR-V, host structs and CPU kernels | Done, but for tests that need npkvulkan |
+| [npkshader](https://github.com/shaglama/npkshader) | WGSL subset to SPIR-V, host structs and CPU kernels | Done, but for Metal and Direct3D |
 | [npkimg](https://github.com/shaglama/npkimg) | PNG, JPEG, WebP, GIF, QOI, BMP and more; scaling, atlas packing | Done |
 | [npktext-shape](https://github.com/shaglama/npktext-shape) | OpenType fonts, text shaping for every script | Done |
 | [npksvg](https://github.com/shaglama/npksvg) | SVG as outlines and paints for any size and theme, icon packs | Done |

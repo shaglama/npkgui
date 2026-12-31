@@ -196,9 +196,9 @@ Round 6:
 
 Round 7 (these can run side by side):
 - [x] `WP-SHD-19` `src/api_cli/npkshaderc_main.npk` — `AT-SHD-19`, `AT-SHD-20`
-- [ ] `WP-SHD-20` `tests/test_safety_passes_cve.npk`, `tests/test_safety_lavapipe.npk` — `AT-SHD-07..10`, `AT-SHD-13` (the first program is done; the second needs `npkvulkan`)
-- [ ] `WP-SHD-21` `tests/test_layout_cross_api.npk`, `tests/test_layout_lavapipe_roundtrip.npk` — `AT-SHD-11`, `AT-SHD-16` (the first program is done; the second needs `npkvulkan`)
-- [ ] `WP-SHD-22` `tests/test_gui_frag_vk_fb_parity.npk`, `scripts/run_cross_target_ci.sh` — `AT-SHD-13`, `AT-SHD-18`, `AT-SHD-21` (needs `npkvulkan`)
+- [x] `WP-SHD-20` `tests/test_safety_passes_cve.npk`, `tests/wp20_safety/wp20_lavapipe.py` — `AT-SHD-07..10`, `AT-SHD-13`
+- [x] `WP-SHD-21` `tests/test_layout_cross_api.npk`, `tests/wp21_layout/wp21_lavapipe.py` — `AT-SHD-11`, `AT-SHD-16`
+- [x] `WP-SHD-22` `tests/gpu`, `tests/wp22_gui_parity` — `AT-SHD-13`, `AT-SHD-18`, `AT-SHD-21`
 
 Round 8 (these can run side by side):
 - [x] `WP-SHD-27` `tests/test_generated_npk_nikos.sh` — `AT-SHD-17`, `AT-SHD-24`
@@ -207,7 +207,7 @@ Round 8 (these can run side by side):
 - [x] `WP-SHD-34` `src/backends/interp_q16.npk`, `tests/test_interp_kernel_bitexact.npk` — `AT-SHD-26`
 
 Round 9:
-- [ ] `WP-SHD-31` `roadmap/MILESTONES.md` — `AT-SHD-01..27` (written; its last rows come with `WP-SHD-22`)
+- [x] `WP-SHD-31` `roadmap/MILESTONES.md` — `AT-SHD-01..27`
 
 Round 10:
 - [x] `WP-SHD-32` `README.md` — `AT-SHD-19`
