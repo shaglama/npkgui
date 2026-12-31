@@ -296,8 +296,8 @@ Stage 3 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-26` `src/shapers/plan_compiler.npk`, `src/shapers/default_hangul_hebrew.npk` (+3) (Track F) — `AT-SHP-18`, `AT-SHP-25`
 - [x] `WP-27` `src/shapers/arabic_joining.npk` (Track F) — `AT-SHP-19`
 - [x] `WP-28` `src/shapers/indic2_shaper.npk` (Track F) — `AT-SHP-20`
-- [ ] `WP-29` `src/shapers/use_sea_emoji.npk` (Track F) — `AT-SHP-21`
-- [ ] `WP-30` `src/shapers/use_sea_emoji.npk` (Track F) — `AT-SHP-21`
+- [x] `WP-29` `src/shapers/use_sea_emoji.npk` (Track F) — `AT-SHP-21`
+- [x] `WP-30` `src/shapers/use_sea_emoji.npk` (Track F) — `AT-SHP-21`
 
 Stage 4:
 - [ ] `WP-31` `src/api/npktext_shape_api.npk`, `tests/malicious_font_fuzzer.py` (+1) — `AT-SHP-22..24`, `AT-SHP-26`
