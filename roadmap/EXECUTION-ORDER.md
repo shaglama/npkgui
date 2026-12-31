@@ -313,13 +313,13 @@ Checkpoints:
 Needs `npkcompress` and `npkimg`; its `<text>` support needs `npktext-shape`.
 
 Round 1:
-- [ ] `WP-SVG-01` `nitpick.toml`, `src/contracts/svg_types.npk` (+1) — `AT-SVG-01`
+- [x] `WP-SVG-01` `nitpick.toml`, `src/contracts/svg_types.npk` (+1) — `AT-SVG-01`
 
 Round 2 (these can run side by side):
-- [ ] `WP-SVG-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-SVG-02`
+- [x] `WP-SVG-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-SVG-02`
 - [ ] `WP-SVG-03` `src/xml/svgz_inflate.npk` — `AT-SVG-03`
 - [ ] `WP-SVG-15` `src/lower/text_image_hooks.npk` — `AT-SVG-17`
-- [ ] `WP-SVG-30` `src/geom/fixed_math.npk`, `tests/test_fixed_math.npk` (+2) — `AT-SVG-26`
+- [x] `WP-SVG-30` `src/geom/fixed_math.npk`, `tests/test_fixed_math.npk` (+2) — `AT-SVG-26`
 
 Round 3 (these can run side by side):
 - [ ] `WP-SVG-04` `src/xml/xml_tokenizer.npk` — `AT-SVG-04`, `AT-SVG-05`
