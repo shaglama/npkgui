@@ -275,8 +275,8 @@ Stage 1 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-09` `src/sfnt/metrics_cmap.npk` (Track A) — `AT-SHP-07`
 - [x] `WP-10` `src/sfnt/variations.npk` (Track A) — `AT-SHP-08`
 - [x] `WP-11` `src/sfnt/variations.npk` (Track A) — `AT-SHP-08`
-- [ ] `WP-17` `src/layout/gdef_common.npk` (Track D) — `AT-SHP-12`
-- [ ] `WP-18` `src/layout/gdef_common.npk` (Track D) — `AT-SHP-12`
+- [x] `WP-17` `src/layout/gdef_common.npk` (Track D) — `AT-SHP-12`
+- [x] `WP-18` `src/layout/gdef_common.npk` (Track D) — `AT-SHP-12`
 
 Stage 2 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-12` `src/sfnt/outlines_glyf.npk` (Track C) — `AT-SHP-09`
@@ -284,12 +284,12 @@ Stage 2 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-14` `src/sfnt/outlines_cff.npk` (Track C) — `AT-SHP-10`
 - [x] `WP-15` `src/sfnt/color_emoji.npk` (Track C) — `AT-SHP-11`
 - [x] `WP-16` `src/sfnt/color_emoji.npk` (Track C) — `AT-SHP-11`
-- [ ] `WP-19` `src/layout/gsub_engine.npk` (Track D) — `AT-SHP-13`
-- [ ] `WP-20` `src/layout/gsub_engine.npk` (Track D) — `AT-SHP-13`, `AT-SHP-14`
-- [ ] `WP-21` `src/layout/gsub_engine.npk` (Track D) — `AT-SHP-14`
-- [ ] `WP-22` `src/layout/gpos_engine.npk` (Track E) — `AT-SHP-15`
-- [ ] `WP-23` `src/layout/gpos_engine.npk` (Track E) — `AT-SHP-15`, `AT-SHP-16`
-- [ ] `WP-24` `src/layout/gpos_engine.npk` (Track E) — `AT-SHP-16`
+- [x] `WP-19` `src/layout/gsub_engine.npk` (Track D) — `AT-SHP-13`
+- [x] `WP-20` `src/layout/gsub_engine.npk` (Track D) — `AT-SHP-13`, `AT-SHP-14`
+- [x] `WP-21` `src/layout/gsub_engine.npk` (Track D) — `AT-SHP-14`
+- [x] `WP-22` `src/layout/gpos_engine.npk` (Track E) — `AT-SHP-15`
+- [x] `WP-23` `src/layout/gpos_engine.npk` (Track E) — `AT-SHP-15`, `AT-SHP-16`
+- [x] `WP-24` `src/layout/gpos_engine.npk` (Track E) — `AT-SHP-16`
 - [ ] `WP-25` `src/buffer/normalize.npk` (Track F) — `AT-SHP-17`
 
 Stage 3 (tracks can run side by side; within a track, in the order listed):
