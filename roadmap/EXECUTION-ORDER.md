@@ -323,14 +323,14 @@ Round 2 (these can run side by side):
 
 Round 3 (these can run side by side):
 - [x] `WP-SVG-04` `src/xml/xml_tokenizer.npk` — `AT-SVG-04`, `AT-SVG-05`
-- [ ] `WP-SVG-06` `src/style/css_color_vars.npk` — `AT-SVG-07`
-- [ ] `WP-SVG-08` `src/geom/path_arc_parser.npk` — `AT-SVG-09`, `AT-SVG-10`
-- [ ] `WP-SVG-09` `src/geom/viewbox_affine.npk` — `AT-SVG-11`
+- [x] `WP-SVG-06` `src/style/css_color_vars.npk` — `AT-SVG-07`
+- [x] `WP-SVG-08` `src/geom/path_arc_parser.npk` — `AT-SVG-09`, `AT-SVG-10`
+- [x] `WP-SVG-09` `src/geom/viewbox_affine.npk` — `AT-SVG-11`
 
 Round 4 (these can run side by side):
 - [x] `WP-SVG-05` `tests/test_xml_use_bombs_cve.npk` — `AT-SVG-03..05`
 - [ ] `WP-SVG-07` `src/style/cascade_defs.npk` — `AT-SVG-06`, `AT-SVG-08`
-- [ ] `WP-SVG-10` `tests/test_path_arc_w3c.npk` — `AT-SVG-09..11`
+- [x] `WP-SVG-10` `tests/test_path_arc_w3c.npk` — `AT-SVG-09..11`
 - [ ] `WP-SVG-11` `src/geom/dash_stepper.npk` — `AT-SVG-12`
 - [ ] `WP-SVG-14` `src/lower/gradient_clip_mask.npk` — `AT-SVG-15`, `AT-SVG-16`
 - [ ] `WP-SVG-24` `tests/test_nikos_svg_proofs.sh` — `AT-SVG-02`
