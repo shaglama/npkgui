@@ -305,8 +305,8 @@ Stage 4:
 
 Checkpoints:
 
-- [ ] `G1` compression: `npkimg` runs on `npkcompress` (done, `AT-IMG-23`), and `npktext-shape` reads WOFF through it.
-- [ ] `G2` bitmap strikes: `npkimg::decode_font_bitmap_strike` decodes the strike bytes `npktext-shape` returns (`AT-IMG-20`).
+- [x] `G1` compression: `npkimg` runs on `npkcompress` (done, `AT-IMG-23`), and `npktext-shape` reads WOFF through it.
+- [x] `G2` bitmap strikes: `npkimg::decode_font_bitmap_strike` decodes the strike bytes `npktext-shape` returns (`AT-IMG-20`).
 
 ## Step 3. npksvg
 
@@ -350,7 +350,7 @@ Round 7 (these can run side by side):
 
 Round 8 (these can run side by side):
 - [x] `WP-SVG-13` `tests/test_stroke_dash_joins.npk` — `AT-SVG-12..14`
-- [ ] `WP-SVG-18` `tests/test_lucide_tabler_theme_golden.npk`, `scripts/run_resvg_corpus.sh` — `AT-SVG-19`
+- [x] `WP-SVG-18` `tests/test_lucide_tabler_theme_golden.npk`, `scripts/run_resvg_corpus.sh` — `AT-SVG-19`
 - [x] `WP-SVG-20` `tests/test_svg_zoom_invariance.npk` — `AT-SVG-14`, `AT-SVG-23`
 - [x] `WP-SVG-21` `tests/test_svg_fuzz_50k.npk` — `AT-SVG-20`, `AT-SVG-22`
 - [x] `WP-SVG-23` `tools/npksvgc_cli.npk` — `AT-SVG-20`
@@ -573,8 +573,8 @@ Round 10:
 
 Checkpoints:
 
-- [ ] `R1` framebuffer cutover: headless `FbRenderer` renders the 16 reference scenes and writes PNG and QOI snapshots through `npkimg` and `npkcompress`.
-- [ ] `R2` GPU cutover: `VulkanContext` starts its driver, and `npkrender-gpu` renders its 16 golden scenes offscreen on `lavapipe` and exports snapshots.
+- [x] `R1` framebuffer cutover: headless `FbRenderer` renders the 16 reference scenes and writes PNG and QOI snapshots through `npkimg` and `npkcompress`.
+- [x] `R2` GPU cutover: `VulkanContext` starts its driver, and `npkrender-gpu` renders its 16 golden scenes offscreen on `lavapipe` and exports snapshots.
 
 ## Step 5. The scene layer and audio (side by side)
 
@@ -583,63 +583,63 @@ Checkpoints:
 Needs Step 4's two renderers, `npkrender-gpu` and `npkrender-fb`. Its framebuffer path does not wait for the GPU renderer. The glyph work packages (`WP-RGUI-29..36`) need `npktext-shape`'s outline and colour ports and `npkimg`.
 
 Round 1:
-- [ ] `WP-RGUI-01` `nitpick.toml`, `src/contracts/ids_caps.npk` (+1) — `AT-RGUI-01`, `AT-RGUI-02`, `AT-RGUI-30`
+- [x] `WP-RGUI-01` `nitpick.toml`, `src/contracts/ids_caps.npk` (+1) — `AT-RGUI-01`, `AT-RGUI-02`, `AT-RGUI-30`
 
 Round 2 (these can run side by side):
-- [ ] `WP-RGUI-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-RGUI-03`, `AT-RGUI-17`
-- [ ] `WP-RGUI-03` `src/scene/scene_builder.npk` — `AT-RGUI-04`, `AT-RGUI-05`
-- [ ] `WP-RGUI-04` `src/scene/bounds_rtree.npk` — `AT-RGUI-06`
-- [ ] `WP-RGUI-06` `src/assets/asset_ledger.npk` — `AT-RGUI-07`
-- [ ] `WP-RGUI-15` `src/api/golden_diff.npk` — `AT-RGUI-18`
-- [ ] `WP-RGUI-16` `src/api/frame_pacing_stats.npk` — `AT-RGUI-19`
-- [ ] `WP-RGUI-29` `src/glyph/bezier_flatten_q6.npk` — `AT-RGUI-23`
+- [x] `WP-RGUI-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-RGUI-03`, `AT-RGUI-17`
+- [x] `WP-RGUI-03` `src/scene/scene_builder.npk` — `AT-RGUI-04`, `AT-RGUI-05`
+- [x] `WP-RGUI-04` `src/scene/bounds_rtree.npk` — `AT-RGUI-06`
+- [x] `WP-RGUI-06` `src/assets/asset_ledger.npk` — `AT-RGUI-07`
+- [x] `WP-RGUI-15` `src/api/golden_diff.npk` — `AT-RGUI-18`
+- [x] `WP-RGUI-16` `src/api/frame_pacing_stats.npk` — `AT-RGUI-19`
+- [x] `WP-RGUI-29` `src/glyph/bezier_flatten_q6.npk` — `AT-RGUI-23`
 
 Round 3 (these can run side by side):
-- [ ] `WP-RGUI-05` `tests/test_hidpi_edge_snap.npk`, `tests/test_rtree_batching.npk` — `AT-RGUI-02`, `AT-RGUI-06`
-- [ ] `WP-RGUI-09` `src/adapters/gpu_lowering.npk` — `AT-RGUI-10`
-- [ ] `WP-RGUI-11` `src/adapters/fb_lowering.npk` — `AT-RGUI-13`
-- [ ] `WP-RGUI-13` `src/supervisor/failover_engine.npk` — `AT-RGUI-15`, `AT-RGUI-16`
-- [ ] `WP-RGUI-30` `src/glyph/ftgrays_aa.npk`, `tools/gen_ft_reference.py` (+1) — `AT-RGUI-23`
-- [ ] `WP-RGUI-34` `src/glyph/slug_gpu_compiler.npk` — `AT-RGUI-27`
+- [x] `WP-RGUI-05` `tests/test_hidpi_edge_snap.npk`, `tests/test_rtree_batching.npk` — `AT-RGUI-02`, `AT-RGUI-06`
+- [x] `WP-RGUI-09` `src/adapters/gpu_lowering.npk` — `AT-RGUI-10`
+- [x] `WP-RGUI-11` `src/adapters/fb_lowering.npk` — `AT-RGUI-13`
+- [x] `WP-RGUI-13` `src/supervisor/failover_engine.npk` — `AT-RGUI-15`, `AT-RGUI-16`
+- [x] `WP-RGUI-30` `src/glyph/ftgrays_aa.npk`, `tools/gen_ft_reference.py` (+1) — `AT-RGUI-23`
+- [x] `WP-RGUI-34` `src/glyph/slug_gpu_compiler.npk` — `AT-RGUI-27`
 
 Round 4 (these can run side by side):
-- [ ] `WP-RGUI-31` `src/glyph/ftgrays_aa.npk` — `AT-RGUI-24`
-- [ ] `WP-RGUI-32` `src/glyph/colr_compositor.npk` — `AT-RGUI-25`
-- [ ] `WP-RGUI-36` `src/glyph/glyph_cache.npk` — `AT-RGUI-08`, `AT-RGUI-28`
+- [x] `WP-RGUI-31` `src/glyph/ftgrays_aa.npk` — `AT-RGUI-24`
+- [x] `WP-RGUI-32` `src/glyph/colr_compositor.npk` — `AT-RGUI-25`
+- [x] `WP-RGUI-36` `src/glyph/glyph_cache.npk` — `AT-RGUI-08`, `AT-RGUI-28`
 
 Round 5:
-- [ ] `WP-RGUI-33` `src/glyph/colr_compositor.npk` — `AT-RGUI-25`, `AT-RGUI-26`
+- [x] `WP-RGUI-33` `src/glyph/colr_compositor.npk` — `AT-RGUI-25`, `AT-RGUI-26`
 
 Round 6:
-- [ ] `WP-RGUI-07` `src/assets/glyph_bridge.npk` — `AT-RGUI-08`, `AT-RGUI-09`
+- [x] `WP-RGUI-07` `src/assets/glyph_bridge.npk` — `AT-RGUI-08`, `AT-RGUI-09`
 
 Round 7 (these can run side by side):
-- [ ] `WP-RGUI-08` `src/assets/svg_icon_path.npk` — `AT-RGUI-09`
-- [ ] `WP-RGUI-10` `src/adapters/gpu_backend.npk` — `AT-RGUI-11`, `AT-RGUI-12`
-- [ ] `WP-RGUI-12` `src/adapters/fb_backend.npk` — `AT-RGUI-14`
+- [x] `WP-RGUI-08` `src/assets/svg_icon_path.npk` — `AT-RGUI-09`
+- [x] `WP-RGUI-10` `src/adapters/gpu_backend.npk` — `AT-RGUI-11`, `AT-RGUI-12`
+- [x] `WP-RGUI-12` `src/adapters/fb_backend.npk` — `AT-RGUI-14`
 
 Round 8:
-- [ ] `WP-RGUI-17` `src/api/gui_renderer.npk` — `AT-RGUI-19`, `AT-RGUI-29`
+- [x] `WP-RGUI-17` `src/api/gui_renderer.npk` — `AT-RGUI-19`, `AT-RGUI-29`
 
 Round 9 (these can run side by side):
-- [ ] `WP-RGUI-18` `src/api/external_surface_mux.npk` — `AT-RGUI-31`
-- [ ] `WP-RGUI-19` `src/api/theme_lut_cache.npk` — `AT-RGUI-09`
-- [ ] `WP-RGUI-20` `tests/test_gpu_fb_parity.npk`, `scripts/run_backend_parity.sh` — `AT-RGUI-18`, `AT-RGUI-20`
-- [ ] `WP-RGUI-22` `tests/test_no_gpu_graceful_boot.npk` — `AT-RGUI-15`
-- [ ] `WP-RGUI-23` `tests/test_timed_transform_idle.npk` — `AT-RGUI-05`, `AT-RGUI-22`
-- [ ] `WP-RGUI-24` `tests/test_atlas_thrash_pinning.npk` — `AT-RGUI-08`
-- [ ] `WP-RGUI-25` `tests/test_window_alpha_caps.npk` — `AT-RGUI-32`
-- [ ] `WP-RGUI-26` `tests/bench_ide_workspace_scene.npk` — `AT-RGUI-06`, `AT-RGUI-22`
-- [ ] `WP-RGUI-37` `src/api/custom_shader_mux.npk` — `AT-RGUI-33`
+- [x] `WP-RGUI-18` `src/api/external_surface_mux.npk` — `AT-RGUI-31`
+- [x] `WP-RGUI-19` `src/api/theme_lut_cache.npk` — `AT-RGUI-09`
+- [x] `WP-RGUI-20` `tests/test_gpu_fb_parity.npk`, `scripts/run_backend_parity.sh` — `AT-RGUI-18`, `AT-RGUI-20`
+- [x] `WP-RGUI-22` `tests/test_no_gpu_graceful_boot.npk` — `AT-RGUI-15`
+- [x] `WP-RGUI-23` `tests/test_timed_transform_idle.npk` — `AT-RGUI-05`, `AT-RGUI-22`
+- [x] `WP-RGUI-24` `tests/test_atlas_thrash_pinning.npk` — `AT-RGUI-08`
+- [x] `WP-RGUI-25` `tests/test_window_alpha_caps.npk` — `AT-RGUI-32`
+- [x] `WP-RGUI-26` `tests/bench_ide_workspace_scene.npk` — `AT-RGUI-06`, `AT-RGUI-22`
+- [x] `WP-RGUI-37` `src/api/custom_shader_mux.npk` — `AT-RGUI-33`
 
 Round 10:
-- [ ] `WP-RGUI-21` `tests/test_live_hot_failover.npk` — `AT-RGUI-15`, `AT-RGUI-16`, `AT-RGUI-21`
+- [x] `WP-RGUI-21` `tests/test_live_hot_failover.npk` — `AT-RGUI-15`, `AT-RGUI-16`, `AT-RGUI-21`
 
 Round 11:
-- [ ] `WP-RGUI-27` `roadmap/MILESTONES.md` — `AT-RGUI-01..33`
+- [x] `WP-RGUI-27` `roadmap/MILESTONES.md` — `AT-RGUI-01..33`
 
 Round 12:
-- [ ] `WP-RGUI-28` `README.md` — `AT-RGUI-22`
+- [x] `WP-RGUI-28` `README.md` — `AT-RGUI-22`
 
 
 ### npkrender-scene integration (eight repositories)
@@ -647,47 +647,47 @@ Round 12:
 Runs alongside the later rounds above.
 
 Round 1:
-- [ ] `WP-RINT-01` `integration/workspace_manifest.toml`, `scripts/build_render_stack.sh` — `AT-RINT-01`, `AT-RINT-02`
+- [x] `WP-RINT-01` `integration/workspace_manifest.toml`, `scripts/build_render_stack.sh` — `AT-RINT-01`, `AT-RINT-02`
 
 Round 2 (these can run side by side):
-- [ ] `WP-RINT-02` `integration/contracts/golden_corpus_spec.npk` — `AT-RINT-03`
-- [ ] `WP-RINT-03` `integration/bridges/pso_cache_zstd.npk` — `AT-RINT-04`
-- [ ] `WP-RINT-04` `integration/bridges/img_ledger_upload.npk` — `AT-RINT-05`, `AT-RINT-06`
-- [ ] `WP-RINT-06` `integration/bridges/text_slug_ft_bridge.npk` — `AT-RINT-08`, `AT-RINT-09`
-- [ ] `WP-RINT-09` `integration/bridges/wayland_dmabuf_shm_mux.npk` — `AT-RINT-12`
-- [ ] `WP-RINT-10` `integration/bridges/x11_kms_mux.npk` — `AT-RINT-13`
+- [x] `WP-RINT-02` `integration/contracts/golden_corpus_spec.npk` — `AT-RINT-03`
+- [x] `WP-RINT-03` `integration/bridges/pso_cache_zstd.npk` — `AT-RINT-04`
+- [x] `WP-RINT-04` `integration/bridges/img_ledger_upload.npk` — `AT-RINT-05`, `AT-RINT-06`
+- [x] `WP-RINT-06` `integration/bridges/text_slug_ft_bridge.npk` — `AT-RINT-08`, `AT-RINT-09`
+- [x] `WP-RINT-09` `integration/bridges/wayland_dmabuf_shm_mux.npk` — `AT-RINT-12`
+- [x] `WP-RINT-10` `integration/bridges/x11_kms_mux.npk` — `AT-RINT-13`
 
 Round 3 (these can run side by side):
-- [ ] `WP-RINT-05` `integration/tests/test_corrupt_media_quarantine.npk` — `AT-RINT-07`
-- [ ] `WP-RINT-07` `integration/bridges/colrv1_dual_bridge.npk` — `AT-RINT-10`
-- [ ] `WP-RINT-11` `integration/tests/test_chaos_driver_kill.npk` — `AT-RINT-12`, `AT-RINT-13`, `AT-RINT-18`
-- [ ] `WP-RINT-12` `integration/parity/golden_16_runner.npk` — `AT-RINT-14..17`
+- [x] `WP-RINT-05` `integration/tests/test_corrupt_media_quarantine.npk` — `AT-RINT-07`
+- [x] `WP-RINT-07` `integration/bridges/colrv1_dual_bridge.npk` — `AT-RINT-10`
+- [x] `WP-RINT-11` `integration/tests/test_chaos_driver_kill.npk` — `AT-RINT-12`, `AT-RINT-13`, `AT-RINT-18`
+- [x] `WP-RINT-12` `integration/parity/golden_16_runner.npk` — `AT-RINT-14..17`
 
 Round 4 (these can run side by side):
-- [ ] `WP-RINT-08` `integration/tests/test_multiscript_zoom_theme.npk` — `AT-RINT-09..11`
-- [ ] `WP-RINT-13` `integration/parity/hidpi_fractional_audit.npk` — `AT-RINT-16`
-- [ ] `WP-RINT-14` `integration/parity/memory_fd_audit.npk` — `AT-RINT-18`, `AT-RINT-19`
-- [ ] `WP-RINT-17` `integration/bridges/npkgui_handoff_sdk.npk` — `AT-RINT-01`, `AT-RINT-20`
+- [x] `WP-RINT-08` `integration/tests/test_multiscript_zoom_theme.npk` — `AT-RINT-09..11`
+- [x] `WP-RINT-13` `integration/parity/hidpi_fractional_audit.npk` — `AT-RINT-16`
+- [x] `WP-RINT-14` `integration/parity/memory_fd_audit.npk` — `AT-RINT-18`, `AT-RINT-19`
+- [x] `WP-RINT-17` `integration/bridges/npkgui_handoff_sdk.npk` — `AT-RINT-01`, `AT-RINT-20`
 
 Round 5 (these can run side by side):
-- [ ] `WP-RINT-15` `integration/bench/full_stack_ide_trace.npk` — `AT-RINT-20`
-- [ ] `WP-RINT-16` `integration/tests/test_nikos_contracts_all.sh` — `AT-RINT-02`
+- [x] `WP-RINT-15` `integration/bench/full_stack_ide_trace.npk` — `AT-RINT-20`
+- [x] `WP-RINT-16` `integration/tests/test_nikos_contracts_all.sh` — `AT-RINT-02`
 
 Round 6:
-- [ ] `WP-RINT-18` `scripts/run_r1_to_r5_ci.sh` — `AT-RINT-01..20`
+- [x] `WP-RINT-18` `scripts/run_r1_to_r5_ci.sh` — `AT-RINT-01..20`
 
 Round 7:
-- [ ] `WP-RINT-19` `roadmap/INTEGRATION-LEDGER.md` — `AT-RINT-01..20`
+- [x] `WP-RINT-19` `roadmap/INTEGRATION-LEDGER.md` — `AT-RINT-01..20`
 
 Round 8:
-- [ ] `WP-RINT-20` `README-INTEGRATION.md` — `AT-RINT-20`
+- [x] `WP-RINT-20` `README-INTEGRATION.md` — `AT-RINT-20`
 
 
 Checkpoints:
 
-- [ ] `R3` typography on both backends: shaped multi-script text and colour glyphs render through the glyph bridge on the GPU renderer and on the framebuffer.
-- [ ] `R4` parity and failover: the 16-scene GPU-against-framebuffer comparison passes, and killing the driver in mid-animation loses no frame.
-- [ ] `R5` surface handoff: every transport switch passes against the recording mock `SurfaceTransport`; the live Wayland, X11 and KMS checks are the toolkit's (`AT-TK-04`, `AT-TK-07`, `AT-TK-08`).
+- [x] `R3` typography on both backends: shaped multi-script text and colour glyphs render through the glyph bridge on the GPU renderer and on the framebuffer.
+- [x] `R4` parity and failover: the 16-scene GPU-against-framebuffer comparison passes, and killing the driver in mid-animation loses no frame.
+- [x] `R5` surface handoff: every transport switch passes against the recording mock `SurfaceTransport`; the live Wayland, X11 and KMS checks are the toolkit's (`AT-TK-04`, `AT-TK-07`, `AT-TK-08`).
 
 ### npkaudio
 
