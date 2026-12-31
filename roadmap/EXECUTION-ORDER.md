@@ -438,19 +438,19 @@ Round 4 (these can run side by side):
 - [x] `WP-VK-05` `driver/npkvk_drv.c`, `scripts/build_driver.sh` — `AT-VK-05`, `AT-VK-06`
 - [x] `WP-VK-07` `src/bridge/shm_arena.npk` — `AT-VK-07`
 - [x] `WP-VK-14` `tests/test_spirv_val.npk`, `tests/fixtures_spv.npk` — `AT-VK-11`, `AT-VK-12`, `AT-VK-13`
-- [ ] `WP-VK-16` `src/sync_graph/render_graph.npk` — `AT-VK-15`
-- [ ] `WP-VK-19` `src/encode/pipeline_cache.npk` — `AT-VK-17`
-- [ ] `WP-VK-20` `src/encode/descriptor_table.npk` — `AT-VK-18`
+- [x] `WP-VK-16` `src/sync_graph/render_graph.npk` — `AT-VK-15`
+- [x] `WP-VK-19` `src/encode/pipeline_cache.npk` — `AT-VK-17`
+- [x] `WP-VK-20` `src/encode/descriptor_table.npk` — `AT-VK-18`
 - [x] `WP-VK-28` `src/bridge/telemetry_fault.npk` — `AT-VK-24`
 
 Round 5 (these can run side by side):
-- [ ] `WP-VK-09` `src/memory/upload_ring.npk` — `AT-VK-10`
-- [ ] `WP-VK-17` `tests/test_sync2_barriers.npk` — `AT-VK-14`, `AT-VK-15`
+- [x] `WP-VK-09` `src/memory/upload_ring.npk` — `AT-VK-10`
+- [x] `WP-VK-17` `tests/test_sync2_barriers.npk` — `AT-VK-14`, `AT-VK-15`
 - [ ] `WP-VK-31` `src/contracts/video_opcodes.npk`, `driver/npkvk_video_abi.h` (+5) — `AT-VK-26`
 - [ ] `WP-VK-33` `driver/npkvk_wsi.c` — `AT-VK-19`, `AT-VK-20`, `AT-VK-21`
 
 Round 6 (these can run side by side):
-- [ ] `WP-VK-10` `tests/test_tlsf_granularity.npk` — `AT-VK-08..10`
+- [x] `WP-VK-10` `tests/test_tlsf_granularity.npk` — `AT-VK-08..10`
 - [ ] `WP-VK-21` `src/wsi/swapchain_wsi.npk` — `AT-VK-19`, `AT-VK-20`
 
 Round 7:
