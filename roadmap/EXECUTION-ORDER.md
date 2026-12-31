@@ -300,7 +300,7 @@ Stage 3 (tracks can run side by side; within a track, in the order listed):
 - [x] `WP-30` `src/shapers/use_sea_emoji.npk` (Track F) — `AT-SHP-21`
 
 Stage 4:
-- [ ] `WP-31` `src/api/npktext_shape_api.npk`, `tests/malicious_font_fuzzer.py` (+1) — `AT-SHP-22..24`, `AT-SHP-26`
+- [x] `WP-31` `src/api/npktext_shape_api.npk`, `tests/malicious_font_fuzzer.py` (+1) — `AT-SHP-22..24`, `AT-SHP-26`
 
 
 Checkpoints:
