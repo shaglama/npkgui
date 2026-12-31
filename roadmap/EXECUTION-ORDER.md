@@ -317,18 +317,18 @@ Round 1:
 
 Round 2 (these can run side by side):
 - [x] `WP-SVG-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-SVG-02`
-- [ ] `WP-SVG-03` `src/xml/svgz_inflate.npk` — `AT-SVG-03`
+- [x] `WP-SVG-03` `src/xml/svgz_inflate.npk` — `AT-SVG-03`
 - [ ] `WP-SVG-15` `src/lower/text_image_hooks.npk` — `AT-SVG-17`
 - [x] `WP-SVG-30` `src/geom/fixed_math.npk`, `tests/test_fixed_math.npk` (+2) — `AT-SVG-26`
 
 Round 3 (these can run side by side):
-- [ ] `WP-SVG-04` `src/xml/xml_tokenizer.npk` — `AT-SVG-04`, `AT-SVG-05`
+- [x] `WP-SVG-04` `src/xml/xml_tokenizer.npk` — `AT-SVG-04`, `AT-SVG-05`
 - [ ] `WP-SVG-06` `src/style/css_color_vars.npk` — `AT-SVG-07`
 - [ ] `WP-SVG-08` `src/geom/path_arc_parser.npk` — `AT-SVG-09`, `AT-SVG-10`
 - [ ] `WP-SVG-09` `src/geom/viewbox_affine.npk` — `AT-SVG-11`
 
 Round 4 (these can run side by side):
-- [ ] `WP-SVG-05` `tests/test_xml_use_bombs_cve.npk` — `AT-SVG-03..05`
+- [x] `WP-SVG-05` `tests/test_xml_use_bombs_cve.npk` — `AT-SVG-03..05`
 - [ ] `WP-SVG-07` `src/style/cascade_defs.npk` — `AT-SVG-06`, `AT-SVG-08`
 - [ ] `WP-SVG-10` `tests/test_path_arc_w3c.npk` — `AT-SVG-09..11`
 - [ ] `WP-SVG-11` `src/geom/dash_stepper.npk` — `AT-SVG-12`
