@@ -522,53 +522,53 @@ Round 8:
 ### npkbus
 
 Round 1:
-- [x] `WP-BUS-01` `nitpick.toml`, `src/contracts/types_errors.npk` (+1) — `AT-BUS-01`
+- [x] `WP-BUS-01` `src/contracts/types_errors.npk` — `AT-BUS-01`
 
 Round 2 (these can run side by side):
-- [x] `WP-BUS-02` `scripts/build.sh`, `scripts/verify_seed.sh` — `AT-BUS-02`
+- [x] `WP-BUS-02` `scripts/build.sh`, `scripts/verify_seed.sh` (+4) — `AT-BUS-02`
 - [x] `WP-BUS-03` `src/wire/signature_align.npk` — `AT-BUS-03`
 - [x] `WP-BUS-07` `src/transport/address_sasl.npk` — `AT-BUS-07`
 - [x] `WP-BUS-08` `src/transport/scm_socket.npk` — `AT-BUS-08`
 - [x] `WP-BUS-23` `src/wire/introspect_xml_gen.npk` — `AT-BUS-12`
 
 Round 3 (these can run side by side):
-- [x] `WP-BUS-04` `src/wire/marshaler.npk` — `AT-BUS-04`
-- [x] `WP-BUS-05` `src/wire/demarshaler.npk` — `AT-BUS-05`, `AT-BUS-06`
+- [x] `WP-BUS-04` `src/wire/marshaler.npk`, `src/wire/doubles.npk` — `AT-BUS-04`
+- [x] `WP-BUS-05` `src/wire/demarshaler.npk`, `src/wire/values.npk` — `AT-BUS-05`, `AT-BUS-06`
 
 Round 4 (these can run side by side):
-- [x] `WP-BUS-06` `tests/test_wire_alignment_cve.npk`, `tests/vectors/` — `AT-BUS-03..06`, `AT-BUS-22`
+- [x] `WP-BUS-06` `tests/wp05_wire.npk`, `tests/wp05_wire.py` — `AT-BUS-03..06`, `AT-BUS-22`
 - [x] `WP-BUS-09` `src/transport/bus_connection.npk` — `AT-BUS-09`, `AT-BUS-10`
-- [ ] `WP-BUS-11` `src/desktop/atspi2_types_cache.npk` — `AT-BUS-11`
-- [x] `WP-BUS-17` `src/testing/mock_dbus_broker.npk`, `src/testing/mock_peers.npk` — `AT-BUS-20`
-- [x] `WP-BUS-24` `tests/test_demarshaler_fuzz_100k.npk` — `AT-BUS-05`, `AT-BUS-22`
-- [x] `WP-BUS-26` `tests/test_nikos_wire_proofs.sh` — `AT-BUS-02`
+- [x] `WP-BUS-11` `src/desktop/atspi2_types_cache.npk`, `src/desktop/atspi2_text.npk` (+2) — `AT-BUS-11`
+- [x] `WP-BUS-17` `tests/player.py`, `tests/desktop.py` (+2) — `AT-BUS-20`
+- [x] `WP-BUS-24` (in `wp05_wire` and `wp09_connection`) — `AT-BUS-05`, `AT-BUS-22`
+- [x] `WP-BUS-26` (in `wp05_wire` and `wp11_parts`) — `AT-BUS-02`
 
 Round 5 (these can run side by side):
-- [x] `WP-BUS-10` `tests/test_reply_spoof_fd_leak.npk` — `AT-BUS-08..10`
-- [ ] `WP-BUS-12` `src/desktop/atspi2_bridge.npk` — `AT-BUS-12`, `AT-BUS-13`
-- [ ] `WP-BUS-14` `src/desktop/portal_request_core.npk` — `AT-BUS-14`
-- [ ] `WP-BUS-16` `src/desktop/logind_session.npk` — `AT-BUS-18`, `AT-BUS-19`
+- [x] `WP-BUS-10` `tests/wp09_player.npk`, `tests/wp09_connection.py` (+1) — `AT-BUS-08..10`
+- [x] `WP-BUS-12` `src/desktop/atspi2_bridge.npk` — `AT-BUS-12`, `AT-BUS-13`
+- [x] `WP-BUS-14` `src/desktop/portal_request_core.npk`, `src/desktop/desktop_events.npk` — `AT-BUS-14`
+- [x] `WP-BUS-16` `src/desktop/logind_session.npk` — `AT-BUS-18`, `AT-BUS-19`
 - [ ] `WP-BUS-21` `src/desktop/dbus_menu_tray.npk` (deferred: skip for the first release) — `AT-BUS-17`
-- [ ] `WP-BUS-29` `src/desktop/ime_bus_clients.npk`, `tests/test_ime_bus_mock.npk` — `AT-BUS-23`
+- [x] `WP-BUS-29` `src/desktop/ime_bus_clients.npk` — `AT-BUS-23`
 
 Round 6 (these can run side by side):
-- [ ] `WP-BUS-13` `tests/test_atspi2_orca_protocol.npk` — `AT-BUS-11..13`
-- [ ] `WP-BUS-15` `src/desktop/xdg_portals.npk` — `AT-BUS-15..17`
+- [x] `WP-BUS-13` `tests/wp12_desktop.npk`, `tests/wp12_atspi.py` (+1) — `AT-BUS-11..13`
+- [x] `WP-BUS-15` `src/desktop/xdg_portals.npk`, `src/desktop/notifications.npk` — `AT-BUS-15`, `AT-BUS-16`
 
 Round 7 (these can run side by side):
-- [ ] `WP-BUS-19` `src/api/npkbus_facade.npk` — `AT-BUS-21`
-- [ ] `WP-BUS-22` `src/desktop/mpris_inhibit.npk` — `AT-BUS-15`
+- [x] `WP-BUS-19` `src/api/npkbus_facade.npk` — `AT-BUS-21`
+- [x] `WP-BUS-22` `src/desktop/mpris_inhibit.npk` — `AT-BUS-15`
 
 Round 8 (these can run side by side):
-- [ ] `WP-BUS-18` `tests/test_portals_logind_mock.npk`, `scripts/run_mock_bus_ci.sh` — `AT-BUS-14..20`
-- [ ] `WP-BUS-20` `src/api/graceful_degrade.npk` — `AT-BUS-21`
-- [ ] `WP-BUS-25` `tests/test_atspi2_unresponsive_guard.npk`, `roadmap/PERF-BASELINE.md` — `AT-BUS-13`, `AT-BUS-22`
+- [x] `WP-BUS-18` `tests/wp15_services.py`, `tests/wp16_real.py` (+1) — `AT-BUS-14..20`
+- [x] `WP-BUS-20` `src/api/graceful_degrade.npk` — `AT-BUS-21`
+- [x] `WP-BUS-25` `tests/wp25_bench.py`, `roadmap/PERF-BASELINE.md` — `AT-BUS-13`, `AT-BUS-22`
 
 Round 9:
-- [ ] `WP-BUS-27` `roadmap/MILESTONES.md` — `AT-BUS-01..23`
+- [x] `WP-BUS-27` `roadmap/MILESTONES.md`, `tests/check_npkbus_plan.py` — `AT-BUS-01..23`
 
 Round 10:
-- [ ] `WP-BUS-28` `README.md` — `AT-BUS-22`
+- [x] `WP-BUS-28` `README.md`, `tests/wp28_readme.py` — `AT-BUS-22`
 
 
 Checkpoints:

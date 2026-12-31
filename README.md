@@ -25,7 +25,8 @@ What it's meant to be good at:
 | [npkrender-gpu](https://github.com/shaglama/npkrender-gpu) | GPU renderer: the same pictures as the CPU's, outlines from their curves, video, blurs | Done, but for decoding video |
 | [npkrender-fb](https://github.com/shaglama/npkrender-fb) | CPU renderer: into memory, window buffers and screens | Done |
 | [npkrender-scene](https://github.com/shaglama/npkrender-scene) | Scenes, glyph and picture pages, the choice of a renderer | Planned |
-| [npkbus](https://github.com/shaglama/npkbus), [npkaudio](https://github.com/shaglama/npkaudio), [npkvideo](https://github.com/shaglama/npkvideo) | Desktop services, sound, video | Planned |
+| [npkbus](https://github.com/shaglama/npkbus) | Desktop services over D-Bus: screen readers, portals, notifications, media keys, input methods, logind | Done |
+| [npkaudio](https://github.com/shaglama/npkaudio), [npkvideo](https://github.com/shaglama/npkvideo) | Sound, video | Planned |
 | **npkgui** | Windows, layout, widgets, input | Planned |
 | [npkterm](https://github.com/shaglama/npkterm), [npkdocview](https://github.com/shaglama/npkdocview), [npktest-ui](https://github.com/shaglama/npktest-ui), [npkforge](https://github.com/shaglama/npkforge) | Terminal, documents, UI tests, IDE parts | Planned |
 
