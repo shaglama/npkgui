@@ -447,21 +447,21 @@ Round 5 (these can run side by side):
 - [x] `WP-VK-09` `src/memory/upload_ring.npk` — `AT-VK-10`
 - [x] `WP-VK-17` `tests/test_sync2_barriers.npk` — `AT-VK-14`, `AT-VK-15`
 - [ ] `WP-VK-31` `src/contracts/video_opcodes.npk`, `driver/npkvk_video_abi.h` (+5) — `AT-VK-26`
-- [ ] `WP-VK-33` `driver/npkvk_wsi.c` — `AT-VK-19`, `AT-VK-20`, `AT-VK-21`
+- [x] `WP-VK-33` `driver/npkvk_wsi.c` — `AT-VK-19`, `AT-VK-20`, `AT-VK-21`
 
 Round 6 (these can run side by side):
 - [x] `WP-VK-10` `tests/test_tlsf_granularity.npk` — `AT-VK-08..10`
-- [ ] `WP-VK-21` `src/wsi/swapchain_wsi.npk` — `AT-VK-19`, `AT-VK-20`
+- [x] `WP-VK-21` `src/wsi/swapchain_wsi.npk` — `AT-VK-19`, `AT-VK-20`
 
 Round 7:
-- [ ] `WP-VK-22` `src/wsi/dmabuf_export.npk` — `AT-VK-21`
+- [x] `WP-VK-22` `src/wsi/dmabuf_export.npk` — `AT-VK-21`
 
 Round 8:
-- [ ] `WP-VK-23` `src/api/vulkan_ctx.npk` — `AT-VK-22`
+- [x] `WP-VK-23` `src/api/vulkan_ctx.npk` — `AT-VK-22`
 
 Round 9 (these can run side by side):
-- [ ] `WP-VK-24` `tests/test_lavapipe_golden.npk`, `tests/bench_ipc_roundtrip.npk` (+1) — `AT-VK-22`, `AT-VK-23`
-- [ ] `WP-VK-25` `tests/test_driver_fault_survival.npk` — `AT-VK-24`
+- [x] `WP-VK-24` `tests/test_lavapipe_golden.npk`, `tests/bench_ipc_roundtrip.npk` (+1) — `AT-VK-22`, `AT-VK-23`
+- [x] `WP-VK-25` `tests/test_driver_fault_survival.npk` — `AT-VK-24`
 - [ ] `WP-VK-26` `src/spirv/compute_helpers.npk` — `AT-VK-13`
 - [ ] `WP-VK-32` `src/encode/ycbcr_sampler.npk`, `tests/test_video_ycbcr.npk` — `AT-VK-25`, `AT-VK-26`
 
