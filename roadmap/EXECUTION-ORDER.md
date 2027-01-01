@@ -694,57 +694,57 @@ Checkpoints:
 Needs `npkbus` only for real-time priority through rtkit.
 
 Round 1:
-- [ ] `WP-AUD-01` Skeleton Init & `PORT-AUD-01` Audio Contracts — `AT-AUD-01`
+- [x] `WP-AUD-01` Skeleton Init & `PORT-AUD-01` Audio Contracts — `AT-AUD-01`
 
 Round 2 (these can run side by side):
-- [ ] `WP-AUD-02` `SpscPcmRing` & `SpscCmdRing` — `AT-AUD-02`, `AT-AUD-06`
-- [ ] `WP-AUD-07` Linux Kernel ALSA `/dev/snd` Enumerator & `HW_REFINE`/`HW_PARAMS` — `AT-AUD-05`
-- [ ] `WP-AUD-11` `fixed_math`, `Q2.30` Gain/Pan Rampers & `int64` Accumulator — `AT-AUD-09`
-- [ ] `WP-AUD-16` Hardened WAV / RF64 Reader & Writer — `AT-AUD-12`
-- [ ] `WP-AUD-17` `RFC 9639` FLAC Metadata, Sync, UTF-8 Index & CRC-8/CRC-16 Engine — `AT-AUD-13`
-- [ ] `WP-AUD-20` `RFC 3533` Ogg Framing, Page CRC-32 & `RFC 7845` `OpusHead`/`OpusTags` — `AT-AUD-16`
+- [x] `WP-AUD-02` `SpscPcmRing` & `SpscCmdRing` — `AT-AUD-02`, `AT-AUD-06`
+- [x] `WP-AUD-07` Linux Kernel ALSA `/dev/snd` Enumerator & `HW_REFINE`/`HW_PARAMS` — `AT-AUD-05`
+- [x] `WP-AUD-11` `fixed_math`, `Q2.30` Gain/Pan Rampers & `int64` Accumulator — `AT-AUD-09`
+- [x] `WP-AUD-16` Hardened WAV / RF64 Reader & Writer — `AT-AUD-12`
+- [x] `WP-AUD-17` `RFC 9639` FLAC Metadata, Sync, UTF-8 Index & CRC-8/CRC-16 Engine — `AT-AUD-13`
+- [x] `WP-AUD-20` `RFC 3533` Ogg Framing, Page CRC-32 & `RFC 7845` `OpusHead`/`OpusTags` — `AT-AUD-16`
 
 Round 3 (these can run side by side):
-- [ ] `WP-AUD-03` Lock-Free `SpscRetireQueue` & Pre-Allocated Voice Arena — `AT-AUD-06`
-- [ ] `WP-AUD-04` `AudioClockPage`, Interpolated `MasterAudioClock` & `audible_pts_us` — `AT-AUD-03`
-- [ ] `WP-AUD-05` `npkpw_drv.c` `D-149` `NPKDRV03` PipeWire Helper — `AT-AUD-04`
-- [ ] `WP-AUD-12` `Q2.30` RBJ Audio-EQ-Cookbook Biquad Filter Bank — `AT-AUD-09`
-- [ ] `WP-AUD-13` Optional `flt32` Voice Summer & Input Scrub — `AT-AUD-09`, `AT-AUD-10`
-- [ ] `WP-AUD-14` `PolyphaseSrc147x160`, `PolyphaseSrcAny` & `HermiteFractionalSrc` — `AT-AUD-11`
-- [ ] `WP-AUD-18` `RFC 9639` FLAC Subframe, `int64` LPC (`1..32`) & Rice/Rice2 Decoder — `AT-AUD-14`
-- [ ] `WP-AUD-21` `RFC 6716` Opus Packet Framing, Range Decoder & CELT Decoder — `AT-AUD-17`
+- [x] `WP-AUD-03` Lock-Free `SpscRetireQueue` & Pre-Allocated Voice Arena — `AT-AUD-06`
+- [x] `WP-AUD-04` `AudioClockPage`, Interpolated `MasterAudioClock` & `audible_pts_us` — `AT-AUD-03`
+- [x] `WP-AUD-05` `npkpw_drv.c` `D-149` `NPKDRV03` PipeWire Helper — `AT-AUD-04`
+- [x] `WP-AUD-12` `Q2.30` RBJ Audio-EQ-Cookbook Biquad Filter Bank — `AT-AUD-09`
+- [x] `WP-AUD-13` Optional `flt32` Voice Summer & Input Scrub — `AT-AUD-09`, `AT-AUD-10`
+- [x] `WP-AUD-14` `PolyphaseSrc147x160`, `PolyphaseSrcAny` & `HermiteFractionalSrc` — `AT-AUD-11`
+- [x] `WP-AUD-18` `RFC 9639` FLAC Subframe, `int64` LPC (`1..32`) & Rice/Rice2 Decoder — `AT-AUD-14`
+- [x] `WP-AUD-21` `RFC 6716` Opus Packet Framing, Range Decoder & CELT Decoder — `AT-AUD-17`
 - [ ] `WP-AUD-31` AAC-LC Decoder — `AT-AUD-23`
 
 Round 4 (these can run side by side):
-- [ ] `WP-AUD-06` Pure-Nitpick `PipeWireShmBackend` — `AT-AUD-04`
-- [ ] `WP-AUD-08` Linux ALSA `SW_PARAMS`, `mmap` / `SYNC_PTR` & `CVE-2026-157456` Guard — `AT-AUD-05`, `AT-AUD-07`
-- [ ] `WP-AUD-15` 64-Sample Lookahead `TruePeakLimiter64` — `AT-AUD-10`
-- [ ] `WP-AUD-19` `RFC 9639` FLAC MD5 Verifier, Sample-Exact Seek & `FlacFixedEncoder` — `AT-AUD-14`, `AT-AUD-15`
-- [ ] `WP-AUD-29` `RFC 6716` SILK Decoder & Its Resampler — `AT-AUD-17`
+- [x] `WP-AUD-06` Pure-Nitpick `PipeWireShmBackend` — `AT-AUD-04`
+- [x] `WP-AUD-08` Linux ALSA `SW_PARAMS`, `mmap` / `SYNC_PTR` & `CVE-2026-157456` Guard — `AT-AUD-05`, `AT-AUD-07`
+- [x] `WP-AUD-15` 64-Sample Lookahead `TruePeakLimiter64` — `AT-AUD-10`
+- [x] `WP-AUD-19` `RFC 9639` FLAC MD5 Verifier, Sample-Exact Seek & `FlacFixedEncoder` — `AT-AUD-14`, `AT-AUD-15`
+- [x] `WP-AUD-29` `RFC 6716` SILK Decoder & Its Resampler — `AT-AUD-17`
 
 Round 5 (these can run side by side):
-- [ ] `WP-AUD-09` ALSA `-EPIPE` / `-ESTRPIPE` / `-ENODEV` Recovery & `WRITEI` Fallback — `AT-AUD-05`
-- [ ] `WP-AUD-30` Opus Hybrid Frames, Mode Switching, Concealment, Multistream & Conformance — `AT-AUD-16`, `AT-AUD-17`
+- [x] `WP-AUD-09` ALSA `-EPIPE` / `-ESTRPIPE` / `-ENODEV` Recovery & `WRITEI` Fallback — `AT-AUD-05`
+- [x] `WP-AUD-30` Opus Hybrid Frames, Mode Switching, Concealment, Multistream & Conformance — `AT-AUD-16`, `AT-AUD-17`
 
 Round 6 (these can run side by side):
-- [ ] `WP-AUD-10` `OfflineAudioSink` & `AudioBackendRouter` — `AT-AUD-08`
-- [ ] `WP-AUD-22` Codec Adversarial Fuzz & Truncated-Stream Quarantine Suite — `AT-AUD-18`
+- [x] `WP-AUD-10` `OfflineAudioSink` & `AudioBackendRouter` — `AT-AUD-08`
+- [x] `WP-AUD-22` Codec Adversarial Fuzz & Truncated-Stream Quarantine Suite — `AT-AUD-18`
 
 Round 7:
-- [ ] `WP-AUD-23` `AudioEngine`, Thread Bodies, Voices & Packet Streams — `AT-AUD-19`
+- [x] `WP-AUD-23` `AudioEngine`, Thread Bodies, Voices & Packet Streams — `AT-AUD-19`
 
 Round 8 (these can run side by side):
-- [ ] `WP-AUD-24` Real-Time Priority Request & Device Hot-Plug Events — `AT-AUD-20`
-- [ ] `WP-AUD-25` `npkgui` Accessibility Earcons & `npkforge` Build/Test Notification Cues — `AT-AUD-20`
+- [x] `WP-AUD-24` Real-Time Priority Request & Device Hot-Plug Events — `AT-AUD-20`
+- [x] `WP-AUD-25` `npkgui` Accessibility Earcons & `npkforge` Build/Test Notification Cues — `AT-AUD-20`
 
 Round 9:
-- [ ] `WP-AUD-26` NIKOS & `npkprove` Formal Soundness Gate Across All Ports — `AT-AUD-21`
+- [x] `WP-AUD-26` NIKOS & `npkprove` Formal Soundness Gate Across All Ports — `AT-AUD-21`
 
 Round 10:
-- [ ] `WP-AUD-27` `-O0` vs `-O2` Deterministic Offline Render & Subnormal CPU Benchmark — `AT-AUD-09`, `AT-AUD-22`
+- [x] `WP-AUD-27` `-O0` vs `-O2` Deterministic Offline Render & Subnormal CPU Benchmark — `AT-AUD-09`, `AT-AUD-22`
 
 Round 11:
-- [ ] `WP-AUD-28` Release Packaging, API Guide & `run_headless_audio_ci.sh` Gate — `AT-AUD-22`
+- [x] `WP-AUD-28` Release Packaging, API Guide & `run_headless_audio_ci.sh` Gate — `AT-AUD-22`
 
 
 ## Step 6. npkgui
