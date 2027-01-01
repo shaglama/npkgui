@@ -798,15 +798,15 @@ Round 2 (these can run side by side):
 - [x] `WP-TK-02` `src/host/platform_trait.npk`, `scripts/verify_seed.sh` — `AT-TK-02`, `AT-TK-03`
 - [x] `WP-TK-07` `src/core/entity_arena.npk` — `AT-TK-09`
 - [x] `WP-TK-17` `src/theme_anim/theme_animator.npk` — `AT-TK-19`
-- [ ] `WP-TK-39` `src/contracts/service_hooks.npk` — `AT-TK-29`
+- [x] `WP-TK-39` `src/contracts/service_hooks.npk` — `AT-TK-29`
 
 Round 3 (these can run side by side):
 - [x] `WP-TK-03` `src/host/wayland_wire.npk` — `AT-TK-04`, `AT-TK-05`, `AT-TK-31`
 - [x] `WP-TK-08` `src/core/view_tree.npk` — `AT-TK-10`
-- [ ] `WP-TK-14` `src/input_a11y/ime_clipboard_dnd.npk` — `AT-TK-14`, `AT-TK-16`
+- [x] `WP-TK-14` `src/input_a11y/ime_clipboard_dnd.npk` — `AT-TK-14`, `AT-TK-16`
 - [x] `WP-TK-33` `tests/test_wcag_contrast_audit.npk` — `AT-TK-19`
 - [x] `WP-TK-37` `src/host/xkb_keymap.npk`, `tools/gen_keysym_tables.py` (+3) — `AT-TK-27`
-- [ ] `WP-TK-40` `src/core/bg_work.npk` — `AT-TK-30`
+- [x] `WP-TK-40` `src/core/bg_work.npk` — `AT-TK-30`
 
 Round 4 (these can run side by side):
 - [x] `WP-TK-04` `src/host/wayland_ime_data.npk` — `AT-TK-06`, `AT-TK-14`
@@ -840,11 +840,11 @@ Round 8 (these can run side by side):
 - [x] `WP-TK-25` `src/app/render_bridge.npk` — `AT-TK-24`
 
 Round 9:
-- [ ] `WP-TK-26` `src/app/application.npk` — `AT-TK-24`, `AT-TK-25`, `AT-TK-31`
+- [x] `WP-TK-26` `src/app/application.npk` — `AT-TK-24`, `AT-TK-25`, `AT-TK-31`
 
 Round 10 (these can run side by side):
-- [ ] `WP-TK-27` `src/app/inspector_hud.npk` — `AT-TK-18`, `AT-TK-24`
-- [ ] `WP-TK-28` `src/app/anvil_shell_demo.npk` — `AT-TK-25`
+- [x] `WP-TK-27` `src/app/inspector_hud.npk` — `AT-TK-18`, `AT-TK-24`
+- [x] `WP-TK-28` `src/app/anvil_shell_demo.npk` — `AT-TK-25`
 - [x] `WP-TK-31` `tests/test_occlusion_zero_spin.npk` — `AT-TK-05`
 
 Round 11 (these can run side by side):
