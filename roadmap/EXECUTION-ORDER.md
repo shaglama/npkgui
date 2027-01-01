@@ -792,19 +792,19 @@ Checkpoints:
 `WP-TK-01` and `WP-TK-02` extend files that Phase 1's `WP-00` creates, so they come after it. Hosts, widgets and the editor can proceed while Phase 1's later stages finish.
 
 Round 1:
-- [ ] `WP-TK-01` `nitpick.toml`, `src/contracts/toolkit_ids.npk` (+1) — `AT-TK-01`
+- [x] `WP-TK-01` `nitpick.toml`, `src/contracts/toolkit_ids.npk` (+1) — `AT-TK-01`
 
 Round 2 (these can run side by side):
 - [ ] `WP-TK-02` `src/host/platform_trait.npk`, `scripts/verify_seed.sh` — `AT-TK-02`, `AT-TK-03`
-- [ ] `WP-TK-07` `src/core/entity_arena.npk` — `AT-TK-09`
-- [ ] `WP-TK-17` `src/theme_anim/theme_animator.npk` — `AT-TK-19`
+- [x] `WP-TK-07` `src/core/entity_arena.npk` — `AT-TK-09`
+- [x] `WP-TK-17` `src/theme_anim/theme_animator.npk` — `AT-TK-19`
 - [ ] `WP-TK-39` `src/contracts/service_hooks.npk` — `AT-TK-29`
 
 Round 3 (these can run side by side):
 - [ ] `WP-TK-03` `src/host/wayland_wire.npk` — `AT-TK-04`, `AT-TK-05`, `AT-TK-31`
-- [ ] `WP-TK-08` `src/core/view_tree.npk` — `AT-TK-10`
+- [x] `WP-TK-08` `src/core/view_tree.npk` — `AT-TK-10`
 - [ ] `WP-TK-14` `src/input_a11y/ime_clipboard_dnd.npk` — `AT-TK-14`, `AT-TK-16`
-- [ ] `WP-TK-33` `tests/test_wcag_contrast_audit.npk` — `AT-TK-19`
+- [x] `WP-TK-33` `tests/test_wcag_contrast_audit.npk` — `AT-TK-19`
 - [ ] `WP-TK-37` `src/host/xkb_keymap.npk`, `tools/gen_keysym_tables.py` (+3) — `AT-TK-27`
 - [ ] `WP-TK-40` `src/core/bg_work.npk` — `AT-TK-30`
 
@@ -812,25 +812,25 @@ Round 4 (these can run side by side):
 - [ ] `WP-TK-04` `src/host/wayland_ime_data.npk` — `AT-TK-06`, `AT-TK-14`
 - [ ] `WP-TK-05` `src/host/x11_wire.npk` — `AT-TK-07`, `AT-TK-31`
 - [ ] `WP-TK-06` `src/host/kms_evdev_host.npk`, `src/host/headless_host.npk` — `AT-TK-08`
-- [ ] `WP-TK-09` `src/layout/flexbox_q6.npk` — `AT-TK-11`
-- [ ] `WP-TK-13` `src/input_a11y/hit_focus_keymap.npk` — `AT-TK-15`
+- [x] `WP-TK-09` `src/layout/flexbox_q6.npk` — `AT-TK-11`
+- [x] `WP-TK-13` `src/input_a11y/hit_focus_keymap.npk` — `AT-TK-15`
 - [ ] `WP-TK-15` `src/input_a11y/access_tree.npk` — `AT-TK-17`, `AT-TK-18`
 
 Round 5 (these can run side by side):
-- [ ] `WP-TK-10` `src/layout/grid_q6.npk` — `AT-TK-12`
-- [ ] `WP-TK-11` `src/layout/virtual_viewport.npk` — `AT-TK-13`, `AT-TK-33`
+- [x] `WP-TK-10` `src/layout/grid_q6.npk` — `AT-TK-12`
+- [x] `WP-TK-11` `src/layout/virtual_viewport.npk` — `AT-TK-13`, `AT-TK-33`
 - [ ] `WP-TK-16` `tests/test_async_clipboard_dos.npk`, `tests/test_access_tree_diffs.npk` — `AT-TK-16..18`
-- [ ] `WP-TK-18` `src/widgets/primitives_containers.npk` — `AT-TK-20`
+- [x] `WP-TK-18` `src/widgets/primitives_containers.npk` — `AT-TK-20`
 - [ ] `WP-TK-30` `tests/test_wayland_x11_wire_fuzz.npk` — `AT-TK-03..07`
 - [ ] `WP-TK-41` `src/widgets/text_edit_core.npk`, `src/widgets/text_area.npk` — `AT-TK-32`
 
 Round 6 (these can run side by side):
-- [ ] `WP-TK-12` `tests/test_flexbox_grid_taffy.npk` — `AT-TK-11..13`
-- [ ] `WP-TK-19` `src/widgets/controls_forms.npk` — `AT-TK-20`, `AT-TK-32`
-- [ ] `WP-TK-20` `src/widgets/nav_overlays.npk` — `AT-TK-21`, `AT-TK-31`
-- [ ] `WP-TK-21` `src/widgets/data_views.npk` — `AT-TK-21`
+- [x] `WP-TK-12` `tests/test_flexbox_grid_taffy.npk` — `AT-TK-11..13`
+- [x] `WP-TK-19` `src/widgets/controls_forms.npk` — `AT-TK-20`, `AT-TK-32`
+- [x] `WP-TK-20` `src/widgets/nav_overlays.npk` — `AT-TK-21`, `AT-TK-31`
+- [x] `WP-TK-21` `src/widgets/data_views.npk` — `AT-TK-21`
 - [ ] `WP-TK-22` `src/widgets/piece_table_rope.npk` — `AT-TK-22`, `AT-TK-33`
-- [ ] `WP-TK-38` `src/widgets/window_frame.npk` — `AT-TK-28`
+- [x] `WP-TK-38` `src/widgets/window_frame.npk` — `AT-TK-28`
 
 Round 7:
 - [ ] `WP-TK-23` `src/widgets/code_editor_anvil.npk` — `AT-TK-22`, `AT-TK-23`, `AT-TK-32`
