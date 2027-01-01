@@ -186,9 +186,9 @@ pub enum:Pointer = { Arrow; Hand; Text; Wait; Cross; Move; NotAllowed; Grab; Gra
 
 // What the program would like the window system to do. The bytes of a wish are beside it
 #[derive(Copy)]
-pub enum:WishKind = { Copy; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; Raise; Token; };            // Raise: to the front, with a token from who has asked for it. Token: one that somebody else may use
+pub enum:WishKind = { Copy; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; Raise; Token; NewWindow; };            // Raise: to the front, with a token from who has asked for it. Token: one that somebody else may use. NewWindow: with the number n, the size a x b and a title
 #[derive(Copy)]
-pub struct:UiWish = { WishKind:kind; int64:from; int64:to; int64:n; };       // the bytes are `wish_bytes`
+pub struct:UiWish = { WishKind:kind; int64:from; int64:to; int64:n; int64:a; int64:b; };       // the bytes are `wish_bytes`
 
 // How a window is just now
 pub fixed int64:WINDOW_ACTIVE = 1i64;
@@ -210,3 +210,8 @@ pub enum:Role = {
     MenuBar; Menu; MenuItem; MenuItemCheckBox; ToolBar; TabList; Tab; TabPanel; Tree; TreeItem; Table; Row; Cell; ColumnHeader;
     Dialog; Alert; Status; ToolTip; ScrollBar; Separator; Document; Code; Canvas;
 };
+// What a screen reader, or a test, does with something by its key
+#[derive(Copy)]
+pub enum:AccessDeed = { None; Press; Focus; SetNumber; SetText; Show; };         // Show: scrolled to where it can be seen
+#[derive(Copy)]
+pub struct:AccessAsk = { int64:key; AccessDeed:deed; int64:number; };

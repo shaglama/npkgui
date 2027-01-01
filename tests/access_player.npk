@@ -1,0 +1,139 @@
+mod:access_player;
+
+// The gallery as a screen reader has it: access_player SCRIPT. Lines: `do NAME DEED NUMBER TEXT` does something with what is named so (press, focus, number, text, show), `key Tab`, `size W H`, `wait MS` and `click "Name"` are what somebody else does. After each one the
+// changes are said: `N` lines for what is new or different (key, parent, role, state, name = value, number, children), `M` for what has moved, `G` for what is gone, and `F` for what has the focus.
+use "./batch.npk".*;
+use "../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS};
+use "../src/app/gallery.npk".*;
+use "../src/app/program.npk".*;
+use "../src/fonts/fonts.npk".{FontPolicy};
+use "../src/system/os_files.npk".{add_all, same_text};
+use "../src/text/paragraph.npk".{TextEngine, text_engine};
+use "../src/ui/access_changes.npk".*;
+use "../src/ui/access_tree.npk".{role_name};
+use "../src/ui/events.npk".*;
+use "../src/ui/icons.npk".*;
+use "../src/ui/theme.npk".*;
+use "../src/ui/ui.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+func:word_at = int64(fixed uint8[]:l, int64:which) never fails { int64:i = 0i64; int64:n = which; while ((i < l.len) && (n > 0i64)) decreases (l.len - i) { if (l[i] == 32u8) { n = n - 1i64; } i = i + 1i64; } pass i; };
+func:word_end = int64(fixed uint8[]:l, int64:from) never fails { int64:i = from; while (i < l.len) decreases (l.len - i) { if (l[i] == 32u8) { break; } i = i + 1i64; } pass i; };
+func:number_of = int64(fixed uint8[]:l, int64:which) never fails { int64:i = raw word_at(l, which); int64:v = 0i64; while (i < l.len) decreases (l.len - i) { if ((l[i] < 48u8) || (l[i] > 57u8)) { break; } v = (v * 10i64) + ((l[i] => int64) - 48i64); i = i + 1i64; } pass v; };
+func:word_is = bool(fixed uint8[]:l, int64:which, string:w) never fails { int64:i = raw word_at(l, which); pass (raw same_text(l[i...(raw word_end(l, i))], string_bytes(w))); };
+// _ for a space in names
+func:same_name = bool(fixed uint8[]:name, fixed uint8[]:said) never fails { if (name.len != said.len) { pass false; } int64:i = 0i64; while (i < name.len) decreases (name.len - i) { if ((name[i] != said[i]) && !((name[i] == 32u8) && (said[i] == 95u8))) { pass false; } i = i + 1i64; } pass name.len > 0i64; };
+func:key_of_name = int64(Ui->:ui, fixed uint8[]:said) never fails { int64:i = ui.nodes.count; while (i > 0i64) decreases i { i = i - 1i64; if ((ui.nodes[i].role != Role.None) && (raw same_name(ui.words[ui.nodes[i].name_from...ui.nodes[i].name_to], said))) { pass ui.nodes[i].key; } } pass 0i64; };
+func:tell_changes = NIL(AccessUpdate->:u, List<uint8>->:o) never fails {
+    int64:i = 0i64;
+    while (i < u.nodes.count) decreases (u.nodes.count - i) {
+        AccessFacts:f = u.nodes[i];
+        string:role = raw role_name(f.role);
+        string:s = `N &{f.key} &{f.parent} &{f.state} &{f.x} &{f.y} &{f.width} &{f.height} &{f.number} &{f.place_in} &{role}|`;
+        drop add_all(o, string_bytes(s));
+        drop add_all(o, u.text[f.name_from...f.name_to]);
+        drop list_push(o, 124u8);
+        int64:k = f.value_from;
+        while (k < f.value_to) decreases (f.value_to - k) { drop list_push(o, is (u.text[k] == 10u8) : 124u8 : u.text[k]); k = k + 1i64; }
+        drop list_push(o, 124u8);
+        k = f.children_from;
+        while (k < f.children_to) decreases (f.children_to - k) { string:c = ` &{u.children[k]}`; drop add_all(o, string_bytes(c)); k = k + 1i64; }
+        drop list_push(o, 10u8);
+        i = i + 1i64;
+    }
+    i = 0i64;
+    while (i < u.moved.count) decreases (u.moved.count - i) { AccessMove:m = u.moved[i]; string:s = `M &{m.key} &{m.x} &{m.y} &{m.width} &{m.height}`; drop add_all(o, string_bytes(s)); drop list_push(o, 10u8); i = i + 1i64; }
+    i = 0i64;
+    while (i < u.gone.count) decreases (u.gone.count - i) { string:s = `G &{u.gone[i]}`; drop add_all(o, string_bytes(s)); drop list_push(o, 10u8); i = i + 1i64; }
+    string:s = `F &{u.focus} &{is (u.refocused) : 1i64 : 0i64}`;
+    drop add_all(o, string_bytes(s));
+    drop list_push(o, 10u8);
+    pass NIL;
+};
+async func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
+    TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
+    Icons:icons = raw new_icons();
+    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons) }, raw dark_theme());
+    UiEvents:q = raw ui_events();
+    Gallery:g = raw new_gallery();
+    AccessPast:past = raw access_past();
+    AccessUpdate:u = raw access_update();
+    List<uint8>:o = raw list_init::<uint8>(65536i64);
+    ui.width = 64000i64;
+    ui.height = 40960i64;
+    ui.now = 1000000000i64;
+    discard(raw describe(@g, @ui));
+    int64:from = 0i64;
+    while (from < file.bytes.len) decreases (file.bytes.len - from) {
+        int64:to = from;
+        while (to < file.bytes.len) decreases (file.bytes.len - to) { if (file.bytes[to] == 10u8) { break; } to = to + 1i64; }
+        fixed uint8[]:l = file.bytes[from...to];
+        from = to + 1i64;
+        if (l.len == 0i64) { continue; }
+        bool:good = true;
+        if (raw word_is(l, 0i64, "do")) {
+            int64:a = raw word_at(l, 1i64);
+            int64:key = raw key_of_name(@ui, l[a...(raw word_end(l, a))]);
+            AccessDeed:d = is (raw word_is(l, 2i64, "press")) : AccessDeed.Press : (is (raw word_is(l, 2i64, "focus")) : AccessDeed.Focus : (is (raw word_is(l, 2i64, "number")) : AccessDeed.SetNumber : (is (raw word_is(l, 2i64, "text")) : AccessDeed.SetText : AccessDeed.Show)));
+            good = raw access_do(@ui, key, d, raw number_of(l, 3i64), l[(raw word_at(l, 4i64))...l.len]);
+        }
+        else if (raw word_is(l, 0i64, "key")) {
+            KeyChords:c = raw key_chords(l[4i64...l.len]);
+            UiEvent:e = raw ui_event(UiEventKind.KeyDown);
+            e.key = c.first.key;
+            e.base_key = c.first.key;
+            e.mods = c.first.mods;
+            e.time_ns = ui.now;
+            drop put_event(@q, e, l[0i64...0i64]);
+            drop take_events(@g, @ui, @q);
+        }
+        else if (raw word_is(l, 0i64, "size")) { ui.width = (raw number_of(l, 1i64)) << 6i64; ui.height = (raw number_of(l, 2i64)) << 6i64; }
+        else if (raw word_is(l, 0i64, "wait")) { ui.now = ui.now + ((raw number_of(l, 1i64)) * 1000000i64); }
+        else if (raw word_is(l, 0i64, "anew")) { past = raw access_past(); }
+        discard(raw describe(@g, @ui));
+        int64:began = mono_now();
+        drop access_changes(@ui, @past, @u);
+        int64:took = mono_now() - began;
+        drop tell_changes(@u, @o);
+        string:s = `END &{is (good) : 1i64 : 0i64} &{is (argv.len > 2i64) : took : 0i64}`;
+        drop add_all(@o, string_bytes(s));
+        drop list_push(@o, 10u8);
+    }
+    discard(raw write_full(STDOUT, o[0i64...o.count]));
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

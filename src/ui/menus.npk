@@ -51,7 +51,9 @@ func:open_menu_layer = NIL(Ui->:ui, int64:key, UiLayer:at, int64:least_w, Role:r
     if (least_w > 0i64) { l.box.least_w = raw q6(least_w); }
     ui.given_key = raw layer_key(key);
     int64:fresh = raw kept(ui, key, N_FRESH);
-    int64:own = raw open_layer(ui, l, at);
+    UiLayer:place = at;
+    place.may_pop = true;
+    int64:own = raw open_layer(ui, l, place);
     if (fresh != 1i64) { drop keep(ui, own, N_FIRST, is (fresh == 2i64) : 1i64 : 0i64); drop keep(ui, key, N_FRESH, 1i64); ui.focus = own; ui.again = true; }
     pass NIL;
 };

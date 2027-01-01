@@ -11,7 +11,7 @@ use "../ui/events.npk".*;
 #[derive(Copy)]
 pub enum:HostEventKind = {
     Input;                                      // `e` is for the window
-    Resized;                                    // a: width, b: height in logical pixels, c: pixels of the screen for 120 of them, d: states
+    Resized;                                    // a: width, b: height in logical pixels, c: pixels of the screen for 120 of them, d: states; for a popup x and y: where it is in its parent
     MayDraw;                                    // the window system has shown the last picture, or would show a new one
     Released;                                   // it doesn't need the buffer a with the turn b any more; c: 1 for one of the GPU
     CloseAsked;
@@ -22,10 +22,10 @@ pub enum:HostEventKind = {
     DrawAll;                                    // the last picture is lost: a whole new one
 };
 #[derive(Copy)]
-pub struct:HostEvent = { HostEventKind:kind; int64:window; UiEvent:e; int64:a; int64:b; int64:c; int64:d; int64:from; int64:to; };          // the last two: text of `bytes`
+pub struct:HostEvent = { HostEventKind:kind; int64:window; UiEvent:e; int64:a; int64:b; int64:c; int64:d; int64:x; int64:y; int64:from; int64:to; };          // the last two: text of `bytes`
 pub struct:HostEvents = { List<HostEvent>:list; List<uint8>:bytes; int64:next; };
 pub func:host_events = HostEvents() never fails { pass HostEvents{ list: raw list_init::<HostEvent>(16i64), bytes: raw list_init::<uint8>(64i64), next: 0i64 }; };
-pub func:host_event = HostEvent(HostEventKind:kind, int64:window) pure never fails { pass HostEvent{ kind: kind, window: window, e: raw ui_event(UiEventKind.None), a: 0i64, b: 0i64, c: 0i64, d: 0i64, from: 0i64, to: 0i64 }; };
+pub func:host_event = HostEvent(HostEventKind:kind, int64:window) pure never fails { pass HostEvent{ kind: kind, window: window, e: raw ui_event(UiEventKind.None), a: 0i64, b: 0i64, c: 0i64, d: 0i64, x: 0i64, y: 0i64, from: 0i64, to: 0i64 }; };
 pub func:put_host = NIL(HostEvents->:q, HostEvent:e, fixed uint8[]:text) never fails {
     if (q.next >= q.list.count) { drop list_clear(@q.list); drop list_clear(@q.bytes); q.next = 0i64; }
     HostEvent:own = e;

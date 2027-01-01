@@ -408,6 +408,14 @@ pub func:text_input = FieldUsed(Ui->:ui, string:name, fixed uint8[]:empty, List<
         ui.memos[m].n[N_BY] = 0i64;
         if ((s.at != s.anchor) && !l.secret) { drop wish(ui, WishKind.CopyChosen, (<-text)[(raw lower(s.at, s.anchor))...(raw higher(s.at, s.anchor))], 0i64); }
     }
+    // Somebody who can't see it writes all of it at once
+    if ((ui.asked.key == key) && (ui.asked.deed == AccessDeed.SetText) && l.can && !l.read_only) {
+        int64:most = is (l.most > 0i64) : raw lower(ui.asked_text.count, l.most) : ui.asked_text.count;
+        drop change_text(@ui.histories[h], text, 0i64, (<-text).count, ui.asked_text[0i64...most], STEP_ALONE, s.at, s.anchor, ui.now);
+        s.at = most;
+        s.anchor = most;
+        s.changed = true;
+    }
     // The keyboard
     if (focused && l.can) {
         if (ui.key_there && (ui.preedit.count == 0i64)) { if (raw edit_key(ui, h, t, text, @s, @l, raw max_page(p.room_h, line_h))) { if (!s.entered || !multi) { ui.key_there = false; } ui.again = true; } }

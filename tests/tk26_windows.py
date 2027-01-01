@@ -309,22 +309,118 @@ def handed_over(path):
         w = s.x.find("npkgui gallery")
         s.tool("windowfocus", "--sync", w)
         x, y, *_ = s.x.place(w)
-        s.settle(3.0)
-        s.tool("mousemove", x + 60, y + 194, "click", 1, "mousemove", x + 899, y + 639)
-        s.settle(1.5)
-
         def rows(width, height):
             data = s.x.pixels(w, 0, 0, width, height)
             return [b"".join(data[i:i + 3] for i in range(o, o + 4 * width, 4)) for o in range(0, 4 * width * height, 4 * width)]
-        got = rows(900, 640)
-        assert got != want and far_from(got, want) < 1.0, far_from(got, want)
+        # Until the GPU is there the processor draws, and their letters differ a little
+        for turn in range(30):
+            s.tool("mousemove", x + 60, y + 92, "click", 1)
+            s.settle(0.6)
+            s.tool("mousemove", x + 60, y + 194, "click", 1, "mousemove", x + 899, y + 639)
+            s.settle(0.8)
+            got = rows(900, 640)
+            assert far_from(got, want) < 1.0, far_from(got, want)
+            if got != want:
+                break
+        assert got != want, "the GPU has never drawn"
         s.x.resize(w, 700, 500)
         s.settle(1.5)
         *_, want = without_window("click 60 194\nmove 699 499\nwait 600", 700, 500)
         assert far_from(rows(700, 500), want) < 1.0, far_from(rows(700, 500), want)
 
 
-PARTS = [looks, rests, keys, on_x, with_gpu, handed_over]
+def over(w: Mock, s, x: float, y: float, click=True):
+    """The pointer comes to a place on a surface, presses there, and goes"""
+    p = w.first("wl_pointer")
+    w.send(p, "enter", w.next(), s.number, x, y)
+    w.send(p, "frame")
+    w.round()
+    for state in (1, 0) if click else ():
+        w.send(p, "button", w.next(), int(time.monotonic() * 1000) & 0xFFFFFFFF, 0x110, state)
+        w.send(p, "frame")
+        w.round()
+    w.send(p, "leave", w.next(), s.number)
+    w.send(p, "frame")
+    w.round()
+
+
+def menus(path):
+    """In a window that is too low for them menus are surfaces of their own, which the pointer and the keyboard reach"""
+    with Mock() as w:
+        s = start(w, path, size=(420, 200))
+        us_keys(w, s)
+        press(w, s, 60, 194)
+        over(w, s, 26 + 24, 51 + 24)
+        w.until(lambda: w.popups and w.popups[0].commits, what="for a menu", seconds=10)
+        q = w.popups[0]
+        width, height = q.positioner["set_size"]
+        assert 150 < width < 300 and 150 < height < 260 and q.parent is s and q.positioner["set_anchor_rect"][:2] == [5, 34] or q.positioner["set_anchor_rect"][1] > 30, (q.positioner, q.shown)
+        # It looks as in a window where it has room
+        *_, want = without_window('click "File"\nmove 800 600\nwait 300', 900, 640)
+        x, y, _, high = q.positioner["set_anchor_rect"]
+        left, top = x, y + high
+        w.until(seconds=0.5)
+        # As far as its left half: a surface has whole pixels, and what stands at its right end may stand a part of one elsewhere
+        got = shown_rows(w, q, 12, 12, 110, height - 24)
+        equal(got, [r[3 * (left + 12):3 * (left + 122)] for r in want[top + 12:top + height - 12]], "the menu")
+        # The mock says that it is at 0, 0: everything is meant relative to that. A menu that comes out of it belongs to it
+        over(w, q, 60, 82)
+        w.until(lambda: len(w.popups) == 2 and w.popups[1].commits, what="for the menu in the menu", seconds=10)
+        q2 = w.popups[1]
+        assert q2.parent is q and w.called("xdg_popup", "grab"), q2.positioner
+        over(w, q2, 40, 20)
+        w.until(lambda: getattr(q, "gone", False) and getattr(q2, "gone", False), what="for the end of both", seconds=10)
+        # What was chosen counts, and the keyboard is the window's again
+        k = w.first("wl_keyboard")
+        w.configure(s, 900, 640, [4])
+        w.until(lambda: s.state["geometry"][2:] == (900, 640))
+        assert k
+        over(w, s, 800, 600, click=False)
+        *_, want = without_window('click "File"\nclick "Open recent"\nclick "notes.txt"\nmove 899 639\nwait 400', 900, 640)
+        w.until(lambda: shown_rows(w, s, 24 + 205, 24 + 170, 660, 50) == [r[3 * 205:3 * 865] for r in want[170:220]], seconds=10, what="for what the menu has done")
+        # Nobody wants it any more: the compositor says so
+        w.configure(s, 420, 200, [4])
+        w.until(lambda: s.state["geometry"][2:] == (420, 200))
+        n = len(w.popups)
+        over(w, s, 26 + 24, 51 + 24)
+        w.until(lambda: len(w.popups) > n and w.popups[-1].commits, seconds=10)
+        w.send(w.popups[-1].role[1], "popup_done")
+        w.until(lambda: getattr(w.popups[-1], "gone", False), what="for a menu that was let go", seconds=10)
+
+
+def second(path):
+    """Two windows of one program: what happens in one is seen in the other"""
+    with Mock() as w:
+        s = start(w, path)
+        press(w, s, 76, 51)
+        w.until(seconds=0.3)
+        press(w, s, 90, 150)
+        w.until(lambda: len(w.windows) == 2 and w.windows[1].commits, what="for another window", seconds=10)
+        o = w.windows[1]
+        assert w.called("xdg_toplevel", "set_title")[-1] == ["Another window"] and o.state["geometry"][2:] == (360, 220)
+        for _ in range(3):
+            press(w, o, 50, 105)
+        *_, want = without_window("window 1\nclick 50 105\nclick 50 105\nclick 50 105\nmove 359 219\nwait 500", 360, 220)
+        w.until(lambda: shown_rows(w, o, 24 + 20, 24 + 50, 200, 100) == [r[60:660] for r in want[50:150]], what="for three presses", seconds=10)
+        *_, want = without_window('click "Save changes"\nclick "Save changes"\nclick "Save changes"\nmove 899 639\nwait 500')
+        w.until(lambda: shown_rows(w, s, 24 + 205, 24 + 170, 660, 50) == [r[3 * 205:3 * 865] for r in want[170:220]], what="for the same in the first window", seconds=10)
+        # One goes, and the other stays; and it may come again
+        w.send(o.role[1], "close")
+        w.until(lambda: getattr(o, "gone", False))
+        assert w.player.poll() is None
+        press(w, s, 76, 51)
+        w.until(seconds=0.3)
+        press(w, s, 90, 150)
+        w.until(lambda: len(w.windows) == 3 and w.windows[2].commits, what="for the window once more", seconds=10)
+        w.send(s.role[1], "close")
+        w.until(lambda: getattr(s, "gone", False))
+        assert w.player.poll() is None
+        w.send(w.windows[2].role[1], "close")
+        w.until(lambda: w.player.poll() is not None)
+        assert w.player.returncode == 0
+
+
+PARTS = [looks, rests, keys, on_x, with_gpu, handed_over, menus, second]
 
 
 def main():
@@ -337,6 +433,8 @@ def main():
                 job.result()
             except Exception as e:
                 at = next(f for f in reversed(traceback.extract_tb(e.__traceback__)) if f.filename == __file__)
+                if not isinstance(e, AssertionError):
+                    traceback.print_exception(e)
                 bad.append(f"{part.__name__}, line {at.lineno}: {type(e).__name__} {str(e)[:600]}")
     assert not bad, "\n".join(bad)
     print(f"TK-26 PASS: {', '.join(p.__name__ for p in parts)}")

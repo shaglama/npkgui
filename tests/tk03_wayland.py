@@ -497,7 +497,7 @@ def popups(player):
         w.say("popup 0 30 30 1 1 220 500 grabs")
         w.until(lambda: w.popups and w.popups[0].commits)
         q = w.popups[0]
-        assert q.positioner["set_size"] == [220, 500] and q.positioner["set_anchor_rect"] == [30, 30, 1, 1] and q.positioner["set_anchor"] == [6] and q.positioner["set_gravity"] == [8] and q.positioner["set_constraint_adjustment"] == [9]
+        assert q.positioner["set_size"] == [220, 500] and q.positioner["set_anchor_rect"] == [30, 30, 1, 1] and q.positioner["set_anchor"] == [6] and q.positioner["set_gravity"] == [8] and q.positioner["set_constraint_adjustment"] == [41]
         assert q.parent is s and w.called("xdg_popup", "grab") == [[w.seat, press]] and q.state["geometry"] == (0, 0, 220, 500) and q.shown == (220, 500)
         w.say("popup 1 0 40 220 30 180 200 beside grabs")
         w.until(lambda: len(w.popups) == 2 and w.popups[1].commits)

@@ -109,7 +109,11 @@ pub struct:UiLayer = {
     Side:side; BoxQ6:at; int64:at_node;         // what it stands beside: a place in the window, or a box when that isn't -1
     bool:modal;
     int64:gap;
+    bool:may_pop; int64:pop;                    // whether it may be a surface of its own where the window is too small for it; which one of `pops` it is then, or -1
 };
+// A layer with a surface of its own, which the window system places: beside `at` of the window, and that is `spot` when it has said so
+#[derive(Copy)]
+pub struct:UiPop = { int64:key; int64:over; BoxQ6:at; bool:sideways; int64:width; int64:height; bool:placed; BoxQ6:spot; bool:used; };          // `over`: the key of the one that it came out of, or 0
 #[derive(Copy)]
 struct:Swipe = { int64:time; int64:dx; int64:dy; };
 pub struct:Ui = {
@@ -142,6 +146,9 @@ pub struct:Ui = {
     bool:again;                                 // something was used: what was described before that may be different now
     // What is to come
     Finger:finger; List<Swipe>:swipes; int64:swiped_x; int64:swiped_y;         // the finger on the screen; how a touchpad or a finger has moved something lately, and the keys of what was moved
+    AccessAsk:asked; List<uint8>:asked_text;    // by a screen reader, for the next view
+    int64:round;                                // while a window with its own frame is drawn: its corners
+    bool:can_pop; List<UiPop>:pops;             // whether the window system has such surfaces, and those there are
     List<uint8>:around; int64:around_at; int64:around_anchor; bool:secret; bool:many_lines;      // for an input method: the text round the caret, at most 4,000 bytes, and where caret and other end of what is chosen are in it
     int64:wake_at;                              // when something has to be drawn again although nothing happens; -1 for never
     int64:caret_since;                          // when a caret began to blink, -1 when there is none
@@ -188,7 +195,7 @@ pub func:new_ui = Ui(UiTools:tools, Theme:theme) never fails {
         event: raw ui_event(UiEventKind.None), event_text: raw list_init::<uint8>(16i64), pointer_x: 0i64, pointer_y: 0i64, pointer_in: false, under: raw list_init::<int64>(16i64), pressed: 0i64, press_button: 0i64, press_x: 0i64, press_y: 0i64, press_time: -1000000000000i64,
         presses: 0i64, press_mods: 0i64, went_down: 0i64, clicked: 0i64, clicked_button: 0i64, key_there: false, chord: KeyChord{ key: 0i64, mods: 0i64 }, next_chord: KeyChord{ key: 0i64, mods: 0i64 }, chord_time: 0i64, focus: 0i64, ring: false, active: true,
         drag: 0i64, drag_kind: 0i64, dragged: raw list_init::<uint8>(16i64), dropped: false, drag_outside: false, shut: 0i64, bar: -1i64, bar_across: false, bar_from: 0i64, again: false, wake_at: -1i64, caret_since: -1i64, pointer: Pointer.Arrow,
-        wishes: raw list_init::<UiWish>(4i64), wish_bytes: raw list_init::<uint8>(64i64), caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, typing: false, window: 0i64, states: 0i64, stays: false, handle: raw list_init::<uint8>(16i64), around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, secret: false, many_lines: false, finger: Finger{ way: FingerWay.None, id: 0i64, x: 0i64, y: 0i64, last_x: 0i64, last_y: 0i64, began: 0i64 }, swipes: raw list_init::<Swipe>(32i64), swiped_x: 0i64, swiped_y: 0i64, focus_before: 0i64, hover_since: 0i64, steps: 0i64, menus: 1i64, menu_step: 0i64, focus_layers: raw list_init::<int64>(4i64), notes: raw list_init::<UiNote>(2i64), histories: raw list_init::<EditHistory>(4i64), shown: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), preedit_from: -1i64, preedit_to: -1i64, stripes: false };
+        wishes: raw list_init::<UiWish>(4i64), wish_bytes: raw list_init::<uint8>(64i64), caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, typing: false, window: 0i64, states: 0i64, stays: false, handle: raw list_init::<uint8>(16i64), around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, secret: false, many_lines: false, finger: Finger{ way: FingerWay.None, id: 0i64, x: 0i64, y: 0i64, last_x: 0i64, last_y: 0i64, began: 0i64 }, swipes: raw list_init::<Swipe>(32i64), swiped_x: 0i64, swiped_y: 0i64, asked: AccessAsk{ key: 0i64, deed: AccessDeed.None, number: 0i64 }, asked_text: raw list_init::<uint8>(16i64), round: 0i64, can_pop: false, pops: raw list_init::<UiPop>(2i64), focus_before: 0i64, hover_since: 0i64, steps: 0i64, menus: 1i64, menu_step: 0i64, focus_layers: raw list_init::<int64>(4i64), notes: raw list_init::<UiNote>(2i64), histories: raw list_init::<EditHistory>(4i64), shown: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), preedit_from: -1i64, preedit_to: -1i64, stripes: false };
 };
 // The same for a window of a list: what its program remembers is no address of the list, which the borrow checker can't see. Used at once, and never kept
 struct:HeldUi = { wild Ui->:at; };
@@ -423,8 +430,8 @@ pub func:open_layer = int64(Ui->:ui, Look:l, UiLayer:place) never fails {
     drop list_push(@ui.open, Opened{ node: n, children: 0i64, key: own.key });
     pass own.key;
 };
-pub func:beside = UiLayer(int64:node, Side:side) pure never fails { pass UiLayer{ node: 0i64, key: 0i64, side: side, at: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, at_node: node, modal: false, gap: 256i64 }; };
-pub func:at_place = UiLayer(BoxQ6:at, Side:side) pure never fails { pass UiLayer{ node: 0i64, key: 0i64, side: side, at: at, at_node: -1i64, modal: false, gap: 0i64 }; };
+pub func:beside = UiLayer(int64:node, Side:side) pure never fails { pass UiLayer{ node: 0i64, key: 0i64, side: side, at: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, at_node: node, may_pop: false, pop: -1i64, modal: false, gap: 256i64 }; };
+pub func:at_place = UiLayer(BoxQ6:at, Side:side) pure never fails { pass UiLayer{ node: 0i64, key: 0i64, side: side, at: at, at_node: -1i64, modal: false, gap: 0i64, may_pop: false, pop: -1i64 }; };
 
 // --- What has happened
 pub func:is_under = bool(Ui->:ui, int64:key) never fails {
@@ -496,9 +503,11 @@ pub func:node_of_key = int64(Ui->:ui, int64:key) never fails {
 pub func:wish = NIL(Ui->:ui, WishKind:kind, fixed uint8[]:bytes, int64:n) never fails {
     int64:from = ui.wish_bytes.count;
     drop add_all(@ui.wish_bytes, bytes);
-    drop list_push(@ui.wishes, UiWish{ kind: kind, from: from, to: ui.wish_bytes.count, n: n });
+    drop list_push(@ui.wishes, UiWish{ kind: kind, from: from, to: ui.wish_bytes.count, n: n, a: 0i64, b: 0i64 });
     pass NIL;
 };
+// Another window of the program, which its view describes when `ui.window` is this number; the first one is 0. When it is there already it comes to the front
+pub func:open_window = NIL(Ui->:ui, int64:number, string:title, int64:width, int64:height) never fails { drop wish(ui, WishKind.NewWindow, string_bytes(title), number); int64:k = ui.wishes.count - 1i64; ui.wishes[k].a = width; ui.wishes[k].b = height; pass NIL; };
 
 // In the view that gets the event CloseAsked: the program asks first whether something should be saved
 pub func:stay_open = NIL(Ui->:ui) never fails { ui.stays = true; pass NIL; };
@@ -917,6 +926,43 @@ impl:Measured:Measure = {
     func:baseline_at = int64(Measured->:self, int64:c, int64:width) never fails { Content:k = raw content_at(self, c); pass (is (k.kind == ContentKind.Fixed) : NO_LENGTH : raw height_of_text(self, k.text, width, true)); };
 };
 func:within = int64(int64:v, int64:low, int64:high) pure never fails { pass (is (v > high) : raw higher(low, high) : raw higher(v, low)); };
+// --- Surfaces beside the window
+fixed int64:MOST_POP = 131072i64;               // no menu is higher than 2,048 pixels
+func:pop_of = int64(Ui->:ui, int64:key) never fails { int64:k = 0i64; while (k < ui.pops.count) decreases (ui.pops.count - k) { if (ui.pops[k].key == key) { pass k; } k = k + 1i64; } pass -1i64; };
+func:side_of_layer = BoxQ6(Ui->:ui, UiLayer->:l) never fails {
+    if (l.at_node < 0i64) { pass l.at; }
+    // As it was laid out last: in this view it has no place yet
+    int64:m = raw find_memo(ui, ui.nodes[l.at_node].key);
+    if (m < 0i64) { pass l.at; }
+    Memo:k = ui.memos[m];
+    pass BoxQ6{ x0: k.x, y0: k.y, x1: k.x + raw higher(k.width, 0i64), y1: k.y + raw higher(k.height, 0i64) };
+};
+// Whether a layer fits into the window where it should be, or on the other side of what it belongs to
+func:has_room = bool(Ui->:ui, UiLayer->:l, int64:w, int64:h) never fails {
+    if ((w > ui.width - 512i64) || (h > ui.height - 512i64)) { pass false; }
+    BoxQ6:a = raw side_of_layer(ui, l);
+    if ((l.side == Side.Below) || (l.side == Side.Above)) { pass (a.y1 + l.gap + h <= ui.height - 256i64) || (a.y0 - l.gap - h >= 256i64); }
+    if ((l.side == Side.Right) || (l.side == Side.Left)) { pass (a.x1 + l.gap + w <= ui.width - 256i64) || (a.x0 - l.gap - w >= 256i64); }
+    pass true;
+};
+func:new_pop = int64(Ui->:ui, int64:layer, int64:w, int64:h) never fails {
+    UiLayer:l = ui.layers[layer];
+    int64:k = raw pop_of(ui, l.key);
+    BoxQ6:a = raw side_of_layer(ui, @l);
+    bool:sideways = (l.side == Side.Right) || (l.side == Side.Left);
+    int64:x = is (sideways) : a.x1 + l.gap : a.x0;
+    int64:y = is (sideways) : a.y0 : a.y1 + l.gap;
+    UiPop:p = UiPop{ key: l.key, over: 0i64, at: BoxQ6{ x0: a.x0 - (is (sideways) : l.gap : 0i64), y0: a.y0 - (is (sideways) : 0i64 : l.gap), x1: a.x1 + (is (sideways) : l.gap : 0i64), y1: a.y1 + (is (sideways) : 0i64 : l.gap) }, sideways: sideways,
+                     width: w, height: h, placed: false, spot: BoxQ6{ x0: x, y0: y, x1: x + w, y1: y + h }, used: true };
+    if (l.at_node >= 0i64) { int64:o = ui.layers[ui.nodes[l.at_node].layer].pop; if (o >= 0i64) { p.over = ui.pops[o].key; } }
+    if (k >= 0i64) { ui.pops[k] = p; pass k; }
+    drop list_push(@ui.pops, p);
+    pass ui.pops.count - 1i64;
+};
+// The window system has placed it: in the window's pixels
+pub func:place_pop = NIL(Ui->:ui, int64:key, BoxQ6:spot) never fails { int64:k = raw pop_of(ui, key); if (k >= 0i64) { ui.pops[k].placed = true; ui.pops[k].spot = spot; } pass NIL; };
+// Somebody has pressed elsewhere: the layer goes as if by Escape
+pub func:shut_layer = NIL(Ui->:ui, int64:key) never fails { ui.shut = key; pass NIL; };
 // Where a layer goes: where it should, on the other side when there is no room, and always into the window
 func:place_layer = PointQ6(Ui->:ui, UiLayer->:l, int64:w, int64:h) never fails {
     BoxQ6:a = l.at;
@@ -943,11 +989,21 @@ pub func:end_view = bool(Ui->:ui) never fails {
         int64:n = ui.layers[l].node;
         if (l == 0i64) { drop lay_out_tree(@ui.tree, @m, n, ui.width, ui.height); }
         else {
-            int64:w = raw lower(raw natural_width(@ui.tree, @m, n), ui.width - 512i64);
-            drop lay_out_tree(@ui.tree, @m, n, w, raw lower(raw natural_height(@ui.tree, @m, n, w), ui.height - 512i64));
+            int64:k = is (ui.can_pop && ui.layers[l].may_pop) : raw pop_of(ui, ui.layers[l].key) : -1i64;
+            if (k >= 0i64) { if (ui.pops[k].placed) { BoxQ6:b = ui.pops[k].spot; drop lay_out_tree(@ui.tree, @m, n, b.x1 - b.x0, b.y1 - b.y0); ui.pops[k].used = true; ui.layers[l].pop = k; l = l + 1i64; continue; } }
+            int64:w = raw natural_width(@ui.tree, @m, n);
+            int64:h = raw natural_height(@ui.tree, @m, n, w);
+            bool:pops = k >= 0i64;
+            if (!pops && ui.can_pop && ui.layers[l].may_pop) { UiLayer:y = ui.layers[l]; pops = !(raw has_room(ui, @y, w, h)); if (y.at_node >= 0i64) { if (ui.layers[ui.nodes[y.at_node].layer].pop >= 0i64) { pops = true; } } }
+            if (pops) { w = raw lower(w, MOST_POP); h = raw lower(raw natural_height(@ui.tree, @m, n, w), MOST_POP); int64:own = raw new_pop(ui, l, w, h); ui.layers[l].pop = own; }
+            else { w = raw lower(w, ui.width - 512i64); h = raw lower(raw natural_height(@ui.tree, @m, n, w), ui.height - 512i64); }
+            drop lay_out_tree(@ui.tree, @m, n, w, h);
         }
         l = l + 1i64;
     }
+    // Those whose layer is no more
+    l = ui.pops.count;
+    while (l > 0i64) decreases l { l = l - 1i64; if (!ui.pops[l].used) { int64:k = l + 1i64; while (k < ui.pops.count) decreases (ui.pops.count - k) { ui.pops[k - 1i64] = ui.pops[k]; k = k + 1i64; } discard(raw list_pop(@ui.pops)); k = 0i64; while (k < ui.layers.count) decreases (ui.layers.count - k) { if (ui.layers[k].pop > l) { ui.layers[k].pop = ui.layers[k].pop - 1i64; } k = k + 1i64; } } else { ui.pops[l].used = false; } }
     ui.steps = ui.tree.steps;
     BoxQ6:all = BoxQ6{ x0: 0i64, y0: 0i64, x1: ui.width, y1: ui.height };
     int64:i = 0i64;
@@ -958,10 +1014,13 @@ pub func:end_view = bool(Ui->:ui) never fails {
         n.height = t.height;
         if (t.parent < 0i64) {
             UiLayer:y = ui.layers[n.layer];
-            PointQ6:at = raw place_layer(ui, @y, t.width, t.height);
-            n.x = at.x;
-            n.y = at.y;
-            n.seen = all;
+            if (y.pop >= 0i64) { BoxQ6:b = ui.pops[y.pop].spot; n.x = b.x0; n.y = b.y0; n.seen = BoxQ6{ x0: b.x0, y0: b.y0, x1: b.x0 + n.width, y1: b.y0 + n.height }; }
+            else {
+                PointQ6:at = raw place_layer(ui, @y, t.width, t.height);
+                n.x = at.x;
+                n.y = at.y;
+                n.seen = all;
+            }
         }
         else {
             UiNode:p = ui.nodes[n.parent];
@@ -1026,6 +1085,7 @@ pub func:end_view = bool(Ui->:ui) never fails {
     ui.clicked = 0i64;
     ui.went_down = 0i64;
     ui.shut = 0i64;
+    ui.asked.key = 0i64;
     if (ui.dropped) { ui.dropped = false; ui.drag = 0i64; more = true; }
     if (ui.pointer_in && (ui.bar < 0i64)) { drop find_under(ui, ui.pointer_x, ui.pointer_y); }
     int64:over = is (ui.pressed != 0i64) : raw node_of_key(ui, ui.pressed) : (is (ui.under.count > 0i64) : raw node_of_key(ui, ui.under[0i64]) : -1i64);
@@ -1035,3 +1095,32 @@ pub func:end_view = bool(Ui->:ui) never fails {
 };
 // A widget that draws by itself, and has to know how large it is: when that changes the window is described once more
 pub fixed int64:WATCHES_SIZE = 65536i64;
+
+// --- What somebody does who can't see it
+// Something is used by its key, as the tree for screen readers has it. False when it isn't there or can't be used so; else the next view does it
+pub func:access_do = bool(Ui->:ui, int64:key, AccessDeed:deed, int64:number, fixed uint8[]:text) never fails {
+    int64:n = raw node_of_key(ui, key);
+    if (n < 0i64) { pass false; }
+    int64:f = ui.nodes[n].flags;
+    bool:can = (f & OFF) == 0i64;
+    pick (deed) {
+        (AccessDeed.Press) { if (!can || ((f & CLICKS) == 0i64)) { pass false; } ui.clicked = key; ui.clicked_button = BUTTON_LEFT; if ((f & FOCUSES) != 0i64) { ui.focus = key; } },
+        (AccessDeed.Focus) { if (!can || ((f & FOCUSES) == 0i64)) { pass false; } ui.focus = key; ui.ring = true; },
+        (AccessDeed.SetNumber) { if (!can) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: number }; },
+        (AccessDeed.SetText) { if (!can || ((f & TAKES_TEXT) == 0i64)) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: 0i64 }; drop list_clear(@ui.asked_text); drop add_all(@ui.asked_text, text); },
+        (AccessDeed.Show) {
+            // Every box around it that scrolls, from the inside to the outside
+            int64:k = ui.nodes[n].parent;
+            while (k >= 0i64) decreases (k + 1i64) {
+                if ((ui.nodes[k].flags & SCROLLS) != 0i64) {
+                    Placed:p = raw place_of(ui, ui.nodes[k].key);
+                    drop scroll_into_view(ui, ui.nodes[k].key, false, ui.nodes[n].y - p.y + p.scroll_y, ui.nodes[n].y - p.y + p.scroll_y + ui.nodes[n].height, 512i64);
+                    drop scroll_into_view(ui, ui.nodes[k].key, true, ui.nodes[n].x - p.x + p.scroll_x, ui.nodes[n].x - p.x + p.scroll_x + ui.nodes[n].width, 512i64);
+                }
+                k = ui.nodes[k].parent;
+            }
+        },
+        (AccessDeed.None) { pass false; }
+    }
+    pass true;
+};

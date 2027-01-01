@@ -125,7 +125,7 @@ struct:XGiving = { bool:there; int64:window; int64:property; int64:kind; bool:ch
 struct:XKey = { int64:window; int64:code; bool:down; int64:mods; int64:time; };         // one that waits for the keymap that gives it its meaning
 #[derive(Copy)]
 struct:XWindow = {
-    bool:there; bool:popup; int64:id; int64:pixmap; int64:pixmap_w; int64:pixmap_h; int64:counter; int64:events;
+    bool:there; bool:popup; int64:parent; int64:id; int64:pixmap; int64:pixmap_w; int64:pixmap_h; int64:counter; int64:events;
     int64:width; int64:height; int64:root_x; int64:root_y;                  // pixels
     bool:mapped; bool:covered; bool:minimized; bool:active; int64:states; bool:framed;
     bool:waits; int64:due;                      // a picture was given and hasn't been seen: until the screen's next turn, or this moment
@@ -156,7 +156,7 @@ fixed int64:FIRST_WAIT = 5000000000i64;
 fixed int64:FRAME_NS = 16666667i64;
 
 func:no_x_window = XWindow() pure never fails {
-    pass XWindow{ there: false, popup: false, id: 0i64, pixmap: 0i64, pixmap_w: 0i64, pixmap_h: 0i64, counter: 0i64, events: 0i64, width: 1i64, height: 1i64, root_x: 0i64, root_y: 0i64, mapped: false, covered: false, minimized: false, active: false, states: 0i64, framed: false,
+    pass XWindow{ there: false, popup: false, parent: -1i64, id: 0i64, pixmap: 0i64, pixmap_w: 0i64, pixmap_h: 0i64, counter: 0i64, events: 0i64, width: 1i64, height: 1i64, root_x: 0i64, root_y: 0i64, mapped: false, covered: false, minimized: false, active: false, states: 0i64, framed: false,
                   waits: false, due: -1i64, serial: 0i64, sync_low: 0i64, sync_high: 0i64, sync_asked: false, drawn: false, pointer: Pointer.Arrow, pointer_set: false };
 };
 func:empty_x = X11Host(int32:socket) never fails {
@@ -183,7 +183,7 @@ func:new_id = int64(X11Host->:h) never fails {
 };
 func:x_window_of = int64(X11Host->:h, int64:id) never fails { int64:i = 0i64; while (i < h.windows.count) decreases (h.windows.count - i) { if (h.windows[i].there && (h.windows[i].id == id)) { pass i; } i = i + 1i64; } pass -1i64; };
 func:x_ok = bool(X11Host->:h, int64:w) never fails { if ((w < 0i64) || (w >= h.windows.count)) { pass false; } pass h.windows[w].there; };
-func:x_logical = int64(X11Host->:h, int64:pixels) never fails { pass ((pixels * 120i64) + (h.scale_120 / 2i64)) / h.scale_120; };
+func:x_logical = int64(X11Host->:h, int64:pixels) never fails { int64:v = (pixels * 120i64) + (h.scale_120 / 2i64); pass is (v < 0i64) : 0i64 - (((h.scale_120 - 1i64) - v) / h.scale_120) : v / h.scale_120; };
 func:x_states = int64(XWindow:w) pure never fails {
     pass w.states | (is (w.active) : WINDOW_ACTIVE : 0i64) | (is (w.covered || w.minimized || !w.mapped) : WINDOW_ASLEEP : 0i64) | (is (w.framed || w.popup) : 0i64 : WINDOW_OWN_FRAME) | WINDOW_MAY_MINIMIZE | WINDOW_MAY_MAXIMIZE;
 };
@@ -193,6 +193,8 @@ func:x_tell = NIL(X11Host->:h, int64:i, HostEvents->:out) never fails {
     e.b = raw sane_size(raw x_logical(h, h.windows[i].height));
     e.c = h.scale_120;
     e.d = raw x_states(h.windows[i]);
+    int64:o = h.windows[i].parent;
+    if (raw x_ok(h, o)) { e.x = raw x_logical(h, h.windows[i].root_x - h.windows[o].root_x); e.y = raw x_logical(h, h.windows[i].root_y - h.windows[o].root_y); }
     drop put_host(out, e, h.part[0i64...0i64]);
     pass NIL;
 };
@@ -1431,6 +1433,7 @@ impl:X11Host:Host = {
         int64:height = raw sane_size(raw scaled(w.height, self.scale_120));
         PopupPlace:p = raw popup_place(screen, at, width, height, w.beside);
         int64:i = raw x_create(self, p.x, p.y, width, height, true);
+        self.windows[i].parent = parent;
         drop one_number(@self.wire, self.windows[i].id, WM_TRANSIENT_FOR, WINDOW, o.id);
         drop x1(@self.wire, 8i64, 0i64, self.windows[i].id);
         if (w.grabs) {

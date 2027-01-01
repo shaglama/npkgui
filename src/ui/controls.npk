@@ -258,6 +258,7 @@ pub func:slider = bool(Ui->:ui, string:name, int64->:value, int64:least, int64:m
     if (raw key_pressed(ui, key, KEY_PAGE_UP, 0i64)) { <-value = (<-value) + (10i64 * by); }
     if (raw key_pressed(ui, key, KEY_HOME, 0i64)) { <-value = least; }
     if (raw key_pressed(ui, key, KEY_END, 0i64)) { <-value = most; }
+    if ((ui.asked.key == key) && (ui.asked.deed == AccessDeed.SetNumber)) { <-value = ui.asked.number; }
     if ((<-value) < least) { <-value = least; }
     if ((<-value) > most) { <-value = most; }
     Theme:t = ui.theme;

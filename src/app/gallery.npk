@@ -69,6 +69,7 @@ func:turn_entry = NIL(Shelf->:s, int64:e) never fails {
 };
 impl:Gallery:Program = {
     func:view = NIL(Gallery->:self, Ui->:ui) never fails {
+        if (ui.window == 1i64) { drop second_window(self, ui); pass NIL; }
         drop title_bar(ui, "npkgui gallery", raw frame_of(ui));
         drop menu_bar(ui);
             if (raw open_menu(ui, "File")) {
@@ -87,6 +88,8 @@ impl:Gallery:Program = {
             if (raw open_menu(ui, "View")) {
                 discard(raw menu_check(ui, "Wrap long lines", "Alt+Z", @self.wrap));
                 discard(raw menu_check(ui, "Check spelling", "", @self.spell));
+                drop menu_line(ui);
+                if (raw menu_item(ui, "window", "Another window", "")) { drop open_window(ui, 1i64, "Another window", 360i64, 220i64); }
                 drop close_menu(ui);
             }
             if (raw open_menu(ui, "Help")) {
@@ -113,6 +116,21 @@ impl:Gallery:Program = {
         drop show_notes(ui);
         pass NIL;
     };
+};
+// The same program in another window: what is pressed here counts there
+func:second_window = NIL(Gallery->:self, Ui->:ui) never fails {
+    drop title_bar(ui, "Another window", raw frame_of(ui));
+    if (raw shortcut(ui, "Ctrl+Q")) { drop wish(ui, WishKind.Close, string_bytes(""), 0i64); }
+    discard(raw scroll_area(ui, 16i64, 20i64));
+        drop label(ui, `Pressed &{self.pressed} times`);
+        drop row(ui, 10i64);
+            if (raw main_button(ui, "Press")) { self.pressed = self.pressed + 1i64; }
+            if (raw button(ui, "Close")) { drop wish(ui, WishKind.Close, string_bytes(""), 0i64); }
+        drop close_box(ui);
+        discard(raw text_field(ui, "Name", "Your name", @self.name));
+    drop close_box(ui);
+    drop show_notes(ui);
+    pass NIL;
 };
 func:pages = NIL(Gallery->:self, Ui->:ui) never fails {
     Look:l = raw look(raw column_style(2i64));

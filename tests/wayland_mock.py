@@ -24,7 +24,7 @@ MADE_BY_US = {"wl_data_offer", "zwp_primary_selection_offer_v1"}
 
 class Surface:
     def __init__(self, number):
-        self.number, self.role, self.shell = number, None, None
+        self.number, self.role, self.shell, self.gone = number, None, None, False
         self.buffer = None              # what is shown
         self.next = {}                  # what the next commit changes
         self.frames = []                # callbacks that wait
@@ -317,7 +317,7 @@ class Mock:
         elif kind == "wp_viewporter" and name == "get_viewport":
             self.surfaces[v[1]].viewport = v[0]
         elif kind == "wp_viewport" and name == "set_destination":
-            next(s for s in self.surfaces.values() if getattr(s, "viewport", None) == target).next["destination"] = tuple(v)
+            next(s for s in self.surfaces.values() if getattr(s, "viewport", None) == target and not s.gone).next["destination"] = tuple(v)
         elif kind == "wp_fractional_scale_manager_v1" and name == "get_fractional_scale":
             self.surfaces[v[1]].fraction = v[0]
         elif kind == "zxdg_decoration_manager_v1" and name == "get_toplevel_decoration":
@@ -328,7 +328,7 @@ class Mock:
             self.on_surface(self.surfaces[target], name, v)
 
     def of_shell(self, shell):
-        return next(s for s in self.surfaces.values() if s.shell == shell)
+        return next(s for s in self.surfaces.values() if s.shell == shell and not s.gone)          # numbers are used again
 
     def on_surface(self, s, name, v):
         if name == "attach":

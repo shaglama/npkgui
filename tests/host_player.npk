@@ -193,7 +193,7 @@ async func:play<H: Host> = NIL(H->:h) {
                     int64:i = raw number_of(l, 1i64);
                     if (i < windows.count) {
                         if (raw word_is(l, 0i64, "close")) { relay (await close_surface(@r, windows[i].surface)); windows[i].there = false; drop h.close_window(i); }
-                        else if (raw word_is(l, 0i64, "wish")) { List<uint8>:t = raw plain_from(l, 4i64); drop h.do_wish(i, UiWish{ kind: raw wish_named(l, 2i64), from: 0i64, to: 0i64, n: raw number_of(l, 3i64) }, t[0i64...t.count], now, @q); }
+                        else if (raw word_is(l, 0i64, "wish")) { List<uint8>:t = raw plain_from(l, 4i64); drop h.do_wish(i, UiWish{ kind: raw wish_named(l, 2i64), from: 0i64, to: 0i64, n: raw number_of(l, 3i64), a: 0i64, b: 0i64 }, t[0i64...t.count], now, @q); }
                         else if (raw word_is(l, 0i64, "pointer")) { drop h.set_pointer(i, raw pointer_numbered(raw number_of(l, 2i64))); }
                         else if (raw word_is(l, 0i64, "typing")) {
                             List<uint8>:t = raw plain_from(l, 11i64);

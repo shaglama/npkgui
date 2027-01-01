@@ -1,0 +1,107 @@
+mod:access_changes;
+
+// What a screen reader has to hear after a view: only what is different. Everything in the window is known by its key as long as it is there, and a tree that was told once is brought up to date by what has changed, what has moved and what is gone.
+use "../system/hash_index.npk".*;
+use "../system/os_files.npk".{add_all};
+use "./events.npk".*;
+use "./ui.npk".*;
+use "./access_tree.npk".*;
+
+pub fixed int64:ACCESS_FOCUSED = 1048576i64;    // beside the STATE_ bits
+pub fixed int64:ACCESS_CAN_FOCUS = 2097152i64;
+pub fixed int64:ACCESS_CAN_PRESS = 4194304i64;
+pub fixed int64:ACCESS_OFF = 8388608i64;
+#[derive(Copy)]
+pub struct:AccessFacts = {
+    int64:key; int64:parent;                    // the key of what it is in, or 0
+    int64:children_from; int64:children_to;     // the keys of what is in it, in their order, in `children` of the update
+    Role:role; int64:state;
+    int64:x; int64:y; int64:width; int64:height;            // logical pixels in the window
+    int64:name_from; int64:name_to; int64:value_from; int64:value_to;       // of the update's `text`
+    int64:number; int64:least; int64:most; int64:level; int64:place_in; int64:of_all;
+};
+#[derive(Copy)]
+pub struct:AccessMove = { int64:key; int64:x; int64:y; int64:width; int64:height; };
+pub struct:AccessUpdate = { List<AccessFacts>:nodes; List<int64>:children; List<AccessMove>:moved; List<int64>:gone; int64:focus; bool:refocused; List<uint8>:text; };       // in `nodes` whatever is in something comes after it
+#[derive(Copy)]
+struct:AccessKnown = { int64:key; int64:what; int64:spot; int64:seen; };                 // two hashes, and in which update it was seen last
+pub struct:AccessPast = { List<AccessKnown>:known; HashIndex:index; int64:updates; int64:focus; };
+pub func:access_past = AccessPast() never fails { pass AccessPast{ known: raw list_init::<AccessKnown>(64i64), index: raw hash_index(), updates: 0i64, focus: 0i64 }; };
+pub func:access_update = AccessUpdate() never fails { pass AccessUpdate{ nodes: raw list_init::<AccessFacts>(16i64), children: raw list_init::<int64>(32i64), moved: raw list_init::<AccessMove>(16i64), gone: raw list_init::<int64>(8i64), focus: 0i64, refocused: false, text: raw list_init::<uint8>(256i64) }; };
+func:known_at = int64(AccessPast->:p, int64:key) never fails {
+    Found:f = raw find_next(@p.index, key, -1i64);
+    int64:turns = p.known.count + 4096i64;
+    while ((f.value >= 0i64) && (turns > 0i64)) decreases turns { turns = turns - 1i64; if (p.known[f.value].key == key) { pass f.value; } f = raw find_next(@p.index, key, f.at); if (f.at < 0i64) { break; } }
+    pass -1i64;
+};
+// Brings `out` what is different since the last time. A screen reader that has just come gets everything with an `access_past` that is new
+pub func:access_changes = NIL(Ui->:ui, AccessPast->:past, AccessUpdate->:out) never fails {
+    drop list_clear(@out.nodes);
+    drop list_clear(@out.children);
+    drop list_clear(@out.moved);
+    drop list_clear(@out.gone);
+    drop list_clear(@out.text);
+    past.updates = past.updates + 1i64;
+    List<AccessNode>:t = raw access_tree(ui);
+    // For each a hash of who is in it, the first of them, and the next one beside it. From the end, so that the first is the last to be noted
+    List<int64>:inside = raw list_init::<int64>(t.count + 1i64);
+    List<int64>:first = raw list_init::<int64>(t.count + 1i64);
+    List<int64>:beside = raw list_init::<int64>(t.count + 1i64);
+    int64:c = 0i64;
+    while (c < t.count) decreases (t.count - c) { drop list_push(@inside, HASH_START); drop list_push(@first, -1i64); drop list_push(@beside, -1i64); c = c + 1i64; }
+    while (c > 0i64) decreases c { c = c - 1i64; int64:o = t[c].parent; if (o >= 0i64) { int64:h1 = raw mixed(inside[o], t[c].key); inside[o] = h1; beside[c] = first[o]; first[o] = c; } }
+    int64:i = 0i64;
+    while (i < t.count) decreases (t.count - i) {
+        AccessNode:a = t[i];
+        UiNode:n = ui.nodes[a.node];
+        int64:focused = is (ui.focus == n.key) : ACCESS_FOCUSED : 0i64;
+        AccessFacts:f = AccessFacts{ key: a.key, parent: is (a.parent >= 0i64) : t[is (a.parent >= 0i64) : a.parent : 0i64].key : 0i64, children_from: 0i64, children_to: 0i64, role: n.role,
+                                     state: n.state | focused | (is ((n.flags & FOCUSES) != 0i64) : ACCESS_CAN_FOCUS : 0i64) | (is ((n.flags & CLICKS) != 0i64) : ACCESS_CAN_PRESS : 0i64) | (is ((n.flags & OFF) != 0i64) : ACCESS_OFF : 0i64),
+                                     x: (n.x + 32i64) >> 6i64, y: (n.y + 32i64) >> 6i64, width: (n.width + 32i64) >> 6i64, height: (n.height + 32i64) >> 6i64, name_from: 0i64, name_to: 0i64, value_from: 0i64, value_to: 0i64,
+                                     number: n.number, least: n.least, most: n.most, level: n.level, place_in: n.place_in, of_all: n.of_all };
+        int64:h = raw mixed(raw mixed(raw hash_of(ui.words[n.name_from...n.name_to], HASH_START), 7i64), raw hash_of(ui.words[n.value_from...n.value_to], HASH_START));
+        h = raw mixed(raw mixed(raw mixed(h, f.parent), n.role =>! int64), raw mixed(inside[i], f.state));
+        h = raw mixed(raw mixed(raw mixed(h, f.number), raw mixed(f.least, f.most)), raw mixed(f.level, raw mixed(f.place_in, f.of_all)));
+        int64:s = raw mixed(raw mixed(f.x, f.y), raw mixed(f.width, f.height));
+        int64:k = raw known_at(past, a.key);
+        bool:other = k < 0i64;
+        if (!other) { other = (past.known[k].what != h) || (past.known[k].seen == 0i64); }
+        if (other) {
+            f.name_from = out.text.count;
+            drop add_all(@out.text, ui.words[n.name_from...n.name_to]);
+            f.name_to = out.text.count;
+            f.value_from = out.text.count;
+            drop add_all(@out.text, ui.words[n.value_from...n.value_to]);
+            f.value_to = out.text.count;
+            f.children_from = out.children.count;
+            int64:q = first[i];
+            while (q >= 0i64) decreases (t.count - q) { drop list_push(@out.children, t[q].key); q = beside[q]; }
+            f.children_to = out.children.count;
+            drop list_push(@out.nodes, f);
+        }
+        else if (past.known[k].spot != s) { drop list_push(@out.moved, AccessMove{ key: a.key, x: f.x, y: f.y, width: f.width, height: f.height }); }
+        AccessKnown:now = AccessKnown{ key: a.key, what: h, spot: s, seen: past.updates };
+        if (k >= 0i64) { past.known[k] = now; } else { drop list_push(@past.known, now); drop remember(@past.index, a.key, past.known.count - 1i64); }
+        i = i + 1i64;
+    }
+    // Whoever wasn't seen this time is gone. Their places are given up when there are many
+    int64:dead = 0i64;
+    i = 0i64;
+    while (i < past.known.count) decreases (past.known.count - i) {
+        AccessKnown:q = past.known[i];
+        if (q.seen != past.updates) { if (q.seen > 0i64) { drop list_push(@out.gone, q.key); past.known[i].seen = 0i64; } dead = dead + 1i64; }
+        i = i + 1i64;
+    }
+    if (dead > past.known.count / 2i64 + 64i64) {
+        List<AccessKnown>:kept = raw list_init::<AccessKnown>((past.known.count - dead) + 1i64);
+        HashIndex:fresh = raw hash_index();
+        i = 0i64;
+        while (i < past.known.count) decreases (past.known.count - i) { if (past.known[i].seen != 0i64) { drop list_push(@kept, past.known[i]); drop remember(@fresh, past.known[i].key, kept.count - 1i64); } i = i + 1i64; }
+        past.known = move(kept);
+        past.index = move(fresh);
+    }
+    out.focus = is ((raw node_of_key(ui, ui.focus)) >= 0i64) : ui.focus : 0i64;
+    out.refocused = out.focus != past.focus;
+    past.focus = out.focus;
+    pass NIL;
+};

@@ -64,7 +64,7 @@ func:paint_drawn = NIL(Ui->:ui, Scene->:s, UiNode->:n) never fails {
         Drawn:d = ui.drawn[i];
         BoxQ6:b = BoxQ6{ x0: n.x + d.box.x0, y0: n.y + d.box.y0, x1: n.x + d.box.x1, y1: n.y + d.box.y1 };
         pick (d.kind) {
-            (DrawnKind.Quad) { drop draw_quad(s, b, QuadStyle{ fill: raw plain(d.color), radii: raw all_corners(d.radius << 6i64), border: is (d.line == 0u32) : NO_EDGES : raw all_edges(64i64), border_color: d.line }); },
+            (DrawnKind.Quad) { drop draw_quad(s, b, QuadStyle{ fill: raw plain(d.color), radii: raw rounded(ui, b, d.radius << 6i64), border: is (d.line == 0u32) : NO_EDGES : raw all_edges(64i64), border_color: d.line }); },
             (DrawnKind.Text) {
                 TextPaint:how = raw text_paint();
                 how.color = d.color;
@@ -82,13 +82,25 @@ func:paint_drawn = NIL(Ui->:ui, Scene->:s, UiNode->:n) never fails {
     }
     pass NIL;
 };
+// The corners of a box. Those that are corners of the window are as round as that is: this way nothing has to be cut by it, and every text stays on what it is written on
+func:rounded = Corners(Ui->:ui, BoxQ6:b, int64:r) never fails {
+    Corners:c = raw all_corners(r);
+    if (ui.round <= r) { pass c; }
+    bool:left = b.x0 <= 0i64;
+    bool:right = b.x1 >= ui.width;
+    if (b.y0 <= 0i64) { if (left) { c.top_left = ui.round; } if (right) { c.top_right = ui.round; } }
+    if (b.y1 >= ui.height) { if (left) { c.bottom_left = ui.round; } if (right) { c.bottom_right = ui.round; } }
+    pass c;
+};
+// How round what is in a box is cut. A text never comes near the corners of its field
+func:cut_round = int64(UiNode->:n, int64:edge) never fails { pass is (((n.flags & TAKES_TEXT) != 0i64) || ((n.radius << 6i64) <= edge)) : 0i64 : (n.radius << 6i64) - edge; };
 func:paint_node = NIL(Ui->:ui, Scene->:s, int64:i) never fails {
     UiNode:n = ui.nodes[i];
     BoxQ6:b = raw box_of(@n);
     drop paint_raise(s, b, n.radius, n.raise, ui.theme.shadow);
     Sides:edge = ui.tree.nodes[i].style.border;
     if ((n.back != 0u32) || (n.line != 0u32)) {
-        drop draw_quad(s, b, QuadStyle{ fill: raw plain(n.back), radii: is (n.radius == 0i64) : SQUARE : raw all_corners(n.radius << 6i64), border: is (n.line == 0u32) : NO_EDGES : Edges{ top: edge.top, right: edge.right, bottom: edge.bottom, left: edge.left }, border_color: n.line });
+        drop draw_quad(s, b, QuadStyle{ fill: raw plain(n.back), radii: raw rounded(ui, b, n.radius << 6i64), border: is (n.line == 0u32) : NO_EDGES : Edges{ top: edge.top, right: edge.right, bottom: edge.bottom, left: edge.left }, border_color: n.line });
     }
     Sides:pad = ui.tree.nodes[i].style.padding;
     BoxQ6:inner = BoxQ6{ x0: b.x0 + edge.left + pad.left, y0: b.y0 + edge.top + pad.top, x1: b.x1 - edge.right - pad.right, y1: b.y1 - edge.bottom - pad.bottom };
@@ -101,7 +113,7 @@ func:paint_node = NIL(Ui->:ui, Scene->:s, int64:i) never fails {
     if (n.picture >= 0i64) { drop paint_picture(raw icons_of(ui), s, n.picture_kind, n.picture, inner, raw text_color(ui, @n), n.radius, (n.flags & OFF) != 0i64); }
     if (n.ops > 0i64) {
         bool:cut = (n.flags & CUTS) != 0i64;
-        if (cut) { drop open_clip(s, BoxQ6{ x0: b.x0 + edge.left, y0: b.y0 + edge.top, x1: b.x1 - edge.right, y1: b.y1 - edge.bottom }, raw all_corners(is ((n.radius << 6i64) > edge.left) : (n.radius << 6i64) - edge.left : 0i64)); }
+        if (cut) { drop open_clip(s, BoxQ6{ x0: b.x0 + edge.left, y0: b.y0 + edge.top, x1: b.x1 - edge.right, y1: b.y1 - edge.bottom }, raw all_corners(raw cut_round(@n, edge.left))); }
         drop paint_drawn(ui, s, @n);
         if (cut) { drop close_clip(s); }
     }
@@ -157,7 +169,7 @@ pub func:paint_layer = NIL(Ui->:ui, Scene->:s, int64:layer) never fails {
         if (!(raw is_empty(raw common(n.seen, raw grown(b, 320i64 + (n.raise * 1536i64)))))) { drop paint_node(ui, s, at); }
         if (cuts_it) {
             Sides:e = ui.tree.nodes[at].style.border;
-            drop open_clip(s, BoxQ6{ x0: b.x0 + e.left, y0: b.y0 + e.top, x1: b.x1 - e.right, y1: b.y1 - e.bottom }, raw all_corners((is ((n.radius << 6i64) > e.left) : (n.radius << 6i64) - e.left : 0i64)));
+            drop open_clip(s, BoxQ6{ x0: b.x0 + e.left, y0: b.y0 + e.top, x1: b.x1 - e.right, y1: b.y1 - e.bottom }, raw all_corners(raw cut_round(@n, e.left)));
             drop list_push(@cuts, at);
         }
         else { drop paint_ring(ui, s, @n); }
@@ -187,9 +199,10 @@ pub func:paint_framed = NIL(Ui->:ui, Scene->:s, int64:width, int64:height, int64
     BoxQ6:all = BoxQ6{ x0: 0i64, y0: 0i64, x1: ui.width, y1: ui.height };
     Corners:r = raw all_corners(ROUND);
     drop draw_shadow(s, all, ShadowStyle{ radii: r, dx: 0i64, dy: 128i64, spread: 0i64, sigma: 448i64, color: raw see_through(4278190080u32, is (ui.active) : 120i64 : 70i64), inset: false });
-    drop open_clip(s, all, r);
-    drop draw_quad(s, all, raw filled(ui.theme.page));
+    drop open_clip(s, all, SQUARE);
+    ui.round = ROUND;
     drop paint_layers(ui, s);
+    ui.round = 0i64;
     drop close_clip(s);
     // A line that is there also where the shadow isn't seen, on something dark
     QuadStyle:q = raw filled(0u32);
@@ -202,9 +215,19 @@ pub func:paint_framed = NIL(Ui->:ui, Scene->:s, int64:width, int64:height, int64
 func:paint_layers = NIL(Ui->:ui, Scene->:s) never fails {
     int64:l = 0i64;
     while (l < ui.layers.count) decreases (ui.layers.count - l) {
-        if (ui.layers[l].modal) { drop draw_quad(s, BoxQ6{ x0: 0i64, y0: 0i64, x1: ui.width, y1: ui.height }, raw filled(ui.theme.shade)); }
+        if (ui.layers[l].pop >= 0i64) { l = l + 1i64; continue; }
+        if (ui.layers[l].modal) { BoxQ6:all = BoxQ6{ x0: 0i64, y0: 0i64, x1: ui.width, y1: ui.height }; QuadStyle:q = raw filled(ui.theme.shade); q.radii = raw rounded(ui, all, 0i64); drop draw_quad(s, all, q); }
         drop paint_layer(ui, s, l);
         l = l + 1i64;
     }
+    pass NIL;
+};
+// A layer with a surface of its own, `width` and `height` in pixels of the screen. `paper` is what is behind its corners
+pub func:paint_pop = NIL(Ui->:ui, Scene->:s, int64:pop, int64:width, int64:height, uint32:paper) never fails {
+    drop begin_scene(s, width, height, ui.scale_120, paper);
+    BoxQ6:b = ui.pops[pop].spot;
+    discard(raw set_origin(s, PointQ6{ x: 0i64 - b.x0, y: 0i64 - b.y0 }));
+    int64:l = 0i64;
+    while (l < ui.layers.count) decreases (ui.layers.count - l) { if (ui.layers[l].pop == pop) { drop paint_layer(ui, s, l); } l = l + 1i64; }
     pass NIL;
 };

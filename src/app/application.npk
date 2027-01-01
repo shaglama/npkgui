@@ -31,8 +31,13 @@ pub struct:AppDesc = {
 pub func:app_desc = AppDesc(string:title, string:name) never fails {
     pass AppDesc{ title: string_concat(title, ""), name: string_concat(name, ""), width: 1000i64, height: 700i64, least_w: 320i64, least_h: 200i64, full: false, framed: false, driver: "", waker: -1i64, fonts: FontPolicy.Everything, scheme: Scheme.System };
 };
+// A menu that is a surface beside its window
+struct:AppPop = { int64:key; int64:host; SurfaceId:surface; Scene:scene; bool:opened; bool:may_draw; bool:late; bool:dirty; int64:width; int64:height; int64:over_x; int64:over_y; };         // logical; the last: where in the window the one begins that it came out of
+#[derive(Copy)]
+struct:AskedWindow = { int64:number; int64:width; int64:height; int64:from; int64:to; };
+pub struct:Asked = { List<AskedWindow>:list; List<uint8>:titles; };         // windows that the program wants to have
 struct:AppWindow = {
-    Ui:ui; UiEvents:events; Scene:scene;
+    Ui:ui; UiEvents:events; Scene:scene; List<AppPop>:pops; bool:unfocused;            // `unfocused`: nobody has the keyboard, but for a menu of ours perhaps
     int64:host; SurfaceId:surface; bool:open; bool:opened;                  // its number at the host; `opened`: it has a size
     bool:dirty; bool:may_draw; bool:asleep; bool:late; bool:lost_picture;                     // `late`: there was no free picture to draw into
     int64:width; int64:height;                  // logical
@@ -47,8 +52,9 @@ fixed int64:BLINK_HALF = 530000000i64;
 fixed int64:BLINK_LASTS = 10000000000i64;
 
 func:app_window = AppWindow(UiTools:tools, Theme:theme, int64:host, int64:number) never fails {
-    AppWindow:w = AppWindow{ ui: raw new_ui(tools, theme), events: raw ui_events(), scene: raw new_scene(), host: host, surface: NO_SURFACE, open: true, opened: false, dirty: true, may_draw: false, asleep: false, late: false, lost_picture: false, width: 0i64, height: 0i64, not_before: 0i64, shut: false, screen: false, turning: false, paused: false, turned_by: 0i64, pixels_w: 0i64, pixels_h: 0i64 };
+    AppWindow:w = AppWindow{ ui: raw new_ui(tools, theme), events: raw ui_events(), scene: raw new_scene(), pops: raw list_init::<AppPop>(2i64), unfocused: false, host: host, surface: NO_SURFACE, open: true, opened: false, dirty: true, may_draw: false, asleep: false, late: false, lost_picture: false, width: 0i64, height: 0i64, not_before: 0i64, shut: false, screen: false, turning: false, paused: false, turned_by: 0i64, pixels_w: 0i64, pixels_h: 0i64 };
     w.ui.window = number;
+    w.ui.can_pop = true;
     w.ui.now = mono_now();
     pass move(w);
 };
@@ -60,11 +66,12 @@ func:next_blink = int64(Ui->:ui, int64:now) never fails {
     pass ui.caret_since + ((((now - ui.caret_since) / BLINK_HALF) + 1i64) * BLINK_HALF);
 };
 // What the window would like, one after the other
-func:do_wishes<H: Host> = NIL(H->:h, AppWindow->:w, int64:now, HostEvents->:out) never fails {
+func:do_wishes<H: Host> = NIL(H->:h, AppWindow->:w, int64:now, HostEvents->:out, Asked->:more) never fails {
     int64:i = 0i64;
     while (i < w.ui.wishes.count) decreases (w.ui.wishes.count - i) {
         UiWish:q = w.ui.wishes[i];
         if (q.kind == WishKind.Close) { w.shut = true; }
+        if (q.kind == WishKind.NewWindow) { int64:from = more.titles.count; drop add_all(@more.titles, w.ui.wish_bytes[q.from...q.to]); drop list_push(@more.list, AskedWindow{ number: q.n, width: q.a, height: q.b, from: from, to: more.titles.count }); }
         drop h.do_wish(w.host, q, w.ui.wish_bytes[q.from...q.to], now, out);
         i = i + 1i64;
     }
@@ -96,7 +103,7 @@ func:took = NIL(AppWindow->:w, HostEvent:e, HostEvents->:from) never fails {
     pass NIL;
 };
 // Everything that waits in a window's queue. The edges of a window that draws its own frame belong to the desktop
-func:take_all<P: Program, H: Host> = int64(P->:p, H->:h, AppWindow->:w, int64:now, HostEvents->:out) never fails {
+func:take_all<P: Program, H: Host> = int64(P->:p, H->:h, AppWindow->:w, int64:now, HostEvents->:out, Asked->:more) never fails {
     int64:views = 0i64;
     int64:most = w.events.list.count;
     while ((most > 0i64) && (raw has_events(@w.events))) decreases most {
@@ -108,18 +115,18 @@ func:take_all<P: Program, H: Host> = int64(P->:p, H->:h, AppWindow->:w, int64:no
             w.ui.pointer_y = e.y;
             w.ui.pointer_in = true;
             int64:edge = raw edge_under(@w.ui);
-            if (edge != 0i64) { drop h.do_wish(w.host, UiWish{ kind: WishKind.Resize, from: 0i64, to: 0i64, n: edge }, w.ui.wish_bytes[0i64...0i64], now, out); continue; }
+            if (edge != 0i64) { drop h.do_wish(w.host, UiWish{ kind: WishKind.Resize, from: 0i64, to: 0i64, n: edge, a: 0i64, b: 0i64 }, w.ui.wish_bytes[0i64...0i64], now, out); continue; }
         }
         views = views + (raw take_one(p, raw apart(@w.ui), @w.events, e));
         w.dirty = true;
         if ((e.kind == UiEventKind.CloseAsked) && !w.ui.stays) { w.shut = true; }
-        drop do_wishes(h, w, now, out);
+        drop do_wishes(h, w, now, out, more);
     }
     pass views;
 };
 // One step of a program with its windows: what has come, what it is time for, and a picture where one is due. The answer is when there is something to do next, in ns, or -1
-pub struct:Running = { List<AppWindow>:windows; HostEvents:news; int64:frames; int64:views; bool:lost; int64:next; bool:ended; List<PictureId>:pointers; };
-pub func:running = Running() never fails { pass Running{ windows: raw list_init::<AppWindow>(2i64), news: raw host_events(), frames: 0i64, views: 0i64, lost: false, next: -1i64, ended: false, pointers: raw list_init::<PictureId>(10i64) }; };
+pub struct:Running = { List<AppWindow>:windows; HostEvents:news; int64:frames; int64:views; bool:lost; int64:next; bool:ended; List<PictureId>:pointers; Asked:asked; string:name; bool:framed; };
+pub func:running = Running() never fails { pass Running{ windows: raw list_init::<AppWindow>(2i64), news: raw host_events(), frames: 0i64, views: 0i64, lost: false, next: -1i64, ended: false, pointers: raw list_init::<PictureId>(10i64), asked: Asked{ list: raw list_init::<AskedWindow>(2i64), titles: raw list_init::<uint8>(64i64) }, name: "", framed: false }; };
 pub async func:run_step<P: Program, H: Host> = int64(P->:p, H->:h, SceneRenderer->:r, Running->:u, int64:now, bool:gpu) {
     drop h.take_in(now, @u.news);
     int64:turns = 1000i64;
@@ -129,14 +136,30 @@ pub async func:run_step<P: Program, H: Host> = int64(P->:p, H->:h, SceneRenderer
             HostEvent:e = raw take_host(@u.news);
             if (e.kind == HostEventKind.Lost) { u.lost = true; u.ended = true; }
             int64:i = raw window_at(@u.windows, e.window);
-            if (i < 0i64) { continue; }
+            if (i < 0i64) {
+                // One of a window's menus
+                int64:j = 0i64;
+                while (j < u.windows.count) decreases (u.windows.count - j) {
+                    int64:k = raw pop_at(@u.windows[j], e.window);
+                    if (k >= 0i64) {
+                        if (e.kind == HostEventKind.Released) { FrameBuffer:b = NO_BUFFER; b.kind = is (e.c == 1i64) : BufferKind.Handed : BufferKind.Shared; b.slot = e.a; b.turn = e.b; drop surface_released(r, u.windows[j].pops[k].surface, b); }
+                        drop took_pop(@u.windows[j], k, e, @u.news);
+                        break;
+                    }
+                    j = j + 1i64;
+                }
+                continue;
+            }
+            if (((e.kind == HostEventKind.Input) && (e.e.kind == UiEventKind.FocusOut)) && (u.windows[i].pops.count > 0i64)) { u.windows[i].unfocused = true; continue; }
+            if ((e.kind == HostEventKind.Input) && (e.e.kind == UiEventKind.FocusIn)) { u.windows[i].unfocused = false; }
             if (e.kind == HostEventKind.Released) { FrameBuffer:b = NO_BUFFER; b.kind = is (e.c == 1i64) : BufferKind.Handed : BufferKind.Shared; b.slot = e.a; b.turn = e.b; drop surface_released(r, u.windows[i].surface, b); u.windows[i].late = false; }
             drop took(@u.windows[i], e, @u.news);
         }
         int64:i = 0i64;
-        while (i < u.windows.count) decreases (u.windows.count - i) { if (u.windows[i].open && u.windows[i].opened) { u.views = u.views + (raw take_all(p, h, @u.windows[i], now, @u.news)); } i = i + 1i64; }
+        while (i < u.windows.count) decreases (u.windows.count - i) { if (u.windows[i].open && u.windows[i].opened) { u.views = u.views + (raw take_all(p, h, @u.windows[i], now, @u.news, @u.asked)); } i = i + 1i64; }
         if (!(raw has_host(@u.news))) { break; }
     }
+    drop open_asked(h, u);
     int64:next = raw h.next_moment();
     int64:i = 0i64;
     while (i < u.windows.count) decreases (u.windows.count - i) {
@@ -150,16 +173,160 @@ pub async func:run_step<P: Program, H: Host> = int64(P->:p, H->:h, SceneRenderer
             if ((u.windows[i].turning || u.windows[i].late) && (now >= u.windows[i].turned_by)) { u.windows[i].turning = false; u.windows[i].late = false; }
         }
         if (u.windows[i].shut && u.windows[i].open) {
+            int64:k = u.windows[i].pops.count;
+            while (k > 0i64) decreases k { k = k - 1i64; relay (await end_pop(h, r, u, i, k)); }
             relay (await close_surface(r, u.windows[i].surface));
             drop h.close_window(u.windows[i].host);
             u.windows[i].open = false;
         }
-        if (u.windows[i].open && u.windows[i].opened) { relay (await draw_due(p, h, r, u, i, now, gpu)); int64:t = raw next_of(@u.windows[i], now); if ((t >= 0i64) && ((next < 0i64) || (t < next))) { next = t; } }
+        if (u.windows[i].open && u.windows[i].opened) { relay (await draw_due(p, h, r, u, i, now, gpu)); relay (await tend_pops(h, r, u, i, now, gpu)); int64:t = raw next_of(@u.windows[i], now); if ((t >= 0i64) && ((next < 0i64) || (t < next))) { next = t; } }
         i = i + 1i64;
     }
     if ((raw windows_open(@u.windows)) == 0i64) { u.ended = true; }
     drop h.write_out();
     pass next;
+};
+// --- More windows
+func:open_asked<H: Host> = NIL(H->:h, Running->:u) never fails {
+    int64:k = 0i64;
+    while (k < u.asked.list.count) decreases (u.asked.list.count - k) {
+        AskedWindow:a = u.asked.list[k];
+        k = k + 1i64;
+        int64:i = 0i64;
+        int64:free = -1i64;
+        bool:there = false;
+        while (i < u.windows.count) decreases (u.windows.count - i) {
+            if (!u.windows[i].open) { free = i; }
+            else if (u.windows[i].ui.window == a.number) { there = true; drop h.do_wish(u.windows[i].host, UiWish{ kind: WishKind.Raise, from: 0i64, to: 0i64, n: 0i64, a: 0i64, b: 0i64 }, u.asked.titles[0i64...0i64], mono_now(), @u.news); }
+            i = i + 1i64;
+        }
+        if (there || (u.windows.count == 0i64)) { continue; }
+        fixed uint8[]:title = u.asked.titles[a.from...a.to];
+        WindowWish:w = WindowWish{ title: string_concat(string_from_bytes(title.ptr, title.len), ""), name: string_concat(u.name, ""), width: a.width, height: a.height, least_w: 120i64, least_h: 80i64, full: false, framed: u.framed };
+        int64:host = raw h.open_window(@w);
+        if (host < 0i64) { continue; }
+        AppWindow:n = raw app_window(u.windows[0i64].ui.tools, u.windows[0i64].ui.theme, host, a.number);
+        if (free >= 0i64) { u.windows[free] = move(n); } else { drop list_push(@u.windows, move(n)); }
+    }
+    drop list_clear(@u.asked.list);
+    drop list_clear(@u.asked.titles);
+    pass NIL;
+};
+
+// --- Menus that are surfaces
+func:pop_at = int64(AppWindow->:w, int64:host) never fails { int64:k = 0i64; while (k < w.pops.count) decreases (w.pops.count - k) { if (w.pops[k].host == host) { pass k; } k = k + 1i64; } pass -1i64; };
+func:pop_keyed = int64(AppWindow->:w, int64:key) never fails { int64:k = 0i64; while (k < w.pops.count) decreases (w.pops.count - k) { if (w.pops[k].key == key) { pass k; } k = k + 1i64; } pass -1i64; };
+func:spot_of_pop = BoxQ6(AppWindow->:w, int64:key) never fails { int64:k = 0i64; while (k < w.ui.pops.count) decreases (w.ui.pops.count - k) { if (w.ui.pops[k].key == key) { pass w.ui.pops[k].spot; } k = k + 1i64; } pass BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }; };
+func:took_pop = NIL(AppWindow->:w, int64:k, HostEvent:e, HostEvents->:from) never fails {
+    pick (e.kind) {
+        (HostEventKind.Resized) {
+            w.pops[k].width = e.a;
+            w.pops[k].height = e.b;
+            int64:x = (w.pops[k].over_x + e.x) << 6i64;
+            int64:y = (w.pops[k].over_y + e.y) << 6i64;
+            drop place_pop(@w.ui, w.pops[k].key, BoxQ6{ x0: x, y0: y, x1: x + (e.a << 6i64), y1: y + (e.b << 6i64) });
+            w.pops[k].opened = true;
+            w.dirty = true;
+        },
+        (HostEventKind.MayDraw) { w.pops[k].may_draw = true; },
+        (HostEventKind.Released) { w.pops[k].late = false; },
+        (HostEventKind.DrawAll) { w.pops[k].dirty = true; },
+        (HostEventKind.CloseAsked) { drop shut_layer(@w.ui, w.pops[k].key); w.dirty = true; },
+        (HostEventKind.Input) {
+            // The keyboard only goes round in the family
+            if (e.e.kind == UiEventKind.FocusIn) { w.unfocused = false; pass NIL; }
+            if (e.e.kind == UiEventKind.FocusOut) { w.unfocused = true; pass NIL; }
+            UiEvent:u = e.e;
+            BoxQ6:b = raw spot_of_pop(w, w.pops[k].key);
+            u.x = u.x + b.x0;
+            u.y = u.y + b.y0;
+            drop put_event(@w.events, u, from.bytes[e.from...e.to]);
+        },
+        (*) { }
+    }
+    pass NIL;
+};
+async func:end_pop<H: Host> = NIL(H->:h, SceneRenderer->:r, Running->:u, int64:i, int64:k) {
+    relay (await close_surface(r, u.windows[i].pops[k].surface));
+    drop h.close_window(u.windows[i].pops[k].host);
+    u.windows[i].pops[k].surface = NO_SURFACE;
+    u.windows[i].pops[k].host = -2i64;
+    u.windows[i].pops[k].key = 0i64;
+    while (u.windows[i].pops.count > 0i64) decreases u.windows[i].pops.count { if (u.windows[i].pops[u.windows[i].pops.count - 1i64].key != 0i64) { break; } drop list_truncate(@u.windows[i].pops, u.windows[i].pops.count - 1i64); }
+    pass NIL;
+};
+// Opens those that the last view has asked for, closes the others, and draws what is different
+async func:tend_pops<H: Host> = NIL(H->:h, SceneRenderer->:r, Running->:u, int64:i, int64:now, bool:gpu) {
+    // The last one that was opened goes first: the window system wants it so
+    int64:k = u.windows[i].pops.count;
+    while (k > 0i64) decreases k {
+        k = k - 1i64;
+        if (k >= u.windows[i].pops.count) { continue; }
+        bool:there = false;
+        int64:j = 0i64;
+        while (j < u.windows[i].ui.pops.count) decreases (u.windows[i].ui.pops.count - j) { if (u.windows[i].ui.pops[j].key == u.windows[i].pops[k].key) { there = true; } j = j + 1i64; }
+        if (!there && (u.windows[i].pops[k].key != 0i64)) { relay (await end_pop(h, r, u, i, k)); }
+    }
+    if ((u.windows[i].pops.count == 0i64) && u.windows[i].unfocused) { u.windows[i].unfocused = false; UiEvent:e = raw ui_event(UiEventKind.FocusOut); e.time_ns = now; drop put_event(@u.windows[i].events, e, string_bytes("")); u.windows[i].dirty = true; }
+    k = 0i64;
+    while (k < u.windows[i].ui.pops.count) decreases (u.windows[i].ui.pops.count - k) {
+        UiPop:p = u.windows[i].ui.pops[k];
+        k = k + 1i64;
+        if ((raw pop_keyed(@u.windows[i], p.key)) >= 0i64) { continue; }
+        int64:parent = u.windows[i].host;
+        int64:ox = 0i64;
+        int64:oy = 0i64;
+        if (p.over != 0i64) {
+            int64:o = raw pop_keyed(@u.windows[i], p.over);
+            if (o < 0i64) { continue; }
+            // Not before the other one is seen
+            if (!u.windows[i].pops[o].opened || (u.windows[i].pops[o].surface.id == NO_SURFACE.id)) { continue; }
+            BoxQ6:b = raw spot_of_pop(@u.windows[i], p.over);
+            parent = u.windows[i].pops[o].host;
+            ox = b.x0 >> 6i64;
+            oy = b.y0 >> 6i64;
+        }
+        PopupWish:w = PopupWish{ x: (p.at.x0 >> 6i64) - ox, y: (p.at.y0 >> 6i64) - oy, w: (p.at.x1 - p.at.x0) >> 6i64, h: (p.at.y1 - p.at.y0) >> 6i64, width: (p.width + 63i64) >> 6i64, height: (p.height + 63i64) >> 6i64, beside: p.sideways, grabs: true };
+        int64:host = raw h.open_popup(parent, w);
+        if (host < 0i64) {
+            // There is no such thing here: menus stay in the window
+            u.windows[i].ui.can_pop = false;
+            drop list_clear(@u.windows[i].ui.pops);
+            u.windows[i].dirty = true;
+            break;
+        }
+        drop list_push(@u.windows[i].pops, AppPop{ key: p.key, host: host, surface: NO_SURFACE, scene: raw new_scene(), opened: false, may_draw: false, late: false, dirty: true, width: 0i64, height: 0i64, over_x: ox, over_y: oy });
+    }
+    k = 0i64;
+    while (k < u.windows[i].pops.count) decreases (u.windows[i].pops.count - k) {
+        if (u.windows[i].pops[k].opened && u.windows[i].pops[k].may_draw && u.windows[i].pops[k].dirty && !u.windows[i].pops[k].late && !u.windows[i].dirty) {
+            SurfaceDesc:d = raw h.surface_of(u.windows[i].pops[k].host, gpu);
+            int64:width = d.width;
+            int64:height = d.height;
+            int64:j = 0i64;
+            while (j < u.windows[i].ui.pops.count) decreases (u.windows[i].ui.pops.count - j) { if (u.windows[i].ui.pops[j].key == u.windows[i].pops[k].key) { break; } j = j + 1i64; }
+            if (j < u.windows[i].ui.pops.count) { drop paint_menu(@u.windows[i], k, j, width, height, d.see_through); }
+            if (u.windows[i].pops[k].surface.id == NO_SURFACE.id) { SurfaceId:s = relay (await open_surface(r, move(d))); u.windows[i].pops[k].surface = s; }
+            else { discard(raw resize_surface(r, u.windows[i].pops[k].surface, width, height)); }
+            FrameResult:q = relay (await draw_scene(r, u.windows[i].pops[k].surface, @u.windows[i].pops[k].scene, now));
+            u.windows[i].pops[k].dirty = false;
+            if (q.became == FrameEnd.Shown) {
+                u.frames = u.frames + 1i64;
+                GpuDmaBufImage:image = raw surface_image(r, u.windows[i].pops[k].surface, q.picture);
+                drop h.show(u.windows[i].pops[k].host, q.picture, image, r.damage[0i64...r.damage.count]);
+                drop surface_shown(r, u.windows[i].pops[k].surface, q.picture);
+                u.windows[i].pops[k].may_draw = false;
+            }
+            else if (q.became == FrameEnd.Busy) { u.windows[i].pops[k].late = true; u.windows[i].pops[k].dirty = true; }
+        }
+        k = k + 1i64;
+    }
+    pass NIL;
+};
+func:paint_menu = NIL(AppWindow->:w, int64:k, int64:pop, int64:width, int64:height, bool:see_through) never fails {
+    drop paint_pop(@w.ui, @w.pops[k].scene, pop, width, height, is (see_through) : 0u32 : w.ui.theme.raised);
+    discard(raw end_scene(@w.pops[k].scene));
+    pass NIL;
 };
 // When a window wants to be looked at again, if nothing comes
 func:next_of = int64(AppWindow->:w, int64:now) never fails {
@@ -176,13 +343,13 @@ func:next_of = int64(AppWindow->:w, int64:now) never fails {
 async func:draw_due<P: Program, H: Host> = NIL(P->:p, H->:h, SceneRenderer->:r, Running->:u, int64:i, int64:now, bool:gpu) {
     if (!u.windows[i].may_draw || u.windows[i].asleep || u.windows[i].late || u.windows[i].turning) { pass NIL; }
     int64:rested = raw finger_rests(p, raw apart(@u.windows[i].ui), now);
-    if (rested > 0i64) { u.views = u.views + rested; u.windows[i].dirty = true; drop do_wishes(h, @u.windows[i], now, @u.news); }
+    if (rested > 0i64) { u.views = u.views + rested; u.windows[i].dirty = true; drop do_wishes(h, @u.windows[i], now, @u.news, @u.asked); }
     bool:moves = (u.windows[i].ui.wake_at >= 0i64) && (u.windows[i].ui.wake_at <= now) && (now >= u.windows[i].not_before);
     if (moves || u.windows[i].dirty) {
         if (now > u.windows[i].ui.now) { u.windows[i].ui.now = now; }
         // Once more, for what has come of time alone
         u.views = u.views + (raw describe(p, raw apart(@u.windows[i].ui)));
-        drop do_wishes(h, @u.windows[i], now, @u.news);
+        drop do_wishes(h, @u.windows[i], now, @u.news, @u.asked);
         if (u.windows[i].screen) { PictureId:mark = raw pointer_picture(r, u, i); drop paint_screen(@u.windows[i], mark); }
         else {
             drop paint_window(@u.windows[i], raw shadow_of(u.windows[i].ui.states));
@@ -190,6 +357,8 @@ async func:draw_due<P: Program, H: Host> = NIL(P->:p, H->:h, SceneRenderer->:r, 
             drop h.set_pointer(u.windows[i].host, is (edge != 0i64) : raw pointer_of_edge(edge) : u.windows[i].ui.pointer);
         }
         drop say_typing(h, @u.windows[i]);
+        int64:k = 0i64;
+        while (k < u.windows[i].pops.count) decreases (u.windows[i].pops.count - k) { u.windows[i].pops[k].dirty = true; drop h.set_pointer(u.windows[i].pops[k].host, u.windows[i].ui.pointer); k = k + 1i64; }
     }
     if (u.windows[i].screen) {
         FrameResult:f = relay (await draw_scene(r, u.windows[i].surface, @u.windows[i].scene, now));
@@ -273,6 +442,8 @@ pub async func:run_on<P: Program, H: Host> = AppEnd(P->:p, H->:h, AppDesc->:d) {
     Icons:icons = raw new_icons();
     UiTools:tools = UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons) };
     Running:u = raw running();
+    u.name = string_concat(d.name, "");
+    u.framed = d.framed;
     WindowWish:w = WindowWish{ title: string_concat(d.title, ""), name: string_concat(d.name, ""), width: d.width, height: d.height, least_w: d.least_w, least_h: d.least_h, full: d.full, framed: d.framed };
     int64:host = raw h.open_window(@w);
     if (host < 0i64) { pass AppEnd{ frames: 0i64, views: 0i64, lost: true, trouble: "no window" }; }

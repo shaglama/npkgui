@@ -32,7 +32,7 @@ struct:WlWindow = {
     bool:there; bool:popup;
     int64:surface; int64:shell; int64:role; int64:viewport; int64:fraction; int64:frame; int64:decoration; int64:exported;
     int64:width; int64:height; int64:wished_w; int64:wished_h; int64:most_w; int64:most_h;      // logical, without the shadow; the last are how much room there is, or 0
-    int64:next_w; int64:next_h; int64:next_states; int64:states; int64:can;
+    int64:next_w; int64:next_h; int64:at_x; int64:at_y; int64:next_states; int64:states; int64:can;
     int64:serial;                               // of a configure that isn't answered yet, or -1
     bool:ready; int64:scale_120; bool:own_frame; bool:server_frame_asked;
     int64:shown_w; int64:shown_h; int64:shown_scale; int64:shown_margin;        // of the last picture; 0 before the first
@@ -64,7 +64,7 @@ pub fixed int64:GRIP = 8i64;                     // so far outside a window its 
 fixed int64:FIRST_WAIT = 5000000000i64;
 
 func:no_window = WlWindow() pure never fails {
-    pass WlWindow{ there: false, popup: false, surface: 0i64, shell: 0i64, role: 0i64, viewport: 0i64, fraction: 0i64, frame: 0i64, decoration: 0i64, exported: 0i64, width: 1i64, height: 1i64, wished_w: 1i64, wished_h: 1i64, most_w: 0i64, most_h: 0i64, next_w: 0i64, next_h: 0i64, next_states: 0i64, states: 0i64,
+    pass WlWindow{ there: false, popup: false, surface: 0i64, shell: 0i64, role: 0i64, viewport: 0i64, fraction: 0i64, frame: 0i64, decoration: 0i64, exported: 0i64, width: 1i64, height: 1i64, wished_w: 1i64, wished_h: 1i64, most_w: 0i64, most_h: 0i64, next_w: 0i64, next_h: 0i64, at_x: 0i64, at_y: 0i64, next_states: 0i64, states: 0i64,
                    can: WINDOW_MAY_MINIMIZE | WINDOW_MAY_MAXIMIZE, serial: -1i64, ready: false, scale_120: 120i64, own_frame: true, server_frame_asked: false, shown_w: 0i64, shown_h: 0i64, shown_scale: 0i64, shown_margin: 0i64 };
 };
 func:empty_host = WaylandHost(int32:socket) never fails {
@@ -239,6 +239,8 @@ func:tell_size = NIL(WaylandHost->:h, int64:i, HostEvents->:out) never fails {
     e.b = w.height;
     e.c = w.scale_120;
     e.d = raw states_now(w);
+    e.x = w.at_x;
+    e.y = w.at_y;
     drop put_host(out, e, h.part[0i64...0i64]);
     pass NIL;
 };
@@ -882,7 +884,7 @@ func:on_event = NIL(WaylandHost->:h, WireEvent:e, int64:now, HostEvents->:out) n
         (OF_XDG_TOPLEVEL) { if (raw window_ok(h, e.about)) { drop on_toplevel(h, e, out); } },
         (OF_XDG_POPUP) {
             if (!(raw window_ok(h, e.about))) { pass NIL; }
-            if (e.what == EV_XDG_POPUP_CONFIGURE) { h.windows[e.about].next_w = e.n[2i64]; h.windows[e.about].next_h = e.n[3i64]; }
+            if (e.what == EV_XDG_POPUP_CONFIGURE) { h.windows[e.about].at_x = e.n[0i64]; h.windows[e.about].at_y = e.n[1i64]; h.windows[e.about].next_w = e.n[2i64]; h.windows[e.about].next_h = e.n[3i64]; }
             else if (e.what == EV_XDG_POPUP_POPUP_DONE) { drop put_host(out, raw host_event(HostEventKind.CloseAsked, e.about), h.part[0i64...0i64]); }
         },
         (OF_ZXDG_TOPLEVEL_DECORATION_V1) {
@@ -1091,10 +1093,10 @@ impl:WaylandHost:Host = {
         drop ask1(@self.wire, self.shell, RQ_XDG_WM_BASE_CREATE_POSITIONER, p);
         drop ask2(@self.wire, p, RQ_XDG_POSITIONER_SET_SIZE, self.windows[i].width, self.windows[i].height);
         drop ask4(@self.wire, p, RQ_XDG_POSITIONER_SET_ANCHOR_RECT, w.x, w.y, is (w.w < 1i64) : 1i64 : w.w, is (w.h < 1i64) : 1i64 : w.h);
-        // Under it from its left corner on, or to its right from its upper corner on; to the other side where there is no room, and moved along where that helps
+        // Under it from its left corner on, or to its right from its upper corner on; to the other side where there is no room, moved along where that helps, and else lower
         drop ask1(@self.wire, p, RQ_XDG_POSITIONER_SET_ANCHOR, is (w.beside) : 7i64 : 6i64);
         drop ask1(@self.wire, p, RQ_XDG_POSITIONER_SET_GRAVITY, 8i64);
-        drop ask1(@self.wire, p, RQ_XDG_POSITIONER_SET_CONSTRAINT_ADJUSTMENT, is (w.beside) : 6i64 : 9i64);
+        drop ask1(@self.wire, p, RQ_XDG_POSITIONER_SET_CONSTRAINT_ADJUSTMENT, is (w.beside) : 38i64 : 41i64);
         int64:role = raw new_object(@self.wire, OF_XDG_POPUP, i);
         self.windows[i].role = role;
         drop ask3(@self.wire, self.windows[i].shell, RQ_XDG_SURFACE_GET_POPUP, role, self.windows[parent].shell, p);

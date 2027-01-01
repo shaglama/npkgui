@@ -56,9 +56,9 @@ func:live<H: Host> = int64(H->:h, int64:peer, uint8[]:before, uint8[]:after, int
     n = n + (raw hear(h, @q));
     // And somebody goes on working with whatever is left
     uint8[3]:t = [97u8, 98u8, 99u8];
-    drop h.do_wish(i, UiWish{ kind: WishKind.Copy, from: 0i64, to: 0i64, n: 0i64 }, t[0i64...3i64], raw monotonic_ns(), @q);
-    drop h.do_wish(i, UiWish{ kind: WishKind.PasteChosen, from: 0i64, to: 0i64, n: 0i64 }, t[0i64...0i64], raw monotonic_ns(), @q);
-    drop h.do_wish(i, UiWish{ kind: WishKind.Maximize, from: 0i64, to: 0i64, n: 0i64 }, t[0i64...0i64], raw monotonic_ns(), @q);
+    drop h.do_wish(i, UiWish{ kind: WishKind.Copy, from: 0i64, to: 0i64, n: 0i64, a: 0i64, b: 0i64 }, t[0i64...3i64], raw monotonic_ns(), @q);
+    drop h.do_wish(i, UiWish{ kind: WishKind.PasteChosen, from: 0i64, to: 0i64, n: 0i64, a: 0i64, b: 0i64 }, t[0i64...0i64], raw monotonic_ns(), @q);
+    drop h.do_wish(i, UiWish{ kind: WishKind.Maximize, from: 0i64, to: 0i64, n: 0i64, a: 0i64, b: 0i64 }, t[0i64...0i64], raw monotonic_ns(), @q);
     drop h.set_pointer(i, Pointer.Text);
     drop h.set_typing(i, TypingState{ typing: true, secret: false, many_lines: false, caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 64i64, y1: 640i64 }, at: 1i64, anchor: 2i64 }, t[0i64...3i64]);
     p.slot = 1i64;
