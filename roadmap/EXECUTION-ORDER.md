@@ -805,7 +805,7 @@ Round 3 (these can run side by side):
 - [x] `WP-TK-08` `src/core/view_tree.npk` — `AT-TK-10`
 - [ ] `WP-TK-14` `src/input_a11y/ime_clipboard_dnd.npk` — `AT-TK-14`, `AT-TK-16`
 - [x] `WP-TK-33` `tests/test_wcag_contrast_audit.npk` — `AT-TK-19`
-- [ ] `WP-TK-37` `src/host/xkb_keymap.npk`, `tools/gen_keysym_tables.py` (+3) — `AT-TK-27`
+- [x] `WP-TK-37` `src/host/xkb_keymap.npk`, `tools/gen_keysym_tables.py` (+3) — `AT-TK-27`
 - [ ] `WP-TK-40` `src/core/bg_work.npk` — `AT-TK-30`
 
 Round 4 (these can run side by side):
@@ -822,21 +822,21 @@ Round 5 (these can run side by side):
 - [ ] `WP-TK-16` `tests/test_async_clipboard_dos.npk`, `tests/test_access_tree_diffs.npk` — `AT-TK-16..18`
 - [x] `WP-TK-18` `src/widgets/primitives_containers.npk` — `AT-TK-20`
 - [ ] `WP-TK-30` `tests/test_wayland_x11_wire_fuzz.npk` — `AT-TK-03..07`
-- [ ] `WP-TK-41` `src/widgets/text_edit_core.npk`, `src/widgets/text_area.npk` — `AT-TK-32`
+- [x] `WP-TK-41` `src/widgets/text_edit_core.npk`, `src/widgets/text_area.npk` — `AT-TK-32`
 
 Round 6 (these can run side by side):
 - [x] `WP-TK-12` `tests/test_flexbox_grid_taffy.npk` — `AT-TK-11..13`
 - [x] `WP-TK-19` `src/widgets/controls_forms.npk` — `AT-TK-20`, `AT-TK-32`
 - [x] `WP-TK-20` `src/widgets/nav_overlays.npk` — `AT-TK-21`, `AT-TK-31`
 - [x] `WP-TK-21` `src/widgets/data_views.npk` — `AT-TK-21`
-- [ ] `WP-TK-22` `src/widgets/piece_table_rope.npk` — `AT-TK-22`, `AT-TK-33`
+- [x] `WP-TK-22` `src/widgets/piece_table_rope.npk` — `AT-TK-22`, `AT-TK-33`
 - [x] `WP-TK-38` `src/widgets/window_frame.npk` — `AT-TK-28`
 
 Round 7:
-- [ ] `WP-TK-23` `src/widgets/code_editor_anvil.npk` — `AT-TK-22`, `AT-TK-23`, `AT-TK-32`
+- [x] `WP-TK-23` `src/widgets/code_editor_anvil.npk` — `AT-TK-22`, `AT-TK-23`, `AT-TK-32`
 
 Round 8 (these can run side by side):
-- [ ] `WP-TK-24` `tests/test_virtual_1m_editor.npk` — `AT-TK-13`, `AT-TK-22`, `AT-TK-23`, `AT-TK-33`
+- [x] `WP-TK-24` `tests/test_virtual_1m_editor.npk` — `AT-TK-13`, `AT-TK-22`, `AT-TK-23`, `AT-TK-33`
 - [ ] `WP-TK-25` `src/app/render_bridge.npk` — `AT-TK-24`
 
 Round 9:
