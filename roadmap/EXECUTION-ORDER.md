@@ -754,38 +754,38 @@ Round 11:
 Needs `npktext-bidi`, `npktext-shape` (from its `WP-27`), `npkimg` and `npkcompress`. Golden frames (`WP-29`, `WP-23`) need `npkrender-scene`'s `R1` and glyph work packages.
 
 Stage 0 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-00` `nitpick.toml`, `scripts/build.sh` (+3) — `AT-GUI-01`, `AT-GUI-02`
-- [ ] `WP-01` `src/contracts/handles.npk`, `src/contracts/geom_color.npk` (+1) — `AT-GUI-01..03`
-- [ ] `WP-02` `src/contracts/foundation_bridge.npk` — `AT-GUI-02`
+- [x] `WP-00` `nitpick.toml`, `scripts/build.sh` (+3) — `AT-GUI-01`, `AT-GUI-02`
+- [x] `WP-01` `src/contracts/handles.npk`, `src/contracts/geom_color.npk` (+1) — `AT-GUI-01..03`
+- [x] `WP-02` `src/contracts/foundation_bridge.npk` — `AT-GUI-02`
 
 Stage 1 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-03` `src/fonts/font_collection.npk` (Track A) — `AT-GUI-04`
-- [ ] `WP-04` `src/fonts/fallback_cascade.npk` (Track A) — `AT-GUI-04`, `AT-GUI-05`
-- [ ] `WP-05` `src/fonts/fallback_cascade.npk` (Track A) — `AT-GUI-05`
-- [ ] `WP-06` `tools/gen_uax14_uax29_tables.py`, `src/text/uax_tables_u18.npk` (Track B) — `AT-GUI-06`
-- [ ] `WP-07` `src/text/segmenter_uax14_29.npk` (Track B) — `AT-GUI-06`, `AT-GUI-07`
-- [ ] `WP-25` `assets/fonts/*`, `tools/gen_embedded_font.py` (+2) (Track A) — `AT-GUI-22`
+- [x] `WP-03` `src/fonts/font_collection.npk` (Track A) — `AT-GUI-04`
+- [x] `WP-04` `src/fonts/fallback_cascade.npk` (Track A) — `AT-GUI-04`, `AT-GUI-05`
+- [x] `WP-05` `src/fonts/fallback_cascade.npk` (Track A) — `AT-GUI-05`
+- [x] `WP-06` `tools/gen_uax14_uax29_tables.py`, `src/text/uax_tables_u18.npk` (Track B) — `AT-GUI-06`
+- [x] `WP-07` `src/text/segmenter_uax14_29.npk` (Track B) — `AT-GUI-06`, `AT-GUI-07`
+- [x] `WP-25` `assets/fonts/*`, `tools/gen_embedded_font.py` (+2) (Track A) — `AT-GUI-22`
 
 Stage 2 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-08` `src/text/itemizer_shaper.npk` (Track B) — `AT-GUI-08`
-- [ ] `WP-09` `src/text/line_breaker_bidi.npk` (Track B) — `AT-GUI-08`, `AT-GUI-09`
-- [ ] `WP-10` `src/text/line_breaker_bidi.npk` (Track B) — `AT-GUI-09`
-- [ ] `WP-24` `src/fonts/system_fonts.npk` (Track A) — `AT-GUI-21`
-- [ ] `WP-28` `tools/gen_uax14_uax29_tables.py`, `src/text/uax29_word_tables_u18.npk` (+1) (Track B) — `AT-GUI-25`
+- [x] `WP-08` `src/text/itemizer_shaper.npk` (Track B) — `AT-GUI-08`
+- [x] `WP-09` `src/text/line_breaker_bidi.npk` (Track B) — `AT-GUI-08`, `AT-GUI-09`
+- [x] `WP-10` `src/text/line_breaker_bidi.npk` (Track B) — `AT-GUI-09`
+- [x] `WP-24` `src/fonts/system_fonts.npk` (Track A) — `AT-GUI-21`
+- [x] `WP-28` `tools/gen_uax14_uax29_tables.py`, `src/text/uax29_word_tables_u18.npk` (+1) (Track B) — `AT-GUI-25`
 
 Stage 3 (tracks can run side by side; within a track, in the order listed):
-- [ ] `WP-26` `src/text/line_breaker_bidi.npk` (Track B) — `AT-GUI-23`
-- [ ] `WP-27` `src/text/fast_path.npk`, `src/text/shape_cache.npk` (Track B) — `AT-GUI-24`
-- [ ] `WP-29` `src/text/paragraph_paint.npk` (Track C) — `AT-GUI-26`
+- [x] `WP-26` `src/text/line_breaker_bidi.npk` (Track B) — `AT-GUI-23`
+- [x] `WP-27` `src/text/fast_path.npk`, `src/text/shape_cache.npk` (Track B) — `AT-GUI-24`
+- [x] `WP-29` `src/text/paragraph_paint.npk` (Track C) — `AT-GUI-26`
 
 Stage 4:
-- [ ] `WP-23` `src/bin/npkgui_font_demo.npk`, `tests/verify_golden_frames.py` (+1) — `AT-GUI-19`, `AT-GUI-20`
+- [x] `WP-23` `src/bin/npkgui_font_demo.npk`, `tests/verify_golden_frames.py` (+1) — `AT-GUI-19`, `AT-GUI-20`
 
 
 Checkpoints:
 
-- [ ] `G3` paragraphs: `ParagraphEngine` lays out bidirectional, multi-script text; every layout gate compares numbers, not pixels.
-- [ ] `G4` golden frames: laid-out scenes rendered by `npkrender-scene` on a headless target match their stored frames at `-O0` and `-O2`.
+- [x] `G3` paragraphs: `ParagraphEngine` lays out bidirectional, multi-script text; every layout gate compares numbers, not pixels.
+- [x] `G4` golden frames: laid-out scenes rendered by `npkrender-scene` on a headless target match their stored frames at `-O0` and `-O2`.
 
 ### Phase 2: the toolkit
 
