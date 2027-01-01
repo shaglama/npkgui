@@ -104,6 +104,51 @@ def menus() -> None:
     print("WP-TK-20 menus, one in the other, with the pointer and the keyboard")
 
 
+def text_menus() -> None:
+    """The menu of a text comes over that of the page, does what its keys do, and has nothing that can't be done just now"""
+    press = "move {} {}\ndown 3\nup 3"
+    field, editor = press.format(300, 425), press.format(500, 300)
+    asked = [program.folder / f"asked{i}" for i in range(2)]
+    trees, _ = play(f"""
+        {field}
+        tree
+        click "Select all"
+        {field}
+        tree
+        click "Cut"
+        wishes {asked[0]}
+        tree
+        {field}
+        click "Undo"
+        tree
+        {field}
+        click "Redo"
+        tree
+        click "Password"
+        type secret
+        key Ctrl+A
+        key Menu
+        tree
+        key Escape
+        click "Code"
+        {editor}
+        click "Select all"
+        {editor}
+        click "Copy"
+        wishes {asked[1]}
+        {editor}
+        tree
+        """)
+    off = lambda t: {r["name"] for r in t.rows if r["role"] == "menu item" and "off" in r["state"] and r["in"][-1:] == ["menu"]}
+    assert not any(t.has("menu item", "Start again") for t in trees)
+    assert off(trees[0]) == {"Undo", "Redo", "Cut", "Copy"} and off(trees[1]) == {"Undo", "Redo"}, (off(trees[0]), off(trees[1]))
+    assert asked[0].read_text() == "0 0 0 Ada Lovelace\n"
+    assert [t.find("text box", "Name")["value"] for t in trees[2:5]] == [None, "Ada Lovelace", None] and trees[3].focused() == "Name"
+    assert {"Cut", "Copy"} <= off(trees[5]) and "Undo" not in off(trees[5])
+    assert asked[1].read_text().startswith("0 0 0 mod:scales;\n") and off(trees[6]) == {"Undo", "Redo"}
+    print("WP-TK-19 texts have a menu, in fields and in the editor")
+
+
 def controls() -> None:
     (a, b, c, d), _ = play("""
         click "Save changes"
@@ -334,6 +379,7 @@ if __name__ == "__main__":
     program.no_floats()
     controls()
     menus()
+    text_menus()
     lists()
     frame()
     code()

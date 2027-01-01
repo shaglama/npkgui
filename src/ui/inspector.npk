@@ -1,0 +1,176 @@
+mod:inspector;
+
+// What is going on, for who writes the program: how long frames take and who draws them, in a corner of the window, and with every box outlined what lies under the pointer. It is a layer like any other, and nothing of it is there as long as nobody wants it. Looking
+// costs no frames of its own: the figures are those of the last one.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6, Edges, SQUARE, higher_of, lower_of};
+use "../../../npkrender-scene/src/contracts/scene.npk".{Scene, plain};
+use "../../../npkrender-scene/src/scene/scene_builder.npk".{draw_quad, QuadStyle};
+use "../system/os_files.npk".{add_all, same_text};
+use "./access_tree.npk".{role_name};
+use "./box_style.npk".*;
+use "./controls.npk".{draw_in, drawn_quad};
+use "./events.npk".*;
+use "./theme.npk".*;
+use "./ui.npk".*;
+
+fixed int64:LAYER_KEY = 860117757i64;
+// The next of its three ways: off, figures, and figures with boxes
+pub func:turn_inspector = NIL(Ui->:ui) never fails { ui.inspector.mode = (ui.inspector.mode + 1i64) % 3i64; drop list_clear(@ui.inspector.under); pass NIL; };
+// A frame was drawn: in how many nanoseconds, and for how many of them each step
+pub func:note_figures = NIL(Ui->:ui, FrameFigures:f) never fails {
+    ui.inspector.last = f;
+    ui.inspector.frames[ui.inspector.next] = f.all_ns;
+    ui.inspector.next = (ui.inspector.next + 1i64) % 128i64;
+    ui.inspector.count = ui.inspector.count + 1i64;
+    pass NIL;
+};
+func:at_part = int64(Ui->:ui, int64:part) never fails {
+    int64:n = raw lower_of(ui.inspector.count, 128i64);
+    if (n == 0i64) { pass 0i64; }
+    int64[128]:s = ui.inspector.frames;
+    int64:i = 1i64;
+    while (i < n) decreases (n - i) { int64:v = s[i]; int64:k = i; while (k > 0i64) decreases k { if (s[k - 1i64] <= v) { break; } s[k] = s[k - 1i64]; k = k - 1i64; } s[k] = v; i = i + 1i64; }
+    pass s[raw lower_of((part * n) / 100i64, n - 1i64)];
+};
+// 1.23 from nanoseconds, in milliseconds
+func:ms = string(int64:ns) never fails { int64:h = (ns + 5000i64) / 10000i64; int64:r = h % 100i64; pass is (r < 10i64) : `&{h / 100i64}.0&{r}` : `&{h / 100i64}.&{r}`; };
+func:line = NIL(Ui->:ui, fixed uint8[]:t, uint32:color) never fails {
+    TextLook:l = raw text_look(ui);
+    l.mono = true;
+    l.size = 11i64;
+    l.color = color;
+    int64:n = raw put_text(ui, t, l);
+    ui.nodes[n].role = Role.None;
+    pass NIL;
+};
+// The last thing in a view, whatever the program is
+pub func:show_inspector = NIL(Ui->:ui) never fails {
+    if (ui.inspector.mode == 0i64) { pass NIL; }
+    Theme:t = ui.theme;
+    FrameFigures:f = ui.inspector.last;
+    Look:l = raw look(raw column_style(2i64));
+    l.flags = NO_HITS;
+    l.back = raw see_through(t.raised, 235i64);
+    l.line = t.line_strong;
+    l.radius = 6i64;
+    l.box.border = raw all_sides(1i64);
+    l.box.padding = raw all_sides(8i64);
+    l.box.width = raw px(290i64);
+    UiLayer:at = raw at_place(BoxQ6{ x0: ui.width - 19072i64, y0: 512i64, x1: ui.width - 19072i64, y1: 512i64 }, Side.Over);
+    ui.given_key = LAYER_KEY;
+    discard(raw open_layer(ui, l, at));
+    string:who = is (f.by_gpu) : "GPU" : "processor";
+    string:a = `&{who}  &{ui.width >> 6i64} x &{ui.height >> 6i64} at &{(ui.scale_120 * 100i64) / 120i64} %  frame &{ui.inspector.count}`;
+    drop line(ui, string_bytes(a), t.text);
+    string:m1 = raw ms(f.all_ns);
+    string:m2 = raw ms(raw at_part(ui, 50i64));
+    string:m3 = raw ms(raw at_part(ui, 99i64));
+    string:b = `&{m1} ms, mostly &{m2}, at times &{m3}`;
+    drop line(ui, string_bytes(b), t.text);
+    // The last 128 frames, and a line where 120 of them in a second are over
+    Look:g = raw look(raw box_style());
+    g.back = t.sunken;
+    g.box.margin = raw sides(0i64, 3i64);
+    int64:n = raw put_fixed(ui, g, 16384i64, 2048i64);
+    int64:i = 0i64;
+    while (i < 128i64) decreases (128i64 - i) {
+        int64:v = ui.inspector.frames[(ui.inspector.next + i) % 128i64];
+        int64:h = raw lower_of((v * 1024i64) / 8333333i64, 2048i64);
+        if (v > 0i64) { drop draw_in(ui, n, raw drawn_quad(BoxQ6{ x0: i * 128i64, y0: 2048i64 - (raw higher_of(h, 64i64)), x1: (i + 1i64) * 128i64, y1: 2048i64 }, is (v < 8333333i64) : t.good : (is (v < 16666667i64) : t.warn : t.bad), 0i64)); }
+        i = i + 1i64;
+    }
+    drop draw_in(ui, n, raw drawn_quad(BoxQ6{ x0: 0i64, y0: 1024i64, x1: 16384i64, y1: 1056i64 }, t.line_strong, 0i64));
+    string:v1 = raw ms(ui.inspector.view_ns);
+    string:v2 = raw ms(f.look_ns);
+    string:v3 = raw ms(f.supply_ns);
+    string:v4 = raw ms(f.draw_ns);
+    string:c = `view &{v1} look &{v2} supply &{v3} draw &{v4}`;
+    drop line(ui, string_bytes(c), t.soft);
+    string:e = `&{ui.inspector.boxes} boxes, &{f.commands} commands, &{f.batches} batches`;
+    drop line(ui, string_bytes(e), t.soft);
+    int64:all = raw higher_of((ui.width >> 6i64) * (ui.height >> 6i64) * ui.scale_120 * ui.scale_120, 14400i64) / 14400i64;
+    string:d = `&{f.damage} pixels drawn, &{(100i64 * f.damage) / all} %`;
+    drop line(ui, string_bytes(d), t.soft);
+    if (ui.inspector.mode == 2i64) {
+        int64:from = 0i64;
+        List<uint8>:u = raw list_init::<uint8>(ui.inspector.under.count + 1i64);
+        drop add_all(@u, ui.inspector.under[0i64...ui.inspector.under.count]);
+        while (from < u.count) decreases (u.count - from) {
+            int64:to = from;
+            while (to < u.count) decreases (u.count - to) { if (u[to] == 10u8) { break; } to = to + 1i64; }
+            drop line(ui, u[from...to], t.accent_text);
+            from = to + 1i64;
+        }
+    }
+    drop close_box(ui);
+    pass NIL;
+};
+func:is_here = bool(BoxQ6:b, int64:x, int64:y) pure never fails { pass (x >= b.x0) && (x < b.x1) && (y >= b.y0) && (y < b.y1); };
+func:inspector_layer = int64(Ui->:ui) never fails { int64:l = ui.layers.count; while (l > 0i64) decreases l { l = l - 1i64; if (ui.nodes[ui.layers[l].node].key == LAYER_KEY) { pass l; } } pass -1i64; };
+// The box under the pointer that lies over all others, or -1
+func:node_under = int64(Ui->:ui) never fails {
+    if (!ui.pointer_in) { pass -1i64; }
+    int64:mine = raw inspector_layer(ui);
+    int64:best = -1i64;
+    int64:i = 0i64;
+    while (i < ui.nodes.count) decreases (ui.nodes.count - i) {
+        UiNode:n = ui.nodes[i];
+        bool:hit = (n.layer != mine) && (raw is_here(n.seen, ui.pointer_x, ui.pointer_y)) && (raw is_here(BoxQ6{ x0: n.x, y0: n.y, x1: n.x + n.width, y1: n.y + n.height }, ui.pointer_x, ui.pointer_y));
+        if (hit) { if (best < 0i64) { best = i; } else if (n.layer >= ui.nodes[best].layer) { best = i; } }
+        i = i + 1i64;
+    }
+    pass best;
+};
+func:put_line = NIL(List<uint8>->:o, string:s) never fails { drop add_all(o, string_bytes(s)); pass NIL; };
+// After a view: what lies under the pointer now. True when it is something else than before, so that it has to be described once more
+pub func:look_under = bool(Ui->:ui) never fails {
+    ui.inspector.boxes = ui.nodes.count;
+    if (ui.inspector.mode != 2i64) { pass false; }
+    List<uint8>:o = raw list_init::<uint8>(256i64);
+    int64:i = raw node_under(ui);
+    if (i >= 0i64) {
+        UiNode:n = ui.nodes[i];
+        drop put_line(@o, `&{n.x >> 6i64}, &{n.y >> 6i64}  &{n.width >> 6i64} x &{n.height >> 6i64}  key &{n.key & 65535i64}`);
+        // From the inside to the outside, those that mean something
+        int64:turns = 6i64;
+        while ((i >= 0i64) && (turns > 0i64)) decreases (i + 1i64) {
+            UiNode:k = ui.nodes[i];
+            i = k.parent;
+            if (k.role == Role.None) { continue; }
+            turns = turns - 1i64;
+            drop list_push(@o, 10u8);
+            drop put_line(@o, raw role_name(k.role));
+            int64:to = raw lower_of(k.name_to, k.name_from + 28i64);
+            if (to > k.name_from) { drop list_push(@o, 32u8); drop list_push(@o, 34u8); int64:c = k.name_from; while (c < to) decreases (to - c) { drop list_push(@o, is (ui.words[c] == 10u8) : 32u8 : ui.words[c]); c = c + 1i64; } drop list_push(@o, 34u8); }
+            if (ui.focus == k.key) { drop put_line(@o, " focused"); }
+        }
+    }
+    if (raw same_text(o[0i64...o.count], ui.inspector.under[0i64...ui.inspector.under.count])) { pass false; }
+    drop list_clear(@ui.inspector.under);
+    drop add_all(@ui.inspector.under, o[0i64...o.count]);
+    pass true;
+};
+// The outlines of all boxes, over everything
+pub func:paint_outlines = NIL(Ui->:ui, Scene->:s) never fails {
+    if (ui.inspector.mode != 2i64) { pass NIL; }
+    int64:mine = raw inspector_layer(ui);
+    int64:here = raw node_under(ui);
+    fixed uint32[6]:C = [4293874512u32, 4294217547u32, 4292656195u32, 4282434815u32, 4287331838u32, 4292308991u32];
+    int64:i = 0i64;
+    while (i < ui.nodes.count) decreases (ui.nodes.count - i) {
+        UiNode:n = ui.nodes[i];
+        int64:x0 = raw higher_of(n.x, n.seen.x0);
+        int64:y0 = raw higher_of(n.y, n.seen.y0);
+        int64:x1 = raw lower_of(n.x + n.width, n.seen.x1);
+        int64:y1 = raw lower_of(n.y + n.height, n.seen.y1);
+        if ((n.layer != mine) && (x1 > x0) && (y1 > y0) && (n.parent >= 0i64)) {
+            int64:deep = 0i64;
+            int64:k = n.parent;
+            while (k >= 0i64) decreases (k + 1i64) { deep = deep + 1i64; k = ui.nodes[k].parent; }
+            uint32:c = C[deep % 6i64];
+            drop draw_quad(s, BoxQ6{ x0: x0, y0: y0, x1: x1, y1: y1 }, QuadStyle{ fill: raw plain(is (i == here) : raw see_through(c, 60i64) : 0u32), radii: SQUARE, border: Edges{ top: 1i64, right: 1i64, bottom: 1i64, left: 1i64 }, border_color: raw see_through(c, is (i == here) : 256i64 : 110i64) });
+        }
+        i = i + 1i64;
+    }
+    pass NIL;
+};

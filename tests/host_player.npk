@@ -31,14 +31,14 @@ func:kind_name = string(UiEventKind:k) never fails {
         (UiEventKind.None) { pass "None"; }, (UiEventKind.PointerMove) { pass "PointerMove"; }, (UiEventKind.PointerLeave) { pass "PointerLeave"; }, (UiEventKind.ButtonDown) { pass "ButtonDown"; }, (UiEventKind.ButtonUp) { pass "ButtonUp"; },
         (UiEventKind.Wheel) { pass "Wheel"; }, (UiEventKind.WheelEnd) { pass "WheelEnd"; }, (UiEventKind.KeyDown) { pass "KeyDown"; }, (UiEventKind.KeyUp) { pass "KeyUp"; }, (UiEventKind.Text) { pass "Text"; }, (UiEventKind.Preedit) { pass "Preedit"; },
         (UiEventKind.DeleteAround) { pass "DeleteAround"; }, (UiEventKind.FingerDown) { pass "FingerDown"; }, (UiEventKind.FingerMove) { pass "FingerMove"; }, (UiEventKind.FingerUp) { pass "FingerUp"; }, (UiEventKind.FingersGone) { pass "FingersGone"; },
-        (UiEventKind.FocusIn) { pass "FocusIn"; }, (UiEventKind.FocusOut) { pass "FocusOut"; }, (UiEventKind.Paste) { pass "Paste"; }, (UiEventKind.DragOver) { pass "DragOver"; }, (UiEventKind.DragLeft) { pass "DragLeft"; }, (UiEventKind.Dropped) { pass "Dropped"; },
+        (UiEventKind.FocusIn) { pass "FocusIn"; }, (UiEventKind.FocusOut) { pass "FocusOut"; }, (UiEventKind.Paste) { pass "Paste"; }, (UiEventKind.PastePicture) { pass "PastePicture"; }, (UiEventKind.Chosen) { pass "Chosen"; }, (UiEventKind.NoteUsed) { pass "NoteUsed"; }, (UiEventKind.DragOver) { pass "DragOver"; }, (UiEventKind.DragLeft) { pass "DragLeft"; }, (UiEventKind.Dropped) { pass "Dropped"; },
         (*) { pass "Other"; }
     }
 };
 func:host_name = string(HostEventKind:k) never fails {
     pick (k) {
         (HostEventKind.Input) { pass "Input"; }, (HostEventKind.Resized) { pass "Resized"; }, (HostEventKind.MayDraw) { pass "MayDraw"; }, (HostEventKind.Released) { pass "Released"; }, (HostEventKind.CloseAsked) { pass "CloseAsked"; },
-        (HostEventKind.Lost) { pass "Lost"; }, (HostEventKind.Token) { pass "Token"; }, (HostEventKind.KnownAs) { pass "KnownAs"; }, (HostEventKind.Look) { pass "Look"; }, (HostEventKind.DrawAll) { pass "DrawAll"; }
+        (HostEventKind.Lost) { pass "Lost"; }, (HostEventKind.Token) { pass "Token"; }, (HostEventKind.KnownAs) { pass "KnownAs"; }, (HostEventKind.Look) { pass "Look"; }, (HostEventKind.DrawAll) { pass "DrawAll"; }, (HostEventKind.Deed) { pass "Deed"; }
     }
 };
 // A text in one line, with everything but plain letters as %XX
@@ -99,6 +99,7 @@ func:plain_from = List<uint8>(fixed uint8[]:l, int64:which) never fails {
 };
 func:wish_named = WishKind(fixed uint8[]:l, int64:which) never fails {
     if (raw word_is(l, which, "copy")) { pass WishKind.Copy; }
+    if (raw word_is(l, which, "copy_picture")) { pass WishKind.CopyPicture; }
     if (raw word_is(l, which, "paste")) { pass WishKind.Paste; }
     if (raw word_is(l, which, "copy_chosen")) { pass WishKind.CopyChosen; }
     if (raw word_is(l, which, "paste_chosen")) { pass WishKind.PasteChosen; }

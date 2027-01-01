@@ -2,6 +2,7 @@ mod:window_player;
 
 // A program of src/app in a real window: window_player wayland|x11|console gallery [light|dark|contrast]
 use "./batch.npk".*;
+use "./test_desk.npk".*;
 use "../src/app/program.npk".*;
 use "../src/app/application.npk".*;
 use "../src/app/gallery.npk".*;
@@ -12,6 +13,7 @@ use "../src/host/host_types.npk".*;
 use "../src/fonts/fonts.npk".{FontPolicy};
 use "../src/system/os_files.npk".{same_text};
 use "../src/ui/theme.npk".{ThemeKind};
+use "../src/contracts/app_errors.npk".*;
 use "../src/contracts/ui_errors.npk".*;
 use "../src/contracts/render_errors.npk".*;
 use "../../npkbus/src/contracts/types_errors.npk".{EBusAddressTooLong, EBusNoBus};
@@ -19,15 +21,17 @@ use "../../npkbus/src/contracts/types_errors.npk".{EBusAddressTooLong, EBusNoBus
 async func:main = int32(cstring[]:argv) {
     if (argv.len < 3i64) { exit 0i32; }
     AppDesc:d = raw app_desc("npkgui gallery", "npkgui.gallery");
+    d.inspector = true;
     d.fonts = FontPolicy.BundledOnly;
     d.width = 900i64;
     d.height = 640i64;
     Gallery:g = raw new_gallery();
+    TestDesk:t = raw test_desk();
     string:kind = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
     if (raw same_text(string_bytes(kind), string_bytes("x11"))) {
         X11Host:x = raw x11_host("");
         if (!x.ok) { discard(raw write_full(STDERR, string_bytes(x.trouble))); exit 3i32; }
-        Result<AppEnd>:e = await run_on(@g, @x, @d);
+        Result<AppEnd>:e = await run_with(@g, @x, @t, @d);
         if (e.is_error) { exit 2i32; }
         string:o = `&{e.value.frames} frames, &{e.value.views} views`;
         discard(raw write_full(STDOUT, string_bytes(o)));
@@ -35,7 +39,7 @@ async func:main = int32(cstring[]:argv) {
     }
     if (raw same_text(string_bytes(kind), string_bytes("console"))) {
         ConsoleHost:x = raw console_host();
-        Result<AppEnd>:e = await run_on(@g, @x, @d);
+        Result<AppEnd>:e = await run_with(@g, @x, @t, @d);
         if (e.is_error) { exit 2i32; }
         string:o = `&{e.value.frames} frames, &{e.value.views} views &{e.value.trouble}`;
         discard(raw write_full(STDOUT, string_bytes(o)));
@@ -43,7 +47,7 @@ async func:main = int32(cstring[]:argv) {
     }
     WaylandHost:h = raw wayland_host("");
     if (!h.ok) { discard(raw write_full(STDERR, string_bytes(h.trouble))); exit 3i32; }
-    Result<AppEnd>:r = await run_on(@g, @h, @d);
+    Result<AppEnd>:r = await run_with(@g, @h, @t, @d);
     if (r.is_error) { exit 2i32; }
     string:s = `&{r.value.frames} frames, &{r.value.views} views, &{is (r.value.lost) : 1i64 : 0i64} lost`;
     discard(raw write_full(STDOUT, string_bytes(s)));
@@ -53,6 +57,7 @@ func:failsafe = int32(Error:e) {
     pick (e) {
         (EBusAddressTooLong) { exit 90i32; },
         (EBusNoBus) { exit 90i32; },
+        (EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 104i32; },
         (OutOfBounds)       { exit 94i32; },
         (IntOverflow)       { exit 93i32; },
         (DivByZero)         { exit 97i32; },

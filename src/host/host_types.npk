@@ -18,7 +18,8 @@ pub enum:HostEventKind = {
     Lost;                                       // the window system is gone, and with it every window
     Token;                                      // the text lets another program take the focus
     KnownAs;                                    // the text is how other programs know this window: a portal that puts a dialog over it
-    Look;                                       // the desktop's colours are others; a: 1 for dark ones
+    Look;                                       // how somebody wants everything to look: a: 1 dark, 2 light, 0 as the program likes; b: their colour for what matters, or 0; c: 1 for strong contrast; d: 1 when nothing should move by itself
+    Deed;                                       // somebody who can't see the window does something with what has the key `a`: b: the AccessDeed as a number (deed_of), c and d: its two numbers, and the text
     DrawAll;                                    // the last picture is lost: a whole new one
 };
 #[derive(Copy)]

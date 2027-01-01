@@ -49,7 +49,7 @@ pub struct:WaylandHost = {
     int64:touched;                              // the window under the fingers
     OtherClock:clock; Keyboard:keyboard;
     List<WlOffer>:offers; int64:clip; int64:chosen; int64:dragged; int64:drag_window; int64:drag_serial; bool:drop_waits;      // objects of offers, or 0
-    int64:own_clip; int64:own_chosen; List<uint8>:clip_text; List<uint8>:chosen_text;
+    int64:own_clip; int64:own_chosen; bool:clip_picture; List<uint8>:clip_text; List<uint8>:chosen_text;
     List<Transfer>:transfers;
     // The input method
     int64:typing_window; bool:typing_on; TypingState:typing; List<uint8>:around; List<uint8>:preedit; List<uint8>:written; int64:pre_from; int64:pre_to; int64:cut_before; int64:cut_after;
@@ -76,7 +76,7 @@ func:empty_host = WaylandHost(int32:socket) never fails {
         under: -1i64, x: 0i64, y: 0i64, enter_serial: 0i64, press_serial: 0i64, any_serial: 0i64, wanted: Pointer.Arrow, pointer_set: false,
         wheel_x: 0i64, wheel_y: 0i64, steps_x: 0i64, steps_y: 0i64, stepped: false, wheel_kind: -1i64, wheel_ends: false, touched: -1i64,
         clock: OtherClock{ known: false, behind: 0i64 }, keyboard: raw keyboard(),
-        offers: raw list_init::<WlOffer>(4i64), clip: 0i64, chosen: 0i64, dragged: 0i64, drag_window: -1i64, drag_serial: 0i64, drop_waits: false, own_clip: 0i64, own_chosen: 0i64, clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64),
+        offers: raw list_init::<WlOffer>(4i64), clip: 0i64, chosen: 0i64, dragged: 0i64, drag_window: -1i64, drag_serial: 0i64, drop_waits: false, own_clip: 0i64, own_chosen: 0i64, clip_picture: false, clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64),
         transfers: raw list_init::<Transfer>(2i64),
         typing_window: -1i64, typing_on: false, typing: TypingState{ typing: false, secret: false, many_lines: false, caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, at: 0i64, anchor: 0i64 }, around: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), written: raw list_init::<uint8>(16i64),
         pre_from: -1i64, pre_to: -1i64, cut_before: 0i64, cut_after: 0i64,
@@ -598,22 +598,25 @@ func:say_kind = NIL(WaylandHost->:h, int64:kind, bool:utf8_name) never fails {
     if (kind == AS_FILES) { drop say_text(@h.wire, string_bytes("text/uri-list")); }
     else if (kind == AS_UTF8) { if (utf8_name) { drop say_text(@h.wire, string_bytes("UTF8_STRING")); } else { drop say_text(@h.wire, string_bytes("text/plain;charset=utf-8")); } }
     else if (kind == AS_TEXT) { drop say_text(@h.wire, string_bytes("text/plain")); }
+    else if (kind == AS_PICTURE) { drop say_text(@h.wire, string_bytes("image/png")); }
     else { drop say_text(@h.wire, string_bytes("STRING")); }
     pass NIL;
 };
-func:best_kind = int64(int64:kinds, bool:files) pure never fails {
+func:best_kind = int64(int64:kinds, bool:files, bool:pictures) pure never fails {
     if (files && ((kinds & AS_FILES) != 0i64)) { pass AS_FILES; }
+    if (pictures && ((kinds & AS_PICTURE) != 0i64)) { pass AS_PICTURE; }
     if ((kinds & AS_UTF8) != 0i64) { pass AS_UTF8; }
     if ((kinds & AS_TEXT) != 0i64) { pass AS_TEXT; }
     if ((kinds & AS_LATIN) != 0i64) { pass AS_LATIN; }
+    if (!files && ((kinds & AS_PICTURE) != 0i64)) { pass AS_PICTURE; }
     pass kinds & AS_FILES;
 };
 fixed int64:FOR_PASTE = 16i64;
 fixed int64:FOR_DROP = 32i64;
-func:ask_offer = NIL(WaylandHost->:h, int64:object, int64:window, int64:purpose, int64:now) never fails {
+func:ask_offer = NIL(WaylandHost->:h, int64:object, int64:window, int64:purpose, bool:pictures, int64:now) never fails {
     int64:k = raw offer_at(h, object);
     if (k < 0i64) { pass NIL; }
-    int64:kind = raw best_kind(h.offers[k].kinds, purpose == FOR_DROP);
+    int64:kind = raw best_kind(h.offers[k].kinds, purpose == FOR_DROP, pictures);
     if (kind == 0i64) { pass NIL; }
     PipeEnds:p = raw new_pipe();
     if (p.reads < 0i64) { pass NIL; }
@@ -633,7 +636,7 @@ func:send_text = NIL(WaylandHost->:h, WireEvent:e, bool:primary, int64:now) neve
     drop add_transfer(@h.transfers, Transfer{ file: (raw copy_file(e.file)) => int64, comes: false, bytes: move(b), at: 0i64, until: now + PATIENCE, what: 0i64, window: -1i64 });
     pass NIL;
 };
-func:set_text = NIL(WaylandHost->:h, bool:primary, fixed uint8[]:bytes) never fails {
+func:set_text = NIL(WaylandHost->:h, bool:primary, bool:picture, fixed uint8[]:bytes) never fails {
     if (primary) {
         drop list_clear(@h.chosen_text);
         drop add_all(@h.chosen_text, bytes);
@@ -647,11 +650,12 @@ func:set_text = NIL(WaylandHost->:h, bool:primary, fixed uint8[]:bytes) never fa
     }
     drop list_clear(@h.clip_text);
     drop add_all(@h.clip_text, bytes);
+    h.clip_picture = picture;
     if (h.data_device == 0i64) { pass NIL; }
     drop end_object(@h.wire, h.own_clip, RQ_WL_DATA_SOURCE_DESTROY);
     h.own_clip = raw new_object(@h.wire, OF_WL_DATA_SOURCE, 0i64);
     drop ask1(@h.wire, h.data, RQ_WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, h.own_clip);
-    drop offer_texts(h, h.own_clip, RQ_WL_DATA_SOURCE_OFFER);
+    if (picture) { drop ask_text(@h.wire, h.own_clip, RQ_WL_DATA_SOURCE_OFFER, string_bytes("image/png")); } else { drop offer_texts(h, h.own_clip, RQ_WL_DATA_SOURCE_OFFER); }
     drop ask2(@h.wire, h.data_device, RQ_WL_DATA_DEVICE_SET_SELECTION, h.own_clip, h.any_serial);
     pass NIL;
 };
@@ -663,18 +667,18 @@ func:offer_texts = NIL(WaylandHost->:h, int64:source, int64:what) never fails {
     drop ask_text(@h.wire, source, what, string_bytes("STRING"));
     pass NIL;
 };
-func:paste = NIL(WaylandHost->:h, int64:window, bool:primary, int64:now, HostEvents->:out) never fails {
+func:paste = NIL(WaylandHost->:h, int64:window, bool:primary, bool:pictures, int64:now, HostEvents->:out) never fails {
     // Our own text needs no way through the compositor
     if (primary && (h.own_chosen != 0i64)) { drop put_input(out, window, raw ui_event(UiEventKind.Paste), h.chosen_text[0i64...h.chosen_text.count]); pass NIL; }
-    if (!primary && (h.own_clip != 0i64)) { drop put_input(out, window, raw ui_event(UiEventKind.Paste), h.clip_text[0i64...h.clip_text.count]); pass NIL; }
-    drop ask_offer(h, is (primary) : h.chosen : h.clip, window, FOR_PASTE, now);
+    if (!primary && (h.own_clip != 0i64)) { drop put_input(out, window, raw ui_event(is (h.clip_picture) : UiEventKind.PastePicture : UiEventKind.Paste), h.clip_text[0i64...h.clip_text.count]); pass NIL; }
+    drop ask_offer(h, is (primary) : h.chosen : h.clip, window, FOR_PASTE, pictures, now);
     pass NIL;
 };
 func:end_drag = NIL(WaylandHost->:h) never fails { drop end_offer(h, h.dragged); h.dragged = 0i64; h.drag_window = -1i64; h.drop_waits = false; pass NIL; };
 func:drag_event = NIL(WaylandHost->:h, UiEventKind:kind, int64:now, HostEvents->:out) never fails {
     int64:k = raw offer_at(h, h.dragged);
     if ((h.drag_window < 0i64) || (k < 0i64)) { pass NIL; }
-    int64:b = raw best_kind(h.offers[k].kinds, true);
+    int64:b = raw best_kind(h.offers[k].kinds, true, false);
     if (b == 0i64) { pass NIL; }
     UiEvent:e = raw pointer_event(h, kind, now);
     e.from = is (b == AS_FILES) : 1i64 : 0i64;
@@ -693,7 +697,7 @@ func:on_data_device = NIL(WaylandHost->:h, WireEvent:e, int64:now, HostEvents->:
             int64:k = raw offer_at(h, h.dragged);
             if ((k < 0i64) || (h.drag_window < 0i64)) { pass NIL; }
             drop place_at(h, h.drag_window, e.n[2i64], e.n[3i64]);
-            int64:b = raw best_kind(h.offers[k].kinds, true);
+            int64:b = raw best_kind(h.offers[k].kinds, true, false);
             drop request(@h.wire, h.dragged, RQ_WL_DATA_OFFER_ACCEPT);
             drop say(@h.wire, h.drag_serial);
             if (b == 0i64) { drop say(@h.wire, 0i64); } else { drop say_kind(h, b, h.offers[k].utf8_name); }
@@ -703,7 +707,7 @@ func:on_data_device = NIL(WaylandHost->:h, WireEvent:e, int64:now, HostEvents->:
         },
         (EV_WL_DATA_DEVICE_MOTION) { if (h.drag_window < 0i64) { pass NIL; } drop place_at(h, h.drag_window, e.n[1i64], e.n[2i64]); drop drag_event(h, UiEventKind.DragOver, raw our_time(@h.clock, e.n[0i64], now), out); },
         (EV_WL_DATA_DEVICE_LEAVE) { if (!h.drop_waits) { drop drag_event(h, UiEventKind.DragLeft, now, out); drop end_drag(h); } },
-        (EV_WL_DATA_DEVICE_DROP) { h.drop_waits = true; drop ask_offer(h, h.dragged, h.drag_window, FOR_DROP, now); },
+        (EV_WL_DATA_DEVICE_DROP) { h.drop_waits = true; drop ask_offer(h, h.dragged, h.drag_window, FOR_DROP, false, now); },
         (*) { }
     }
     pass NIL;
@@ -715,8 +719,8 @@ func:transfer_ends = NIL(WaylandHost->:h, int64:i, bool:well, int64:now, HostEve
     if (comes && well) {
         int64:n = h.transfers[i].bytes.count;
         bool:files = (what & AS_FILES) != 0i64;
-        List<uint8>:t = is (files) : raw paths_of(h.transfers[i].bytes[0i64...n]) : raw clean_text(h.transfers[i].bytes[0i64...n], (what & AS_LATIN) != 0i64);
-        UiEvent:e = raw pointer_event(h, is ((what & FOR_DROP) != 0i64) : UiEventKind.Dropped : UiEventKind.Paste, now);
+        List<uint8>:t = is (files) : raw paths_of(h.transfers[i].bytes[0i64...n]) : raw own_or_clean((what & AS_PICTURE) != 0i64, h.transfers[i].bytes[0i64...n], (what & AS_LATIN) != 0i64);
+        UiEvent:e = raw pointer_event(h, is ((what & FOR_DROP) != 0i64) : UiEventKind.Dropped : (is ((what & AS_PICTURE) != 0i64) : UiEventKind.PastePicture : UiEventKind.Paste), now);
         e.from = is (files) : 1i64 : 0i64;
         drop put_input(out, window, e, t[0i64...t.count]);
     }
@@ -1194,10 +1198,11 @@ impl:WaylandHost:Host = {
     func:do_wish = NIL(Self->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, int64:now, HostEvents->:out) never fails {
         if (self.wire.line.gone) { pass NIL; }
         pick (wish.kind) {
-            (WishKind.Copy) { drop set_text(self, false, bytes); },
-            (WishKind.CopyChosen) { drop set_text(self, true, bytes); },
-            (WishKind.Paste) { drop paste(self, window, false, now, out); },
-            (WishKind.PasteChosen) { drop paste(self, window, true, now, out); },
+            (WishKind.Copy) { drop set_text(self, false, false, bytes); },
+            (WishKind.CopyPicture) { drop set_text(self, false, true, bytes); },
+            (WishKind.CopyChosen) { drop set_text(self, true, false, bytes); },
+            (WishKind.Paste) { drop paste(self, window, false, wish.n == 1i64, now, out); },
+            (WishKind.PasteChosen) { drop paste(self, window, true, false, now, out); },
             (*) { }
         }
         if (!(raw window_ok(self, window))) { pass NIL; }

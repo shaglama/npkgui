@@ -4,10 +4,24 @@ mod:program;
 use "../ui/ui.npk".*;
 use "../ui/events.npk".*;
 use "../ui/touch.npk".*;
+use "../ui/inspector.npk".{show_inspector, look_under};
+pub use "../host/host_types.npk".{WaitFile};              // for who implements Program
 
+// The ends of the two pipes of a `Background`, and how many threads work for it: worker_ends(@b)
+#[derive(Copy)]
+pub struct:WorkerEnds = { int64:jobs; int64:done; int64:count; };
+pub fixed WorkerEnds:NO_WORKERS = WorkerEnds{ jobs: -1i64, done: -1i64, count: 0i64 };
 pub trait:Program = {
     // Says what the window shows just now, and does what somebody has asked for. It is called whenever something has happened, and once more after something was used
     func:view = NIL(Self->:self, Ui->:ui) never fails;
+    // What it does beside that, if anything. The threads that work for it, of which there are at most four
+    func:workers = WorkerEnds(Self->:self) never fails { pass NO_WORKERS; };
+    // The files that it waits for
+    func:files = NIL(Self->:self, List<WaitFile>->:out) never fails { pass NIL; };
+    // A turn of work, until `until`, whenever something has come. Whether its windows have to be described again
+    func:tend = bool(Self->:self, int64:until) never fails { pass false; };
+    // Its last windows are closed
+    func:ends = NIL(Self->:self) never fails { pass NIL; };
 };
 fixed int64:MOST_VIEWS = 6i64;
 // Describes the window until nothing in it is used any more. Says how often that was
@@ -15,9 +29,14 @@ pub func:describe<P: Program> = int64(P->:p, Ui->:ui) never fails {
     int64:n = 0i64;
     while (n < MOST_VIEWS) decreases (MOST_VIEWS - n) {
         n = n + 1i64;
+        bool:watched = ui.inspector.mode != 0i64;
+        int64:began = is (watched) : mono_now() : 0i64;
         drop begin_view(ui);
         drop p.view(ui);
-        if (!(raw end_view(ui))) { break; }
+        if (watched) { drop show_inspector(ui); }
+        bool:again = raw end_view(ui);
+        if (watched) { ui.inspector.view_ns = mono_now() - began; if (raw look_under(ui)) { again = true; } }
+        if (!again) { break; }
     }
     pass n;
 };

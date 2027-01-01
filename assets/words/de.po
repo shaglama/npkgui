@@ -1,0 +1,145 @@
+# The words of npkgui in de
+msgid ""
+msgstr ""
+"Project-Id-Version: npkgui\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Open a file"
+msgstr "Datei öffnen"
+
+msgid "Save as"
+msgstr "Speichern unter"
+
+msgid "Choose a folder"
+msgstr "Ordner auswählen"
+
+msgid "Parent folder"
+msgstr "Übergeordneter Ordner"
+
+msgid "Home folder"
+msgstr "Persönlicher Ordner"
+
+msgid "Folder"
+msgstr "Ordner"
+
+msgid "Reading..."
+msgstr "Wird gelesen …"
+
+msgid "There is no such folder"
+msgstr "Diesen Ordner gibt es nicht"
+
+msgid "This folder can't be read"
+msgstr "Dieser Ordner kann nicht gelesen werden"
+
+msgid "This folder is empty"
+msgstr "Dieser Ordner ist leer"
+
+msgid "Nothing found"
+msgstr "Nichts gefunden"
+
+msgid "Files"
+msgstr "Dateien"
+
+msgid "Name"
+msgstr "Name"
+
+msgid "Find"
+msgstr "Suchen"
+
+msgid "File name"
+msgstr "Dateiname"
+
+msgid "Search in this folder"
+msgstr "In diesem Ordner suchen"
+
+msgid "Show hidden files"
+msgstr "Versteckte Dateien anzeigen"
+
+msgid "There is a file with this name already. Saving replaces it."
+msgstr "Es gibt schon eine Datei mit diesem Namen. Beim Speichern wird sie ersetzt."
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Replace"
+msgstr "Ersetzen"
+
+msgid "Save"
+msgstr "Speichern"
+
+msgid "Choose"
+msgstr "Auswählen"
+
+msgid "Open"
+msgstr "Öffnen"
+
+msgid "Match case"
+msgstr "Groß- und Kleinschreibung beachten"
+
+msgid "Previous match"
+msgstr "Vorheriger Treffer"
+
+msgid "Next match"
+msgstr "Nächster Treffer"
+
+msgid "Not found"
+msgstr "Nicht gefunden"
+
+msgid "1000 or more"
+msgstr "1000 oder mehr"
+
+msgid "Replace with"
+msgstr "Ersetzen durch"
+
+msgid "Replace all"
+msgstr "Alle ersetzen"
+
+msgid "Close"
+msgstr "Schließen"
+
+msgid "%d found"
+msgid_plural "%d found"
+msgstr[0] "%d gefunden"
+msgstr[1] "%d gefunden"
+
+msgid "%d replaced"
+msgid_plural "%d replaced"
+msgstr[0] "%d ersetzt"
+msgstr[1] "%d ersetzt"
+
+msgid "Undo"
+msgstr "Rückgängig"
+
+msgid "Redo"
+msgstr "Wiederholen"
+
+msgid "Cut"
+msgstr "Ausschneiden"
+
+msgid "Copy"
+msgstr "Kopieren"
+
+msgid "Paste"
+msgstr "Einfügen"
+
+msgid "Select all"
+msgstr "Alles auswählen"
+
+msgid "Menu"
+msgstr "Menü"
+
+msgid "Minimize"
+msgstr "Minimieren"
+
+msgid "Restore"
+msgstr "Wiederherstellen"
+
+msgid "Maximize"
+msgstr "Maximieren"
+
+msgid "Commands"
+msgstr "Befehle"

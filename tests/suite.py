@@ -21,6 +21,9 @@ CACHE = Path.home() / ".cache/npkgui"
 LEVELS = "O0", "O2"
 # Where the fonts are that come with the library, and no others: every machine gives the same
 os.environ["NPKGUI_DATA_DIR"] = str(ROOT / "assets")
+# And everybody reads English
+os.environ["LC_ALL"] = "C.UTF-8"
+os.environ.pop("LANGUAGE", None)
 
 
 def enum(name: str, source: str) -> list[str]:

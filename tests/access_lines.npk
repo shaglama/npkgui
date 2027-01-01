@@ -1,0 +1,34 @@
+mod:access_lines;
+
+// What is different for a screen reader, as lines: N for what is new or other, M for what has moved, G for what is gone, F for who has the focus.
+use "../src/system/os_files.npk".{add_all};
+use "../src/ui/access_changes.npk".*;
+use "../src/ui/access_tree.npk".{role_name};
+use "../src/ui/events.npk".*;
+
+pub func:tell_changes = NIL(AccessUpdate->:u, List<uint8>->:o) never fails {
+    int64:i = 0i64;
+    while (i < u.nodes.count) decreases (u.nodes.count - i) {
+        AccessFacts:f = u.nodes[i];
+        string:role = raw role_name(f.role);
+        string:s = `N &{f.key} &{f.parent} &{f.state} &{f.x} &{f.y} &{f.width} &{f.height} &{f.number} &{f.place_in} &{role}|`;
+        drop add_all(o, string_bytes(s));
+        drop add_all(o, u.text[f.name_from...f.name_to]);
+        drop list_push(o, 124u8);
+        int64:k = f.value_from;
+        while (k < f.value_to) decreases (f.value_to - k) { drop list_push(o, is (u.text[k] == 10u8) : 124u8 : u.text[k]); k = k + 1i64; }
+        drop list_push(o, 124u8);
+        k = f.children_from;
+        while (k < f.children_to) decreases (f.children_to - k) { string:c = ` &{u.children[k]}`; drop add_all(o, string_bytes(c)); k = k + 1i64; }
+        drop list_push(o, 10u8);
+        i = i + 1i64;
+    }
+    i = 0i64;
+    while (i < u.moved.count) decreases (u.moved.count - i) { AccessMove:m = u.moved[i]; string:s = `M &{m.key} &{m.x} &{m.y} &{m.width} &{m.height}`; drop add_all(o, string_bytes(s)); drop list_push(o, 10u8); i = i + 1i64; }
+    i = 0i64;
+    while (i < u.gone.count) decreases (u.gone.count - i) { string:s = `G &{u.gone[i]}`; drop add_all(o, string_bytes(s)); drop list_push(o, 10u8); i = i + 1i64; }
+    string:s = `F &{u.focus} &{is (u.refocused) : 1i64 : 0i64}`;
+    drop add_all(o, string_bytes(s));
+    drop list_push(o, 10u8);
+    pass NIL;
+};

@@ -1,0 +1,97 @@
+mod:desk;
+
+// What a desktop has for its programs besides windows: dialogs for files, notifications, somebody who opens links, colours that are the same everywhere, a screen reader. Each of these may be missing, and a program runs as well without any of them. What the desktop
+// says comes as events of the host, in the queue that the window system's are in.
+use "../../../nitpick/lib/nproc.npk".*;
+use "../system/os_files.npk".{add_all, answer_of};
+use "../host/host_types.npk".*;
+use "../host/waiting.npk".{is_ready};
+use "../ui/events.npk".*;
+use "../ui/access_changes.npk".{AccessUpdate};
+use "../contracts/app_errors.npk".*;
+
+// Everything has a default that does nothing. `window` is the number that the host has given
+pub trait:Desk = {
+    // The DESK_ bits. They may change while the program runs
+    func:desk_can = int64(Self->:self) never fails { pass 0i64; };
+    // A wish of a window: a dialog, a link, a notification, something to be said. Whether it was taken. `handle` is how other programs know the window
+    func:desk_wish = bool(Self->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, fixed uint8[]:handle, int64:now, HostEvents->:out) never fails { pass false; };
+    // A key before the window gets it, for an input method that is asked through the desktop. Whether it keeps it; what it gives back comes as Input with a 1 in `a`
+    func:desk_key = bool(Self->:self, int64:window, UiEvent:e, fixed uint8[]:text, int64:now) never fails { pass false; };
+    // Somebody types in this window, or nobody does any more
+    func:desk_typing = NIL(Self->:self, int64:window, TypingState:t, fixed uint8[]:around) never fails { pass NIL; };
+    // What is different in a window, while DESK_READER is there. With `whole` it is all that there is
+    func:desk_tree = NIL(Self->:self, int64:window, fixed uint8[]:title, AccessUpdate->:update, bool:whole, int64:now) never fails { pass NIL; };
+    func:desk_closed = NIL(Self->:self, int64:window, int64:now) never fails { pass NIL; };
+    // To wait for, and when to look again, or -1
+    func:desk_files = NIL(Self->:self, List<WaitFile>->:out) never fails { pass NIL; };
+    func:desk_moment = int64(Self->:self) never fails { pass -1i64; };
+    // What has come since, without waiting for anything
+    func:desk_in = NIL(Self->:self, int64:now, HostEvents->:out) never fails { pass NIL; };
+    func:desk_ends = NIL(Self->:self) never fails { pass NIL; };
+};
+// A desktop that offers nothing
+pub struct:NoDesk = { int64:unused; };
+impl:NoDesk:Desk = { };
+// A desktop of which nothing is known but that it may have xdg-open, which most have
+pub struct:PlainDesk = { List<Proc>:openers; List<bool>:there; };
+pub func:plain_desk = PlainDesk() never fails { pass PlainDesk{ openers: raw list_init::<Proc>(1i64), there: raw list_init::<bool>(1i64) }; };
+impl:PlainDesk:Desk = {
+    func:desk_can = int64(PlainDesk->:self) never fails { pass DESK_LINKS; };
+    func:desk_wish = bool(PlainDesk->:self, int64:_~window, UiWish:wish, fixed uint8[]:bytes, fixed uint8[]:_~handle, int64:_~now, HostEvents->:_~out) never fails {
+        if (wish.kind != WishKind.OpenLink) { pass false; }
+        if (!(raw is_link(bytes))) { pass true; }
+        Result<Proc>:r = spawn_opener(bytes);
+        if (r.is_error) { pass true; }
+        Proc:p = move(r.value);
+        int64:i = 0i64;
+        while (i < self.there.count) decreases (self.there.count - i) { if (!self.there[i]) { self.openers[i] = move(p); self.there[i] = true; pass true; } i = i + 1i64; }
+        drop list_push(@self.openers, move(p));
+        drop list_push(@self.there, true);
+        pass true;
+    };
+    func:desk_files = NIL(PlainDesk->:self, List<WaitFile>->:out) never fails {
+        int64:i = 0i64;
+        while (i < self.there.count) decreases (self.there.count - i) { if (self.there[i]) { drop list_push(out, WaitFile{ file: (self.openers[i].pidfd.value) => int64, reads: true, writes: false }); } i = i + 1i64; }
+        pass NIL;
+    };
+    func:desk_in = NIL(PlainDesk->:self, int64:_~now, HostEvents->:_~out) never fails {
+        int64:i = 0i64;
+        while (i < self.there.count) decreases (self.there.count - i) { if (self.there[i]) { if (raw is_ready((self.openers[i].pidfd.value) => int64)) { drop proc_reap(@self.openers[i]); self.there[i] = false; } } i = i + 1i64; }
+        pass NIL;
+    };
+    // Who opens something goes on without us
+    func:desk_ends = NIL(PlainDesk->:self) never fails { pass NIL; };
+};
+// A link that may be handed to another program: one with a scheme, and without anything that isn't in a link. Nothing else is, for it may come from a text that somebody has sent
+pub func:is_link = bool(fixed uint8[]:l) never fails {
+    if ((l.len < 3i64) || (l.len > 16384i64)) { pass false; }
+    int64:i = 0i64;
+    while (i < l.len) decreases (l.len - i) {
+        uint8:c = l[i];
+        bool:letter = ((c >= 65u8) && (c <= 90u8)) || ((c >= 97u8) && (c <= 122u8));
+        if (c == 58u8) { break; }
+        if (!letter && ((i == 0i64) || !(((c >= 48u8) && (c <= 57u8)) || (c == 43u8) || (c == 45u8) || (c == 46u8)))) { pass false; }
+        i = i + 1i64;
+    }
+    if ((i < 2i64) || (i + 1i64 >= l.len)) { pass false; }
+    while (i < l.len) decreases (l.len - i) { if ((l[i] <= 32u8) || (l[i] == 127u8)) { pass false; } i = i + 1i64; }
+    pass true;
+};
+// xdg-open is a script that is found by the shell, which puts it into a session of its own, so that it isn't ended with us
+func:spawn_opener = Proc(fixed uint8[]:link) {
+    ProcArgs:a = raw args_init();
+    defer { drop args_free(@a); }
+    relay args_push(@a, "sh");
+    relay args_push(@a, "-c");
+    relay args_push(@a, "xdg-open \"$1\" > /dev/null 2>&1 < /dev/null & exit 0");
+    relay args_push(@a, "sh");
+    relay args_push(@a, string_from_bytes(link.ptr, link.len));
+    ProcArgs:e = raw args_init();
+    defer { drop args_free(@e); }
+    cstring[]:all = environ();
+    int64:i = 0i64;
+    while (i < all.len) decreases (all.len - i) { relay args_push_cstring(@e, all[i]); i = i + 1i64; }
+    Path:shell = relay path_parse("/bin/sh");
+    pass (relay proc_spawn(shell, @a, @e));
+};

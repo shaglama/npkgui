@@ -14,6 +14,11 @@ mod:script_player;
 //     key Ctrl+S
 //     type Hello              the rest of the line
 //     wait 250                milliseconds
+//     until notes.txt         something has this name: what is done in the background takes its real time for it, but at most ten seconds; "gone NAME" for the other way
+//     desk 7                  what the desktop can do: the sum of the DESK_ bits
+//     wishes out.txt          what the program has asked of the window system and the desktop since the last time: for each a number, two more, and its bytes
+//     answer 0 /a/b.txt       to the dialog that was asked for last: 0 and the path, or 1 when somebody gave up, or 2 when there is none
+//     inspect                 what F12 does where a program allows it: figures, then boxes, then neither
 //     shot out.png            a picture
 //     tree out.txt            what a screen reader would be told
 use "../../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS, Scene, new_scene, end_scene, SurfaceId, SurfaceKind, surface_desc, open_surface, close_surface, draw_scene, surface_as_file, end_renderer, PictureFile, FileKind};
@@ -21,6 +26,9 @@ use "../../../npkrender-scene/src/contracts/geometry.npk".{higher_of, lower_of};
 use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
 use "../fonts/fonts.npk".{FontPolicy};
 use "../system/os_files.npk".{add_all, write_whole, same_text};
+use "../host/host_types.npk".{WaitFile};
+use "../host/waiting.npk".{wait_for};
+use "./background.npk".{background_worker};
 use "../text/paragraph.npk".{TextEngine, text_engine};
 use "../text/utf8.npk".*;
 use "../ui/theme.npk".*;
@@ -29,6 +37,8 @@ use "../ui/icons.npk".*;
 use "../ui/ui.npk".*;
 use "../ui/ui_paint.npk".*;
 use "../ui/access_tree.npk".*;
+use "../ui/inspector.npk".{turn_inspector};
+use "../ui/catalog.npk".{read_catalog, read_words};
 use "./program.npk".*;
 
 func:number_in = int64(fixed uint8[]:l, int64:which) never fails {
@@ -59,10 +69,57 @@ func:find_named = int64(Ui->:ui, fixed uint8[]:name) never fails {
 };
 pub struct:Played = { int64:lines; int64:wrong; int64:views; int64:frames; };      // `wrong`: the first line that couldn't be done, from 1, or 0
 pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
+    WorkerEnds:w = raw p.workers();
+    drop background_worker(w.jobs, w.done, 0i64, w.count);
+    drop background_worker(w.jobs, w.done, 1i64, w.count);
+    drop background_worker(w.jobs, w.done, 2i64, w.count);
+    drop background_worker(w.jobs, w.done, 3i64, w.count);
+    Result<Played>:r = await play_lines(p, script);
+    drop p.ends();
+    if (r.is_error) { fail (r.err); }
+    pass r.value;
+};
+func:is_named = bool(Ui->:ui, fixed uint8[]:name) never fails {
+    int64:i = 0i64;
+    while (i < ui.nodes.count) decreases (ui.nodes.count - i) { if (raw same_text(ui.words[ui.nodes[i].name_from...ui.nodes[i].name_to], name)) { pass true; } i = i + 1i64; }
+    pass false;
+};
+// The clock stands still meanwhile
+func:work_until<P: Program> = bool(P->:p, Ui->:ui, fixed uint8[]:name, bool:there) never fails {
+    int64:patience = mono_now() + 10000000000i64;
+    List<WaitFile>:files = raw list_init::<WaitFile>(4i64);
+    while ((raw is_named(ui, name)) != there) unbounded {
+        int64:now = mono_now();
+        if (now > patience) { pass false; }
+        if (raw p.tend(now + 4000000i64)) { discard(raw describe(p, ui)); continue; }
+        drop list_clear(@files);
+        drop p.files(@files);
+        drop wait_for(files[0i64...files.count], now + 100000000i64);
+    }
+    pass true;
+};
+func:put_number = NIL(List<uint8>->:o, int64:v) never fails { string:n = `&{v} `; drop add_all(o, string_bytes(n)); pass NIL; };
+func:wish_text = List<uint8>(Ui->:ui) never fails {
+    List<uint8>:o = raw list_init::<uint8>(256i64);
+    int64:i = 0i64;
+    while (i < ui.wishes.count) decreases (ui.wishes.count - i) {
+        UiWish:w = ui.wishes[i];
+        drop put_number(@o, w.kind =>! int64);
+        drop put_number(@o, w.n);
+        drop put_number(@o, w.a);
+        drop add_all(@o, ui.wish_bytes[w.from...w.to]);
+        drop list_push(@o, 10u8);
+        i = i + 1i64;
+    }
+    pass move(o);
+};
+async func:play_lines<P: Program> = Played(P->:p, fixed uint8[]:script) {
     SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
     TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
     Icons:icons = raw new_icons();
-    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons) }, raw dark_theme());
+    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures) }, raw dark_theme());
+    List<uint8>:stock = raw read_words("");
+    ui.stock_words = raw read_catalog(stock[0i64...stock.count]);
     UiEvents:q = raw ui_events();
     Scene:s = raw new_scene();
     int64:wide = 800i64;
@@ -72,6 +129,7 @@ pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
     Played:so_far = Played{ lines: 0i64, wrong: 0i64, views: 0i64, frames: 0i64 };
     int64:from = 0i64;
     bool:dirty = true;
+    int64:asked = 0i64;                         // the number of the last dialog
     while (from < script.len) decreases (script.len - from) {
         int64:to = from;
         while (to < script.len) decreases (script.len - to) { if (script[to] == 10u8) { break; } to = to + 1i64; }
@@ -91,6 +149,8 @@ pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
             dirty = true;
         }
         else if (raw begins(l, "window ")) { ui.window = raw number_in(l, 1i64); dirty = true; }
+        else if (raw begins(l, "desk ")) { ui.desk = raw number_in(l, 1i64); dirty = true; }
+        else if (raw begins(l, "inspect")) { drop turn_inspector(@ui); dirty = true; }
         else if (raw begins(l, "full")) { ui.states = WINDOW_ACTIVE | WINDOW_FULL; dirty = true; }
         else if (raw begins(l, "theme ")) { ui.theme = is (raw begins(rest, "light")) : raw light_theme() : (is (raw begins(rest, "contrast")) : raw contrast_theme() : raw dark_theme()); dirty = true; }
         else {
@@ -154,6 +214,16 @@ pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
                     so_far.views = so_far.views + (raw describe(p, @ui));
                 }
             }
+            else if (raw begins(l, "until ")) { good = raw work_until(p, @ui, rest, true); }
+            else if (raw begins(l, "gone ")) { good = raw work_until(p, @ui, rest, false); }
+            else if (raw begins(l, "wishes ")) { List<uint8>:t = raw wish_text(@ui); good = raw write_whole(rest, t[0i64...t.count], false); drop list_clear(@ui.wishes); drop list_clear(@ui.wish_bytes); }
+            else if (raw begins(l, "answer ")) {
+                UiEvent:e = raw ui_event(UiEventKind.Chosen);
+                e.button = asked;
+                e.from = raw number_in(l, 1i64);
+                e.time_ns = ui.now;
+                drop put_event(@q, e, rest[(raw rest_of(rest))...rest.len]);
+            }
             else if (raw begins(l, "shot ")) {
                 int64:w = ((wide * ui.scale_120) + 119i64) / 120i64;
                 int64:h = ((high * ui.scale_120) + 119i64) / 120i64;
@@ -169,6 +239,8 @@ pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
             else if (raw begins(l, "tree ")) { List<uint8>:t = raw access_text(@ui); good = raw write_whole(rest, t[0i64...t.count], false); }
             else if (!(raw begins(l, "#"))) { good = false; }
             drop take_events(p, @ui, @q);
+            int64:k = 0i64;
+            while (k < ui.wishes.count) decreases (ui.wishes.count - k) { if (ui.wishes[k].kind == WishKind.AskFile) { asked = ui.wishes[k].n; } k = k + 1i64; }
         }
         if (!good) { so_far.wrong = so_far.lines; break; }
     }

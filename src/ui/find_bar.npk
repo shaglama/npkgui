@@ -42,7 +42,8 @@ pub func:find_bar = NIL(Ui->:ui, FindBar->:f, CodeView->:v, CodeBuffer->:b) neve
     l.box.shrink = 0i64;
     l.role = Role.ToolBar;
     discard(raw open_box(ui, l));
-    drop name_node(ui, raw open_node(ui), string_bytes("Find"));
+    string:find = raw word(ui, "Find");
+    drop name_node(ui, raw open_node(ui), string_bytes(find));
     FieldLook:k = raw field_look();
     k.width = 240i64;
     k.role = Role.SearchBox;
@@ -52,7 +53,7 @@ pub func:find_bar = NIL(Ui->:ui, FindBar->:f, CodeView->:v, CodeBuffer->:b) neve
     if (f.fresh) { f.fresh = false; ui.focus = field; drop choose_in(ui, field, 0i64, f.what.count); }
     bool:back = raw key_pressed(ui, field, KEY_ENTER, MOD_SHIFT);
     bool:leaves = (raw key_pressed(ui, field, KEY_ESCAPE, 0i64));
-    FieldUsed:u = raw text_input(ui, "Find", string_bytes("Find"), @f.what, k);
+    FieldUsed:u = raw text_input(ui, find, string_bytes(find), @f.what, k);
     bool:other = !(raw same_text(v.find[0i64...v.find.count], f.what[0i64...f.what.count]));
     if (other) { drop list_clear(@v.find); int64:i = 0i64; while (i < f.what.count) decreases (f.what.count - i) { drop list_push(@v.find, f.what[i]); i = i + 1i64; } }
     if (other || (f.counted != b.version)) {
@@ -65,20 +66,22 @@ pub func:find_bar = NIL(Ui->:ui, FindBar->:f, CodeView->:v, CodeBuffer->:b) neve
     if (u.changed && (f.count > 0i64)) { Selection:m = raw main_selection(b); drop select_only(b, is (m.at < m.anchor) : m.at : m.anchor, is (m.at < m.anchor) : m.at : m.anchor); discard(raw find_again(v, b, false)); }
     if (u.entered) { discard(raw find_again(v, b, false)); }
     if (back) { discard(raw find_again(v, b, true)); }
-    if (raw button_of(ui, string_bytes(""), string_bytes("Aa"), string_bytes("Capitals count"), ButtonKind.Quiet, true, v.find_case)) { v.find_case = !v.find_case; f.counted = 0i64; }
-    if (raw icon_button(ui, "arrow-up", "The one before")) { discard(raw find_again(v, b, true)); }
-    if (raw icon_button(ui, "arrow-down", "The next one")) { discard(raw find_again(v, b, false)); }
-    string:s = is (f.what.count == 0i64) : "" : (is (f.count == 0i64) : "Nowhere" : (is (f.count >= 1000i64) : "1000 or more" : `&{f.count} found`));
+    string:letters = raw word(ui, "Match case");
+    if (raw button_of(ui, string_bytes(""), string_bytes("Aa"), string_bytes(letters), ButtonKind.Quiet, true, v.find_case)) { v.find_case = !v.find_case; f.counted = 0i64; }
+    if (raw icon_button(ui, "arrow-up", raw word(ui, "Previous match"))) { discard(raw find_again(v, b, true)); }
+    if (raw icon_button(ui, "arrow-down", raw word(ui, "Next match"))) { discard(raw find_again(v, b, false)); }
+    string:s = is (f.what.count == 0i64) : "" : (is (f.count == 0i64) : raw word(ui, "Not found") : (is (f.count >= 1000i64) : raw word(ui, "1000 or more") : raw counted(ui, "%d found", "%d found", f.count)));
     if (string_bytes(s).len > 0i64) { drop hint(ui, s); }
     if (f.replaces) {
         FieldLook:r = raw field_look();
         r.width = 200i64;
         drop named(ui, "replace with");
-        discard(raw text_input(ui, "Replace with", string_bytes("Replace with"), @f.with_this, r));
-        if (raw button(ui, "Replace all")) { int64:n = raw replace_all(v, b, f.with_this[0i64...f.with_this.count], ui.now); drop notify(ui, `&{n} replaced`, NOTE_PLAIN); }
+        string:with_what = raw word(ui, "Replace with");
+        discard(raw text_input(ui, with_what, string_bytes(with_what), @f.with_this, r));
+        if (raw button(ui, raw word(ui, "Replace all"))) { int64:n = raw replace_all(v, b, f.with_this[0i64...f.with_this.count], ui.now); drop notify(ui, raw counted(ui, "%d replaced", "%d replaced", n), NOTE_PLAIN); }
     }
     drop spring(ui);
-    if ((raw icon_button(ui, "close", "Close")) || leaves) { f.shown = false; ui.focus = v.key; }
+    if ((raw icon_button(ui, "close", raw word(ui, "Close"))) || leaves) { f.shown = false; ui.focus = v.key; }
     drop close_box(ui);
     pass NIL;
 };

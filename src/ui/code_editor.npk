@@ -18,6 +18,7 @@ use "./row_heights.npk".*;
 use "./code_buffer.npk".*;
 use "./ui.npk".*;
 use "./controls.npk".*;
+use "./menus.npk".{text_menu, keys_of_deed};
 use "./text_edit.npk".{word_around, TextPair, lay_out_kept, moved_in, caret_in, place_in, boxes_kept};
 
 // --- What a program says about its code
@@ -1081,6 +1082,7 @@ pub func:code_editor<S: CodeSource> = EditorUsed(Ui->:ui, string:name, CodeView-
     int64:key = raw coming_key(ui);
     v.key = key;
     Theme:th = ui.theme;
+    drop keys_of_deed(ui, key);
     EditorUsed:used = EditorUsed{ changed: false, moved: false, focused: ui.focus == key, key: key, marked_row: -1i64, hovered: -1i64 };
     drop make_styles(ui, v);
     drop measure_code(ui, v);
@@ -1167,6 +1169,15 @@ pub func:code_editor<S: CodeSource> = EditorUsed(Ui->:ui, string:name, CodeView-
     }
     if (ui.clicked == key) { v.by = 0i64; Selection:m = raw main_selection(b); if (m.at != m.anchor) { List<uint8>:o = raw copy_chosen(b); drop wish(ui, WishKind.CopyChosen, o[0i64...o.count], 0i64); } }
 
+    // Somebody who can't see it
+    if (ui.asked.key == key) {
+        ui.again = true;
+        List<uint8>:w = raw list_init::<uint8>(ui.asked_text.count + 1i64);
+        drop add_all(@w, ui.asked_text[0i64...ui.asked_text.count]);
+        if (ui.asked.deed == AccessDeed.Choose) { drop select_only(b, raw held(ui.asked.other, 0i64, raw rope_length(@b.rope)), raw held(ui.asked.number, 0i64, raw rope_length(@b.rope))); }
+        if ((ui.asked.deed == AccessDeed.SetText) && !b.read_only) { drop select_only(b, 0i64, raw rope_length(@b.rope)); discard(raw paste_text(b, w[0i64...w.count], ui.now)); }
+        if ((ui.asked.deed == AccessDeed.Insert) && !b.read_only) { discard(raw paste_text(b, w[0i64...w.count], ui.now)); }
+    }
     // The keyboard
     if (used.focused) {
         if (ui.key_there && (ui.preedit.count == 0i64)) { if (raw code_key(ui, v, b, source, comment, raw higher((room_h / v.row_h) - 2i64, 1i64))) { ui.key_there = false; ui.again = true; } }
@@ -1248,8 +1259,10 @@ pub func:code_editor<S: CodeSource> = EditorUsed(Ui->:ui, string:name, CodeView-
     discard(raw open_box(ui, l));
     int64:outer = raw open_node(ui);
     drop name_node(ui, outer, string_bytes(name));
-    ui.nodes[outer].number = main.at;
-    ui.nodes[outer].least = main.anchor;
+    int64:first_told = raw value_first(raw rope_length(@b.rope), main.at);
+    List<uint8>:told = raw list_init::<uint8>(VALUE_PIECE);
+    drop rope_copy(@b.rope, first_told, raw lower(raw rope_length(@b.rope), first_told + VALUE_PIECE), @told);
+    drop value_text(ui, outer, told[0i64...told.count], first_told, raw rope_length(@b.rope), main.at, main.anchor);
     Look:c = raw look(raw box_style());
     c.box.shrink = 0i64;
     c.box.own = Place.Start;
@@ -1393,6 +1406,8 @@ pub func:code_editor<S: CodeSource> = EditorUsed(Ui->:ui, string:name, CodeView-
     if (used.focused && ui.active) { ui.caret_since = raw kept(ui, key, 0i64); }
     if ((raw is_hovered(ui, key)) && (sx >= gutter) && (sx < room_w - mini_w) && (ui.now >= ui.hover_since + 450000000i64) && (v.seen.count > 0i64)) { TextPlace:q = raw byte_under(ui, v, b, px - gutter, py); used.hovered = q.at; }
     else if (raw is_hovered(ui, key)) { drop wake_by(ui, ui.hover_since + 450000000i64); }
+    Selection:chosen = raw main_selection(b);
+    drop text_menu(ui, key, !b.read_only, chosen.at != chosen.anchor, raw can_undo(b), raw can_redo(b));
     pass used;
 };
 func:typing_there = NIL(Ui->:ui, CodeBuffer->:b) never fails {

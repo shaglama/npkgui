@@ -290,6 +290,9 @@ def typing(player):
 UTF8 = "text/plain;charset=utf-8"
 
 
+PNG = b"\x89PNG\r\n\x1a\n\0\0\r\n" + bytes(range(256))
+
+
 def asked_for(w: Mock, interface, n):
     w.until(lambda: len(w.called(interface, "receive")) == n, what="for the question for a text")
     return w.called(interface, "receive")[-1]
@@ -366,6 +369,16 @@ def clipboard(player):
         os.close(f)
         w.until(lambda: any(l[0] == "Paste" for l in w.lines))
         assert kind == "UTF8_STRING" and given(w.heard("Paste")[0]) == b"small"
+        # A picture, for who wants one rather than a text, and where there is no text; nothing in it is touched
+        for n, (kinds, wanted) in enumerate((([UTF8, "image/png"], 1), (["text/html", "image/png"], 0))):
+            w.send(d, "selection", w.offer("wl_data_offer", d, kinds))
+            w.round()
+            w.say(f"wish 0 paste {wanted} -")
+            kind, f = asked_for(w, "wl_data_offer", 6 + n)
+            os.write(f, PNG)
+            os.close(f)
+            w.until(lambda: any(l[0] == "PastePicture" for l in w.lines))
+            assert kind == "image/png" and given(w.heard("PastePicture")[0]) == PNG and not w.heard("Paste")
 
 
 def copying(player):
@@ -405,6 +418,19 @@ def copying(player):
             assert given(w.heard("Paste")[0]) == text.encode() and not [c for c in w.calls[n:] if c[2] == "receive"]
             w.send(number, "cancelled")
             w.until(lambda: number not in w.objects.all)
+        n = len(w.called("wl_data_source", "offer"))
+        w.say(f"wish 0 copy_picture 0 {plain(PNG)}")
+        w.until(lambda: len(w.called("wl_data_device", "set_selection")) == 3)
+        assert [x[0] for x in w.called("wl_data_source", "offer")[n:]] == ["image/png"]
+        a = os.pipe()
+        w.send(w.called("wl_data_device", "set_selection")[-1][0], "send", "image/png", a[1])
+        os.close(a[1])
+        w.until(lambda: select.select([a[0]], [], [], 0)[0])
+        assert os.read(a[0], 1000) == PNG
+        os.close(a[0])
+        w.say("wish 0 paste 0 -")
+        w.until(lambda: any(l[0] == "PastePicture" for l in w.lines))
+        assert given(w.heard("PastePicture")[0]) == PNG
 
 
 def dragging(player):

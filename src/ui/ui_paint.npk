@@ -12,6 +12,7 @@ use "./theme.npk".*;
 use "./events.npk".*;
 use "./icons.npk".*;
 use "./ui.npk".*;
+use "./inspector.npk".{paint_outlines};
 
 pub fixed int64:PICTURE_ICON = 0i64;            // the number of an icon, in the colour of its text
 pub fixed int64:PICTURE_PIXELS = 1i64;          // a PictureId
@@ -217,6 +218,8 @@ func:paint_layers = NIL(Ui->:ui, Scene->:s) never fails {
     while (l < ui.layers.count) decreases (ui.layers.count - l) {
         if (ui.layers[l].pop >= 0i64) { l = l + 1i64; continue; }
         if (ui.layers[l].modal) { BoxQ6:all = BoxQ6{ x0: 0i64, y0: 0i64, x1: ui.width, y1: ui.height }; QuadStyle:q = raw filled(ui.theme.shade); q.radii = raw rounded(ui, all, 0i64); drop draw_quad(s, all, q); }
+        // The inspector's own layer is the last
+        if ((ui.inspector.mode == 2i64) && (l == ui.layers.count - 1i64)) { drop paint_outlines(ui, s); }
         drop paint_layer(ui, s, l);
         l = l + 1i64;
     }

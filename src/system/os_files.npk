@@ -90,10 +90,10 @@ func:write_all = bool(int64:file, fixed uint8[]:from) never fails {
 pub func:write_whole = bool(fixed uint8[]:path, fixed uint8[]:bytes, bool:private) never fails {
     List<uint8>:beside = raw list_init::<uint8>(path.len + 32i64);
     drop add_all(@beside, path);
-    string:mark = `.new-&{raw answer_of(sys(39i64))}`;
+    string:mark = `.new-&{raw answer_of(sys(186i64))}`;
     drop add_all(@beside, string_bytes(mark));
     fixed uint8[]:name = beside[0i64...beside.count];
-    // One that was left behind by a program with the same number
+    // One that was left behind by a thread with the same number
     discard(raw call_path(SYS_UNLINK, name, 0i64));
     int64:file = raw open_at(name, WRITE_NEW, is (private) : 384i64 : 420i64);
     if (file < 0i64) { pass false; }
@@ -102,6 +102,44 @@ pub func:write_whole = bool(fixed uint8[]:path, fixed uint8[]:bytes, bool:privat
     drop close_it(file);
     if (good) { buffer:from = raw path_bytes(name); buffer:to = raw path_bytes(path); good = (raw answer_of(sys(SYS_RENAME, from[0i64...from.len].ptr, to[0i64...to.len].ptr))) >= 0i64; }
     if (!good) { discard(raw call_path(SYS_UNLINK, name, 0i64)); }
+    pass good;
+};
+// Somebody's own file gets another content, as a whole or not at all. It keeps who may do what with it, a link goes on leading to it, and where nothing may be put beside it, it is written where it is
+pub func:replace_file = bool(fixed uint8[]:path, fixed uint8[]:bytes) never fails {
+    buffer:p = raw path_bytes(path);
+    int64:there = raw answer_of(sys(SYS_OPENAT, HERE, p[0i64...p.len].ptr, 2621440i64, 0i64));           // O_PATH | O_CLOEXEC: which file it is, without opening it
+    if (there < 0i64) { pass (raw write_whole(path, bytes, false)); }
+    buffer:b = buffer_new(4096i64);
+    buffer:facts = buffer_new(STAT_BYTES);
+    string:own = `/proc/self/fd/&{there}`;
+    buffer:link = raw path_bytes(string_bytes(own));
+    int64:n = raw answer_of(sys(SYS_READLINK, link[0i64...link.len].ptr, b[0i64...4096i64].ptr, 4096i64));
+    int64:mode = is ((raw answer_of(sys(SYS_FSTAT, there, facts[0i64...STAT_BYTES].ptr))) >= 0i64) : raw number_at(facts[0i64...STAT_BYTES], 24i64, 4i64) : 420i64;
+    drop close_it(there);
+    if ((n <= 0i64) || (n >= 4096i64) || ((mode & 61440i64) != 32768i64)) { pass false; }
+    List<uint8>:beside = raw list_init::<uint8>(n + 32i64);
+    drop add_all(@beside, b[0i64...n]);
+    string:mark = `.new-&{raw answer_of(sys(186i64))}`;
+    drop add_all(@beside, string_bytes(mark));
+    fixed uint8[]:name = beside[0i64...beside.count];
+    discard(raw call_path(SYS_UNLINK, name, 0i64));
+    int64:file = raw open_at(name, WRITE_NEW, 384i64);
+    if (file >= 0i64) {
+        bool:good = raw write_all(file, bytes);
+        if (good) { discard(raw answer_of(sys(91i64, file, mode & 4095i64))); discard(raw answer_of(sys(SYS_FSYNC, file))); }
+        drop close_it(file);
+        buffer:from = raw path_bytes(name);
+        buffer:to = raw path_bytes(b[0i64...n]);
+        if (good) { good = (raw answer_of(sys(SYS_RENAME, from[0i64...from.len].ptr, to[0i64...to.len].ptr))) >= 0i64; }
+        if (!good) { discard(raw call_path(SYS_UNLINK, name, 0i64)); }
+        pass good;
+    }
+    // O_WRONLY | O_TRUNC | O_CLOEXEC
+    file = raw open_at(b[0i64...n], 524801i64, 0i64);
+    if (file < 0i64) { pass false; }
+    bool:good = raw write_all(file, bytes);
+    if (good) { discard(raw answer_of(sys(SYS_FSYNC, file))); }
+    drop close_it(file);
     pass good;
 };
 // A folder and all that it is in, as far as they aren't there yet
@@ -184,4 +222,29 @@ pub func:own_folder = string() never fails {
     if (n <= 1i64) { pass ""; }
     fixed uint8[]:t = b[0i64...(n - 1i64)];
     pass string_concat(string_from_bytes(t.ptr, t.len), "");
+};
+func:is_openable = bool(string:path) never fails { int64:f = raw open_to_read(string_bytes(path)); drop close_it(f); pass f >= 0i64; };
+// Something that comes with this library, like keymaps/us.xkb: in the folder that NPKGUI_DATA_DIR names, beside the program in ../share/npkgui or in assets, or in npkgui where the system keeps what programs share. "" when it is nowhere
+pub func:shared_path = string(string:name) never fails {
+    string:given = raw own_value("NPKGUI_DATA_DIR");
+    string:more = string_concat("/", name);
+    if (string_bytes(given).len > 0i64) { string:a = string_concat(given, more); if (raw is_openable(a)) { pass move(a); } }
+    string:here = raw own_folder();
+    string:b = string_concat(string_concat(here, "/../share/npkgui"), more);
+    if (raw is_openable(b)) { pass move(b); }
+    string:c = string_concat(string_concat(here, "/assets"), more);
+    if (raw is_openable(c)) { pass move(c); }
+    string:all = raw own_value("XDG_DATA_DIRS");
+    if (string_bytes(all).len == 0i64) { all = "/usr/local/share:/usr/share"; }
+    fixed uint8[]:t = string_bytes(all);
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) {
+        int64:to = i;
+        while (to < t.len) decreases (t.len - to) { if (t[to] == 58u8) { break; } to = to + 1i64; }
+        fixed uint8[]:one = t[i...to];
+        string:d = string_concat(string_concat(string_from_bytes(one.ptr, one.len), "/npkgui"), more);
+        if (raw is_openable(d)) { pass move(d); }
+        i = to + 1i64;
+    }
+    pass "";
 };

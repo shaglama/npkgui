@@ -44,6 +44,7 @@ func:shut_menu = NIL(Ui->:ui, int64:key) never fails {
 };
 // Opens the layer of a menu. N_FRESH says how: 0 just now, 2 just now and with the keyboard, which then is on its first entry; 1 it was there already, or the focus stays where it is
 fixed int64:N_FRESH = 8i64;
+fixed int64:N_HAS = 9i64;                      // in which view it was there
 fixed int64:N_FIRST = 0i64;                     // of the layer itself
 func:open_menu_layer = NIL(Ui->:ui, int64:key, UiLayer:at, int64:least_w, Role:role) never fails {
     Look:l = raw menu_look(ui);
@@ -268,10 +269,23 @@ pub func:open_menu = bool(Ui->:ui, string:text) never fails {
     drop keep(ui, bar, N_FRESH, 1i64);
     pass true;
 };
+// Whether something further inside, under the pointer, has a menu as well: then that is the one that is meant
+func:another_has = bool(Ui->:ui, int64:key) never fails {
+    if (ui.event.kind != UiEventKind.ButtonDown) { pass false; }
+    int64:i = 0i64;
+    while (i < ui.under.count) decreases (ui.under.count - i) {
+        if (ui.under[i] == key) { pass false; }
+        int64:m = raw find_memo(ui, raw mixed(ui.under[i], 32452843i64));
+        if (m >= 0i64) { if (ui.memos[m].n[N_HAS] >= ui.view - 1i64) { pass true; } }
+        i = i + 1i64;
+    }
+    pass false;
+};
 // The menu of a thing, that comes with the right button or the menu key
 pub func:context_menu = bool(Ui->:ui, int64:key) never fails {
     int64:own = raw mixed(key, 32452843i64);
-    if (raw menu_asked(ui, key)) {
+    drop keep(ui, own, N_HAS, ui.view);
+    if (!(raw another_has(ui, key)) && (raw menu_asked(ui, key))) {
         bool:by_key = ui.event.kind == UiEventKind.KeyDown;
         Placed:p = raw place_of(ui, key);
         drop keep(ui, own, N_X, is (by_key) : p.x + 512i64 : ui.pointer_x);
@@ -285,11 +299,46 @@ pub func:context_menu = bool(Ui->:ui, int64:key) never fails {
     drop open_menu_layer(ui, own, raw at_place(BoxQ6{ x0: x, y0: y, x1: x, y1: y }, Side.Below), 0i64, Role.Menu);
     pass true;
 };
+// The menu of a text that one can write in, or only read: the entries do what the keys beside them do. `chosen`: something is
+pub func:text_menu = NIL(Ui->:ui, int64:key, bool:writes, bool:chosen, bool:undo, bool:redo) never fails {
+    if (!(raw context_menu(ui, key))) { pass NIL; }
+    AccessDeed:d = AccessDeed.None;
+    if (writes) {
+        if (raw menu_item_if(ui, "undo", raw word(ui, "Undo"), "Ctrl+Z", undo)) { d = AccessDeed.Undo; }
+        if (raw menu_item_if(ui, "redo", raw word(ui, "Redo"), "Ctrl+Y", redo)) { d = AccessDeed.Redo; }
+        drop menu_line(ui);
+        if (raw menu_item_if(ui, "cut", raw word(ui, "Cut"), "Ctrl+X", chosen)) { d = AccessDeed.Cut; }
+    }
+    if (raw menu_item_if(ui, "copy", raw word(ui, "Copy"), "Ctrl+C", chosen)) { d = AccessDeed.Copy; }
+    if (writes) { if (raw menu_item(ui, "paste", raw word(ui, "Paste"), "Ctrl+V")) { d = AccessDeed.Paste; } }
+    drop menu_line(ui);
+    if (raw menu_item(ui, "", raw word(ui, "Select all"), "Ctrl+A")) { d = AccessDeed.ChooseAll; }
+    drop close_menu(ui);
+    if (d != AccessDeed.None) { ui.later = AccessAsk{ key: key, deed: d, number: 0i64, other: 0i64 }; ui.again = true; }
+    pass NIL;
+};
+// What such an entry has asked for comes as the keys that do it
+pub func:keys_of_deed = NIL(Ui->:ui, int64:key) never fails {
+    if (ui.asked.key != key) { pass NIL; }
+    KeyChord:c = raw chord_of_deed(ui.asked.deed);
+    if (c.key == 0i64) { pass NIL; }
+    UiEvent:e = raw ui_event(UiEventKind.KeyDown);
+    e.key = c.key;
+    e.base_key = c.key;
+    e.mods = c.mods;
+    e.time_ns = ui.now;
+    ui.event = e;
+    drop list_clear(@ui.event_text);
+    ui.key_there = true;
+    ui.focus = key;
+    pass NIL;
+};
 // A button that opens a menu below it
 pub func:menu_button = bool(Ui->:ui, string:picture, string:text) never fails {
     int64:key = raw coming_key(ui);
     bool:was = raw is_open_menu(ui, key);
-    bool:used = raw button_of(ui, string_bytes(picture), string_bytes(text), string_bytes("Menu"), is (string_bytes(text).len == 0i64) : ButtonKind.Quiet : ButtonKind.Plain, true, false);
+    string:name = raw word(ui, "Menu");
+    bool:used = raw button_of(ui, string_bytes(picture), string_bytes(text), string_bytes(name), is (string_bytes(text).len == 0i64) : ButtonKind.Quiet : ButtonKind.Plain, true, false);
     int64:n = raw node_of_key(ui, key);
     ui.nodes[n].state = is (was) : STATE_OPEN | STATE_CAN_OPEN : STATE_CAN_OPEN;
     if (used && was) { drop shut_menu(ui, key); pass false; }
@@ -400,7 +449,7 @@ pub func:open_dialog = bool(Ui->:ui, string:title, int64:width, bool->:shown) ne
     drop row(ui, 8i64);
         drop heading(ui, title, 2i64);
         drop spring(ui);
-        if (raw icon_button(ui, "close", "Close")) { <-shown = false; }
+        if (raw icon_button(ui, "close", raw word(ui, "Close"))) { <-shown = false; }
     drop close_box(ui);
     pass true;
 };

@@ -1,0 +1,71 @@
+mod:words_player;
+
+// Asks catalogues: words_player FILE, where FILE has for each of them a line `catalog SIZE` and its bytes, and then lines `N TEXT`, with N -1 for a text without a number. `languages LIST ONE` says what would be looked for.
+use "./batch.npk".*;
+use "../src/ui/catalog.npk".*;
+use "../src/system/os_files.npk".{add_all, same_text};
+
+func:number_at = int64(fixed uint8[]:b, int64:from) never fails {
+    int64:i = from;
+    bool:below = false;
+    if (i < b.len) { if (b[i] == 45u8) { below = true; i = i + 1i64; } }
+    int64:v = 0i64;
+    while (i < b.len) decreases (b.len - i) { if ((b[i] < 48u8) || (b[i] > 57u8) || (v > 900000000000000000i64)) { break; } v = (v * 10i64) + (b[i] => int64) - 48i64; i = i + 1i64; }
+    pass is (below) : -v : v;
+};
+func:starts = bool(fixed uint8[]:l, string:w) never fails { fixed uint8[]:b = string_bytes(w); if (l.len < b.len) { pass false; } pass (raw same_text(l[0i64...b.len], b)); };
+func:space_after = int64(fixed uint8[]:l, int64:from) never fails { int64:i = from; while (i < l.len) decreases (l.len - i) { if (l[i] == 32u8) { pass i; } i = i + 1i64; } pass l.len; };
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:f = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    Catalog:c = raw no_catalog();
+    List<uint8>:o = raw list_init::<uint8>(65536i64);
+    int64:at = 0i64;
+    while (at < f.bytes.len) decreases (f.bytes.len - at) {
+        int64:to = at;
+        while (to < f.bytes.len) decreases (f.bytes.len - to) { if (f.bytes[to] == 10u8) { break; } to = to + 1i64; }
+        fixed uint8[]:l = f.bytes[at...to];
+        at = to + 1i64;
+        if (raw starts(l, "catalog ")) {
+            int64:size = raw number_at(l, 8i64);
+            Catalog:n = raw read_catalog(f.bytes[at...at + size]);
+            c = move(n);
+            at = at + size;
+            string:s = `catalog &{c.count} &{c.forms}`;
+            drop add_all(@o, string_bytes(s));
+        }
+        else if (raw starts(l, "languages ")) {
+            int64:k = raw space_after(l, 10i64);
+            List<uint8>:g = raw languages_of(l[10i64...k], l[(is (k < l.len) : k + 1i64 : k)...l.len]);
+            int64:i = 0i64;
+            while (i < g.count) decreases (g.count - i) { drop list_push(@o, is (g[i] == 10u8) : 32u8 : g[i]); i = i + 1i64; }
+        }
+        else {
+            int64:k = raw space_after(l, 0i64);
+            drop list_push(@o, is (raw said_as(@c, l[(is (k < l.len) : k + 1i64 : k)...l.len], raw number_at(l, 0i64), @o)) : 43u8 : 45u8);
+        }
+        drop list_push(@o, 10u8);
+    }
+    discard(raw write_full(STDOUT, o[0i64...o.count]));
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

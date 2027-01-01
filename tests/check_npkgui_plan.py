@@ -50,7 +50,7 @@ later = {"src/seed/npkgui_seed.npk", "src/seed/npkf1_integration_seed.npk", "src
 # The toolkit's blueprint still has the files that were planned. It is written anew when all of it is there
 toolkit = (ROOT / "research/NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md").read_text()
 known |= set(re.findall(r"^\d+\. \*\*`(AT-TK-\d\d)`", toolkit, re.M))
-later |= {f for f in files if re.match(r"src/(ui|app|host)/|assets/keymaps/|tools/gen_(keysym|wayland)|tests/(tk|wayland_|x_side|x_mock|host_player|access_player|evdev_player|vm_console|packets_player|window_player|ui_player|typing_player|rope_player|editor_player|keymap_player|keymaps|layout_trees|boxes|golden_ui)", f)}
+later |= {f for f in files if re.match(r"src/(ui|app|host)/|src/contracts/app_errors|assets/(keymaps|words)/|tools/(gen_keysym|gen_wayland|make_words)|tests/(tk|background_player|words_player|access_lines|test_desk|wayland_|x_side|x_mock|host_player|access_player|evdev_player|vm_console|packets_player|window_player|ui_player|typing_player|rope_player|editor_player|keymap_player|keymaps|layout_trees|boxes|golden_ui)", f)}
 assert set(owner) == files - later, sorted(set(owner) ^ (files - later))
 used = "".join(p.read_text() for p in [ROOT / "scripts/ci.sh", *(ROOT / "tests").glob("*.py")])
 spoken = {f"{family}-{int(n):02}" for family, group in re.findall(r"(AT-(?:GUI|TK))-((?:\d\d(?:, )?)+)", used) for n in group.strip(", ").split(", ")}

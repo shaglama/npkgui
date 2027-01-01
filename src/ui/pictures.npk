@@ -1,0 +1,55 @@
+mod:pictures;
+
+// Pictures of a program: from files of many kinds or from its own pixels, shown as large as there is room, copied and pasted. The renderer keeps them, in every size that is needed, until the program says that it doesn't want them any more.
+use "../../../npkrender-scene/src/assets/pictures.npk".{Pictures, PictureFile, FileKind, read_picture, add_picture, change_picture, drop_picture, picture_info, file_of_picture};
+use "../../../npkrender-scene/src/contracts/scene.npk".{PictureId, NO_PICTURE};
+use "./box_style.npk".*;
+use "./events.npk".*;
+use "./ui.npk".*;
+use "./ui_paint.npk".{PICTURE_PIXELS};
+
+// --- To have one
+// From a file: PNG, JPEG, WebP, GIF, QOI, BMP, ICO and others. NO_PICTURE when it can't be read. A large one takes a while: picture_soon of a Background reads it without anybody waiting
+pub func:load_picture = PictureId(Ui->:ui, fixed uint8[]:file) never fails { pass (raw read_picture(raw pictures_of(ui), file, 0i64)); };
+// From rows of pixels: blue, green, red and alpha, multiplied by alpha, each row `stride` bytes after the one before
+pub func:new_picture = PictureId(Ui->:ui, int64:width, int64:height, fixed uint8[]:pixels, int64:stride) never fails { pass (raw add_picture(raw pictures_of(ui), width, height, pixels, stride)); };
+// Other pixels for a part of it
+pub func:update_picture = bool(Ui->:ui, PictureId:p, int64:x, int64:y, int64:width, int64:height, fixed uint8[]:pixels, int64:stride) never fails { pass (raw change_picture(raw pictures_of(ui), p, x, y, width, height, pixels, stride)); };
+pub func:forget_picture = NIL(Ui->:ui, PictureId:p) never fails { drop drop_picture(raw pictures_of(ui), p); pass NIL; };
+#[derive(Copy)]
+pub struct:PictureSize = { int64:width; int64:height; };                // in its own pixels; 0 when it isn't there
+pub func:picture_size = PictureSize(Ui->:ui, PictureId:p) never fails {
+    pass PictureSize{ width: (raw picture_info(raw pictures_of(ui), p)).width, height: (raw picture_info(raw pictures_of(ui), p)).height };
+};
+
+// --- To show it
+// In `width` x `height` logical pixels at most, and no larger than it is, with the sides that it has. 0 for one of them: whatever the other one makes of it. `name` is what somebody hears who can't see it
+pub func:picture = NIL(Ui->:ui, string:name, PictureId:p, int64:width, int64:height) never fails {
+    PictureSize:s = raw picture_size(ui, p);
+    if ((s.width < 1i64) || (s.height < 1i64)) { discard(raw put_fixed(ui, raw look(raw box_style()), 0i64, 0i64)); pass NIL; }
+    // In 64ths of a logical pixel, as on a screen with one pixel for each
+    int64:w = s.width << 6i64;
+    int64:h = s.height << 6i64;
+    if ((width > 0i64) && (w > (width << 6i64))) { h = raw at_least_one((h * (width << 6i64)) / w); w = width << 6i64; }
+    if ((height > 0i64) && (h > (height << 6i64))) { w = raw at_least_one((w * (height << 6i64)) / h); h = height << 6i64; }
+    Look:l = raw look(raw box_style());
+    l.role = Role.Image;
+    l.box.shrink = 0i64;
+    l.box.own = Place.Start;                    // or what it is in would pull it wide
+    int64:n = raw put_fixed(ui, l, w, h);
+    drop name_node(ui, n, string_bytes(name));
+    ui.nodes[n].picture = p.id;
+    ui.nodes[n].picture_kind = PICTURE_PIXELS;
+    pass NIL;
+};
+func:at_least_one = int64(int64:v) pure never fails { pass is (v < 1i64) : 1i64 : v; };
+
+// --- The clipboard
+// For other programs it is a PNG file. What they have copied comes with the event PastePicture, in the view after paste_picture or after somebody has pressed Ctrl+V where only a picture was to be had: load_picture(ui, ui.event_text[...])
+pub func:copy_picture = bool(Ui->:ui, PictureId:p) never fails {
+    PictureFile:f = raw file_of_picture(raw pictures_of(ui), p, FileKind.Png);
+    if (f.length < 1i64) { pass false; }
+    drop wish(ui, WishKind.CopyPicture, f.bytes[0i64...f.length], 0i64);
+    pass true;
+};
+pub func:paste_picture = NIL(Ui->:ui) never fails { drop wish(ui, WishKind.Paste, string_bytes(""), 1i64); pass NIL; };

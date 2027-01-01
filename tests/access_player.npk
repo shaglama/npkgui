@@ -4,6 +4,7 @@ mod:access_player;
 // changes are said: `N` lines for what is new or different (key, parent, role, state, name = value, number, children), `M` for what has moved, `G` for what is gone, and `F` for what has the focus.
 use "./batch.npk".*;
 use "../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS};
+use "./access_lines.npk".*;
 use "../src/app/gallery.npk".*;
 use "../src/app/program.npk".*;
 use "../src/fonts/fonts.npk".{FontPolicy};
@@ -15,6 +16,7 @@ use "../src/ui/events.npk".*;
 use "../src/ui/icons.npk".*;
 use "../src/ui/theme.npk".*;
 use "../src/ui/ui.npk".*;
+use "../src/contracts/app_errors.npk".*;
 use "../src/contracts/ui_errors.npk".*;
 use "../src/contracts/render_errors.npk".*;
 
@@ -25,39 +27,13 @@ func:word_is = bool(fixed uint8[]:l, int64:which, string:w) never fails { int64:
 // _ for a space in names
 func:same_name = bool(fixed uint8[]:name, fixed uint8[]:said) never fails { if (name.len != said.len) { pass false; } int64:i = 0i64; while (i < name.len) decreases (name.len - i) { if ((name[i] != said[i]) && !((name[i] == 32u8) && (said[i] == 95u8))) { pass false; } i = i + 1i64; } pass name.len > 0i64; };
 func:key_of_name = int64(Ui->:ui, fixed uint8[]:said) never fails { int64:i = ui.nodes.count; while (i > 0i64) decreases i { i = i - 1i64; if ((ui.nodes[i].role != Role.None) && (raw same_name(ui.words[ui.nodes[i].name_from...ui.nodes[i].name_to], said))) { pass ui.nodes[i].key; } } pass 0i64; };
-func:tell_changes = NIL(AccessUpdate->:u, List<uint8>->:o) never fails {
-    int64:i = 0i64;
-    while (i < u.nodes.count) decreases (u.nodes.count - i) {
-        AccessFacts:f = u.nodes[i];
-        string:role = raw role_name(f.role);
-        string:s = `N &{f.key} &{f.parent} &{f.state} &{f.x} &{f.y} &{f.width} &{f.height} &{f.number} &{f.place_in} &{role}|`;
-        drop add_all(o, string_bytes(s));
-        drop add_all(o, u.text[f.name_from...f.name_to]);
-        drop list_push(o, 124u8);
-        int64:k = f.value_from;
-        while (k < f.value_to) decreases (f.value_to - k) { drop list_push(o, is (u.text[k] == 10u8) : 124u8 : u.text[k]); k = k + 1i64; }
-        drop list_push(o, 124u8);
-        k = f.children_from;
-        while (k < f.children_to) decreases (f.children_to - k) { string:c = ` &{u.children[k]}`; drop add_all(o, string_bytes(c)); k = k + 1i64; }
-        drop list_push(o, 10u8);
-        i = i + 1i64;
-    }
-    i = 0i64;
-    while (i < u.moved.count) decreases (u.moved.count - i) { AccessMove:m = u.moved[i]; string:s = `M &{m.key} &{m.x} &{m.y} &{m.width} &{m.height}`; drop add_all(o, string_bytes(s)); drop list_push(o, 10u8); i = i + 1i64; }
-    i = 0i64;
-    while (i < u.gone.count) decreases (u.gone.count - i) { string:s = `G &{u.gone[i]}`; drop add_all(o, string_bytes(s)); drop list_push(o, 10u8); i = i + 1i64; }
-    string:s = `F &{u.focus} &{is (u.refocused) : 1i64 : 0i64}`;
-    drop add_all(o, string_bytes(s));
-    drop list_push(o, 10u8);
-    pass NIL;
-};
 async func:main = int32(cstring[]:argv) {
     if (argv.len < 2i64) { exit 0i32; }
     FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
     SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
     TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
     Icons:icons = raw new_icons();
-    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons) }, raw dark_theme());
+    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures) }, raw dark_theme());
     UiEvents:q = raw ui_events();
     Gallery:g = raw new_gallery();
     AccessPast:past = raw access_past();
@@ -78,8 +54,8 @@ async func:main = int32(cstring[]:argv) {
         if (raw word_is(l, 0i64, "do")) {
             int64:a = raw word_at(l, 1i64);
             int64:key = raw key_of_name(@ui, l[a...(raw word_end(l, a))]);
-            AccessDeed:d = is (raw word_is(l, 2i64, "press")) : AccessDeed.Press : (is (raw word_is(l, 2i64, "focus")) : AccessDeed.Focus : (is (raw word_is(l, 2i64, "number")) : AccessDeed.SetNumber : (is (raw word_is(l, 2i64, "text")) : AccessDeed.SetText : AccessDeed.Show)));
-            good = raw access_do(@ui, key, d, raw number_of(l, 3i64), l[(raw word_at(l, 4i64))...l.len]);
+            AccessDeed:d = is (raw word_is(l, 2i64, "press")) : AccessDeed.Press : (is (raw word_is(l, 2i64, "focus")) : AccessDeed.Focus : (is (raw word_is(l, 2i64, "number")) : AccessDeed.SetNumber : (is (raw word_is(l, 2i64, "text")) : AccessDeed.SetText : (is (raw word_is(l, 2i64, "open")) : AccessDeed.Open : (is (raw word_is(l, 2i64, "use")) : AccessDeed.Use : (is (raw word_is(l, 2i64, "choose")) : AccessDeed.Choose : (is (raw word_is(l, 2i64, "insert")) : AccessDeed.Insert : AccessDeed.Show)))))));
+            good = raw access_do(@ui, key, d, raw number_of(l, 3i64), is (d == AccessDeed.Choose) : raw number_of(l, 4i64) : 0i64, l[(raw word_at(l, 4i64))...l.len]);
         }
         else if (raw word_is(l, 0i64, "key")) {
             KeyChords:c = raw key_chords(l[4i64...l.len]);
@@ -108,6 +84,7 @@ async func:main = int32(cstring[]:argv) {
 };
 func:failsafe = int32(Error:e) {
     pick (e) {
+        (EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 104i32; },
         (OutOfBounds)       { exit 94i32; },
         (IntOverflow)       { exit 93i32; },
         (DivByZero)         { exit 97i32; },

@@ -15,9 +15,12 @@ pub enum:UiEventKind = {
     FingerDown; FingerMove; FingerUp; FingersGone;                  // on the screen; `button` is the number of the finger. The last: they meant something else
     FocusIn; FocusOut;
     Paste;                                      // the clipboard, as the text
+    PastePicture;                               // a picture was there instead: the text is a PNG file
     DragOver; DragLeft; Dropped;                // files or text from somewhere else, and `from` is 1 for files; the last with its text, or one path in each line
     CloseAsked;                                 // somebody wants the window gone. It goes, but for a program that says stay_open in this view
     ThemeChanged;
+    Chosen;                                     // somebody has answered a dialog of the desktop: `button` is the number that it was asked with, `from` is 0, or 1 when they have given up, or 2 when there was none after all; the text has a path in each part, with a 0 behind it
+    NoteUsed;                                   // somebody has clicked the desktop's notification with the number `button`; the text is the name of what they chose, or nothing
     Wake;                                       // nothing but time has passed, or something outside is different
 };
 pub fixed int64:MOD_SHIFT = 1i64;
@@ -186,10 +189,18 @@ pub enum:Pointer = { Arrow; Hand; Text; Wait; Cross; Move; NotAllowed; Grab; Gra
 
 // What the program would like the window system to do. The bytes of a wish are beside it
 #[derive(Copy)]
-pub enum:WishKind = { Copy; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; Raise; Token; NewWindow; };            // Raise: to the front, with a token from who has asked for it. Token: one that somebody else may use. NewWindow: with the number n, the size a x b and a title
+pub enum:WishKind = { Copy; CopyPicture; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; Raise; Token; NewWindow; AskFile; Notify; };            // Raise: to the front, with a token from who has asked for it. Token: one that somebody else may use. NewWindow: with the number n, the size a x b and a title
+// CopyPicture: the bytes are a PNG file. Paste: a text if there is one, else a picture; with `n` 1 a picture if there is one.
+// AskFile: a dialog of the desktop, where it has one (DESK_DIALOGS). `n`: its number, `a`: 0 to open a file, 1 to save one, 2 for a folder; the bytes are lines: its title, the path where it begins, the name to save as. Notify: with the number `n` outside of the window; the bytes
+// are its title, a line end and its text
 #[derive(Copy)]
 pub struct:UiWish = { WishKind:kind; int64:from; int64:to; int64:n; int64:a; int64:b; };       // the bytes are `wish_bytes`
 
+// What the desktop can do just now besides showing windows: `ui.desk`
+pub fixed int64:DESK_DIALOGS = 1i64;
+pub fixed int64:DESK_LINKS = 2i64;
+pub fixed int64:DESK_NOTES = 4i64;
+pub fixed int64:DESK_READER = 8i64;             // a screen reader or a test wants to know what is in the windows
 // How a window is just now
 pub fixed int64:WINDOW_ACTIVE = 1i64;
 pub fixed int64:WINDOW_MAXIMIZED = 2i64;
@@ -210,8 +221,25 @@ pub enum:Role = {
     MenuBar; Menu; MenuItem; MenuItemCheckBox; ToolBar; TabList; Tab; TabPanel; Tree; TreeItem; Table; Row; Cell; ColumnHeader;
     Dialog; Alert; Status; ToolTip; ScrollBar; Separator; Document; Code; Canvas;
 };
-// What a screen reader, or a test, does with something by its key
+// What a screen reader, or a test, does with something by its key. Press: a click; Use: a double click, which opens a file in a list; Open: shows what is in it, or doesn't any more; Show: scrolled to where it can be seen. In a text, whose places are bytes of what it
+// says as its value: Choose, from `other` to the caret at `number`; Insert, in place of what is chosen; SetText, in place of everything
 #[derive(Copy)]
-pub enum:AccessDeed = { None; Press; Focus; SetNumber; SetText; Show; };         // Show: scrolled to where it can be seen
+pub enum:AccessDeed = { None; Press; Focus; SetNumber; SetText; Show; Open; Use; Choose; Insert; Cut; Copy; Paste; ChooseAll; Undo; Redo; };
+pub func:deed_of = AccessDeed(int64:n) pure never fails {
+    fixed AccessDeed[16]:ALL = [AccessDeed.None, AccessDeed.Press, AccessDeed.Focus, AccessDeed.SetNumber, AccessDeed.SetText, AccessDeed.Show, AccessDeed.Open, AccessDeed.Use, AccessDeed.Choose, AccessDeed.Insert, AccessDeed.Cut, AccessDeed.Copy, AccessDeed.Paste, AccessDeed.ChooseAll, AccessDeed.Undo, AccessDeed.Redo];
+    pass is ((n > 0i64) && (n < 16i64)) : ALL[is ((n > 0i64) && (n < 16i64)) : n : 0i64] : AccessDeed.None;
+};
+// The keys that do the same as the last six
+pub func:chord_of_deed = KeyChord(AccessDeed:d) pure never fails {
+    pick (d) {
+        (AccessDeed.Cut) { pass KeyChord{ key: 120i64, mods: MOD_CTRL }; },
+        (AccessDeed.Copy) { pass KeyChord{ key: 99i64, mods: MOD_CTRL }; },
+        (AccessDeed.Paste) { pass KeyChord{ key: 118i64, mods: MOD_CTRL }; },
+        (AccessDeed.ChooseAll) { pass KeyChord{ key: 97i64, mods: MOD_CTRL }; },
+        (AccessDeed.Undo) { pass KeyChord{ key: 122i64, mods: MOD_CTRL }; },
+        (AccessDeed.Redo) { pass KeyChord{ key: 121i64, mods: MOD_CTRL }; },
+        (*) { pass KeyChord{ key: 0i64, mods: 0i64 }; }
+    }
+};
 #[derive(Copy)]
-pub struct:AccessAsk = { int64:key; AccessDeed:deed; int64:number; };
+pub struct:AccessAsk = { int64:key; AccessDeed:deed; int64:number; int64:other; };

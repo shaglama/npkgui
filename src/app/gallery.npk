@@ -15,10 +15,15 @@ use "../ui/rope.npk".*;
 use "../ui/code_buffer.npk".*;
 use "../ui/code_editor.npk".*;
 use "../ui/find_bar.npk".*;
+use "../ui/pictures.npk".*;
+use "../../../npkrender-scene/src/contracts/scene.npk".{PictureId, NO_PICTURE};
 use "./nitpick_source.npk".*;
 use "../text/paragraph.npk".{TextAlign};
 use "../system/os_files.npk".{add_all};
+use "../host/host_types.npk".{WaitFile};
 use "./program.npk".*;
+use "./background.npk".*;
+use "./file_chooser.npk".*;
 
 // A tree of made-up files: three folders deep, with eight things in each
 struct:Shelf = { List<int64>:entries; List<int64>:open; };         // what can be seen, and which folders are open. An entry is its path in octal digits, with a 1 in front
@@ -28,12 +33,14 @@ pub struct:Gallery = {
     int64:row; int64:sorted; bool:down; int64:side; int64:entry; Shelf:shelf; int64:list_tab;
     bool:palette; List<uint8>:asked; bool:framed;
     CodeBuffer:code; CodeView:code_view; NitpickSource:source; FindBar:find;
+    PictureId:shown; int64:looks; bool:wants_picture;           // a picture, the one that is on its way, and whether the dialog is for one
+    Background:work; FileChooser:files; List<uint8>:path; List<uint8>:coming_path; bool:begun; int64:reads; int64:writes;          // a file for the code page; `begun`: what was there before has made room for it
 };
 func:text_of = List<uint8>(string:s) never fails { List<uint8>:l = raw list_init::<uint8>(64i64); drop add_all(@l, string_bytes(s)); pass move(l); };
 pub func:new_gallery = Gallery() never fails {
     Gallery:g = Gallery{ page: 0i64, pressed: 0i64, wrap: true, spell: false, sync: true, size: 2i64, volume: 40i64, name: raw text_of("Ada Lovelace"), word: raw text_of("sesame"),
         notes: raw text_of("The engine weaves algebraic patterns.\nIt does so wherever there is room for them."), mail: raw text_of(""), about: false, font: 1i64, row: 3i64, sorted: 0i64, down: true, side: 200i64, entry: 0i64,
-        shelf: Shelf{ entries: raw list_init::<int64>(16i64), open: raw list_init::<int64>(4i64) }, list_tab: 0i64, palette: false, asked: raw text_of(""), framed: false, code: raw code_buffer(), code_view: raw code_view(), source: raw nitpick_source(4291640890u32), find: raw find_bar_state() };
+        shelf: Shelf{ entries: raw list_init::<int64>(16i64), open: raw list_init::<int64>(4i64) }, list_tab: 0i64, palette: false, asked: raw text_of(""), framed: false, code: raw code_buffer(), code_view: raw code_view(), source: raw nitpick_source(4291640890u32), find: raw find_bar_state(), shown: NO_PICTURE, looks: 0i64, wants_picture: false, work: raw background(2i64), files: raw file_chooser(), path: raw text_of("scales.npk"), coming_path: raw text_of(""), begun: false, reads: 0i64, writes: 0i64 };
     drop list_push(@g.shelf.open, 8i64);
     drop list_push(@g.shelf.open, 65i64);
     drop fill_shelf(@g.shelf);
@@ -74,14 +81,14 @@ impl:Gallery:Program = {
         drop menu_bar(ui);
             if (raw open_menu(ui, "File")) {
                 if (raw menu_item(ui, "file", "New", "Ctrl+N")) { self.pressed = 1000i64; }
-                if (raw menu_item(ui, "folder-open", "Open...", "Ctrl+O")) { self.pressed = 1001i64; }
+                if (raw menu_item(ui, "folder-open", "Open...", "Ctrl+O")) { self.pressed = 1001i64; drop ask_open(self); }
                 if (raw open_submenu(ui, "clock", "Open recent")) {
                     if (raw menu_item(ui, "", "notes.txt", "")) { self.pressed = 1002i64; }
                     if (raw menu_item(ui, "", "engine.npk", "")) { self.pressed = 1003i64; }
                     drop close_menu(ui);
                 }
                 drop menu_line(ui);
-                discard(raw menu_item_if(ui, "save", "Save", "Ctrl+S", false));
+                if (raw menu_item_if(ui, "save", "Save as...", "Ctrl+Shift+S", self.writes == 0i64)) { drop ask_save(self); }
                 if (raw menu_item(ui, "", "Quit", "Ctrl+Q")) { drop wish(ui, WishKind.Close, string_bytes(""), 0i64); }
                 drop close_menu(ui);
             }
@@ -99,6 +106,8 @@ impl:Gallery:Program = {
         drop close_box(ui);
         if (raw shortcut(ui, "Alt+Z")) { self.wrap = !self.wrap; }
         if (raw shortcut(ui, "Ctrl+Q")) { drop wish(ui, WishKind.Close, string_bytes(""), 0i64); }
+        if (raw shortcut(ui, "Ctrl+O")) { drop ask_open(self); }
+        if (raw shortcut(ui, "Ctrl+Shift+S")) { drop ask_save(self); }
         if (raw shortcut(ui, "F1")) { self.about = true; }
         if (raw shortcut(ui, "Ctrl+Shift+P")) { self.palette = true; }
         drop divider(ui);
@@ -106,17 +115,112 @@ impl:Gallery:Program = {
             drop pages(self, ui);
             discard(raw splitter(ui, "Width of the list of pages", @self.side, 120i64, 400i64, false));
             drop fill_column(ui, 0i64);
-                if (self.page == 0i64) { drop controls_page(self, ui); } else if (self.page == 1i64) { drop lists_page(self, ui); } else if (self.page == 2i64) { drop code_page(self, ui); } else { drop colours_page(self, ui); }
+                if (self.page == 0i64) { drop controls_page(self, ui); } else if (self.page == 1i64) { drop lists_page(self, ui); } else if (self.page == 2i64) { drop code_page(self, ui); } else if (self.page == 3i64) { drop colours_page(self, ui); } else { drop pictures_page(self, ui); }
             drop close_box(ui);
         drop close_box(ui);
-        int64:what = raw command_palette(ui, "Type a command", "Show controls\nShow lists\nShow code\nShow colours\nWrap long lines\tAlt+Z\nAbout this gallery\tF1", @self.asked, @self.palette);
-        if ((what >= 0i64) && (what < 4i64)) { self.page = what; }
-        if (what == 4i64) { self.wrap = !self.wrap; }
-        if (what == 5i64) { self.about = true; }
+        if (raw open_dialog(ui, "About this gallery", 380i64, @self.about)) {
+            drop label(ui, "Every control that a program can use, with what it takes to use them.");
+            discard(raw web_link(ui, "npkgui on GitHub", "https://github.com/shaglama/npkgui"));
+            drop dialog_buttons(ui);
+                if (raw button(ui, "Copy details")) { drop notify(ui, "Copied", NOTE_PLAIN); }
+                if (raw main_button(ui, "Done")) { self.about = false; }
+            drop close_box(ui);
+            drop close_dialog(ui);
+        }
+        drop tend_files(self, ui);
+        int64:what = raw command_palette(ui, "Type a command", "Show controls\nShow lists\nShow code\nShow colours\nShow pictures\nWrap long lines\tAlt+Z\nAbout this gallery\tF1", @self.asked, @self.palette);
+        if ((what >= 0i64) && (what < 5i64)) { self.page = what; }
+        if (what == 5i64) { self.wrap = !self.wrap; }
+        if (what == 6i64) { self.about = true; }
         drop show_notes(ui);
         pass NIL;
     };
+    func:workers = WorkerEnds(Gallery->:self) never fails { pass (raw worker_ends(@self.work)); };
+    func:files = NIL(Gallery->:self, List<WaitFile>->:out) never fails { drop background_files(@self.work, out); pass NIL; };
+    func:tend = bool(Gallery->:self, int64:until) never fails {
+        bool:news = raw tend_background(@self.work, until);
+        // What has come of a file goes into the text at once: one can read its beginning while the rest is on its way
+        if (self.reads > 0i64) {
+            List<uint8>:b = raw list_init::<uint8>(1048576i64);
+            while (mono_now() < until) unbounded { drop list_clear(@b); if ((raw take_bytes(@self.work, self.reads, @b, 1048576i64)) == 0i64) { break; } drop make_room(self); discard(raw load_piece(@self.code, b[0i64...b.count])); news = true; }
+        }
+        pass news;
+    };
+    func:ends = NIL(Gallery->:self) never fails { drop end_background(@self.work); pass NIL; };
 };
+// --- Files for the code page
+func:folder_of = List<uint8>(fixed uint8[]:path) never fails { List<uint8>:p = raw list_init::<uint8>(path.len + 1i64); if (path.len > 0i64) { if (path[0i64] == 47u8) { drop add_all(@p, path); } } pass move(p); };
+func:name_in = string(fixed uint8[]:path) never fails { int64:i = path.len; while (i > 0i64) decreases i { if (path[i - 1i64] == 47u8) { break; } i = i - 1i64; } fixed uint8[]:n = path[i...path.len]; pass string_concat(string_from_bytes(n.ptr, n.len), ""); };
+func:ask_open = NIL(Gallery->:self) never fails { self.wants_picture = self.page == 4i64; List<uint8>:p = raw folder_of(self.path[0i64...self.path.count]); drop show_chooser(@self.files, FileWish.Open, p[0i64...p.count]); pass NIL; };
+func:ask_save = NIL(Gallery->:self) never fails { List<uint8>:p = raw folder_of(self.path[0i64...self.path.count]); drop show_chooser(@self.files, FileWish.Save, p[0i64...p.count]); pass NIL; };
+func:why_not = string(TaskEnd:e) never fails { pass is (e == TaskEnd.Missing) : "There is no such file" : (is (e == TaskEnd.Forbidden) : "This file may not be read" : (is (e == TaskEnd.TooLarge) : "This file is too large" : "This file can't be read")); };
+func:tend_files = NIL(Gallery->:self, Ui->:ui) never fails {
+    if (raw choose_file(ui, @self.files, @self.work)) {
+        if (self.files.wish == FileWish.Save) {
+            List<uint8>:all = raw list_init::<uint8>((raw rope_length(@self.code.rope)) + 1i64);
+            drop rope_copy(@self.code.rope, 0i64, (raw rope_length(@self.code.rope)), @all);
+            self.writes = raw write_soon(@self.work, self.files.answer[0i64...self.files.answer.count], all[0i64...all.count]);
+        }
+        else if (self.wants_picture) {
+            drop forget_task(@self.work, self.looks);
+            self.looks = raw picture_soon(@self.work, self.files.answer[0i64...self.files.answer.count], 2048i64);
+            pass NIL;
+        }
+        else {
+            drop forget_task(@self.work, self.reads);
+            self.begun = false;
+            self.reads = raw read_soon(@self.work, self.files.answer[0i64...self.files.answer.count], 1073741824i64);
+        }
+        drop list_clear(@self.coming_path);
+        drop add_all(@self.coming_path, self.files.answer[0i64...self.files.answer.count]);
+        self.page = 2i64;
+    }
+    if (self.reads > 0i64) {
+        TaskFacts:f = raw how_far(@self.work, self.reads);
+        if ((f.ending != TaskEnd.Going) && (f.have == 0i64)) {
+            if (f.ending == TaskEnd.Done) {
+                drop make_room(self);
+            }
+            else { drop notify(ui, raw why_not(f.ending), NOTE_BAD); }
+            drop forget_task(@self.work, self.reads);
+            self.reads = 0i64;
+            ui.again = true;
+        }
+    }
+    if (self.looks > 0i64) {
+        TaskFacts:f = raw how_far(@self.work, self.looks);
+        if (f.ending != TaskEnd.Going) {
+            PictureId:p = raw take_picture(@self.work, self.looks, ui);
+            if (p.id != NO_PICTURE.id) { drop show_this(self, ui, p); } else { drop notify(ui, "This picture can't be read", NOTE_BAD); }
+            drop forget_task(@self.work, self.looks);
+            self.looks = 0i64;
+            ui.again = true;
+        }
+    }
+    if (self.writes > 0i64) {
+        TaskFacts:f = raw how_far(@self.work, self.writes);
+        if (f.ending != TaskEnd.Going) {
+            if (f.ending == TaskEnd.Done) { drop mark_saved(@self.code); drop new_path(self); drop notify(ui, "Saved", NOTE_GOOD); } else { drop notify(ui, "It can't be saved there", NOTE_BAD); }
+            drop forget_task(@self.work, self.writes);
+            self.writes = 0i64;
+            ui.again = true;
+        }
+    }
+    pass NIL;
+};
+func:make_room = NIL(Gallery->:self) never fails {
+    if (self.begun) { pass NIL; }
+    self.begun = true;
+    CodeBuffer:fresh = raw code_buffer();
+    self.code = move(fresh);
+    CodeView:v = raw code_view();
+    self.code_view = move(v);
+    drop list_clear(@self.source.stops);
+    drop list_clear(@self.source.wrong_row);
+    drop new_path(self);
+    pass NIL;
+};
+func:new_path = NIL(Gallery->:self) never fails { drop list_clear(@self.path); drop add_all(@self.path, self.coming_path[0i64...self.coming_path.count]); pass NIL; };
 // The same program in another window: what is pressed here counts there
 func:second_window = NIL(Gallery->:self, Ui->:ui) never fails {
     drop title_bar(ui, "Another window", raw frame_of(ui));
@@ -139,7 +243,7 @@ func:pages = NIL(Gallery->:self, Ui->:ui) never fails {
     l.box.shrink = 0i64;
     l.box.padding = raw all_sides(8i64);
     discard(raw open_box(ui, l));
-    fixed uint8[]:all = string_bytes("Controls\nLists\nCode\nColours");
+    fixed uint8[]:all = string_bytes("Controls\nLists\nCode\nColours\nPictures");
     int64:at = 0i64;
     int64:i = 0i64;
     while (at < all.len) decreases (all.len - at) {
@@ -155,7 +259,7 @@ func:pages = NIL(Gallery->:self, Ui->:ui) never fails {
         r.back = is (self.page == i) : ui.theme.chosen : raw warmed(ui.theme.panel, ui.theme.hover, ui.theme.press, raw warmth(ui, own));
         discard(raw open_box(ui, r));
         drop name_node(ui, raw open_node(ui), all[w.from...w.to]);
-        drop icon(ui, is (i == 0i64) : "settings" : (is (i == 1i64) : "list" : (is (i == 2i64) : "code" : "palette")), 18i64, ui.theme.soft);
+        drop icon(ui, is (i == 0i64) : "settings" : (is (i == 1i64) : "list" : (is (i == 2i64) : "code" : (is (i == 3i64) : "palette" : "image"))), 18i64, ui.theme.soft);
         int64:n = raw put_text(ui, all[w.from...w.to], raw text_look(ui));
         ui.nodes[n].role = Role.None;
         drop close_box(ui);
@@ -172,14 +276,6 @@ func:controls_page = NIL(Gallery->:self, Ui->:ui) never fails {
     if (raw context_menu(ui, body)) {
         if (raw menu_item(ui, "refresh", "Start again", "")) { self.pressed = 0i64; drop notify(ui, "Everything is as it was", NOTE_GOOD); }
         drop close_menu(ui);
-    }
-    if (raw open_dialog(ui, "About this gallery", 380i64, @self.about)) {
-        drop label(ui, "Every control that a program can use, with what it takes to use them.");
-        drop dialog_buttons(ui);
-            if (raw button(ui, "Copy details")) { drop notify(ui, "Copied", NOTE_PLAIN); }
-            if (raw main_button(ui, "Done")) { self.about = false; }
-        drop close_box(ui);
-        drop close_dialog(ui);
     }
     drop heading(ui, "Controls", 1i64);
     drop hint(ui, "Each of these is one call, and what it shows belongs to the program.");
@@ -309,7 +405,8 @@ func:lists_page = NIL(Gallery->:self, Ui->:ui) never fails {
 func:code_page = NIL(Gallery->:self, Ui->:ui) never fails {
     drop find_bar(ui, @self.find, @self.code_view, @self.code);
     self.code_view.wrap = self.wrap;
-    EditorUsed:u = raw code_editor(ui, "scales.npk", @self.code_view, @self.code, @self.source, string_bytes("//"));
+    string:name = raw name_in(self.path[0i64...self.path.count]);
+    EditorUsed:u = raw code_editor(ui, name, @self.code_view, @self.code, @self.source, string_bytes("//"));
     if (u.marked_row >= 0i64) { drop toggle_stop(@self.source, u.marked_row); }
     if (self.code.deltas.count > 1000i64) { drop forget_deltas(@self.code); }
     Selection:m = raw main_selection(@self.code);
@@ -325,7 +422,34 @@ func:code_page = NIL(Gallery->:self, Ui->:ui) never fails {
     drop hint(ui, `Row &{at.lines + 1i64}, byte &{m.at - (raw row_start(@self.code.rope, at.lines)) + 1i64}`);
     if (self.code.selections.count > 1i64) { drop hint(ui, `&{self.code.selections.count} carets`); }
     drop spring(ui);
+    if (self.reads > 0i64) { TaskFacts:f = raw how_far(@self.work, self.reads); drop progress(ui, "Reading the file", raw rope_length(@self.code.rope), is (f.size > 0i64) : f.size : 0i64); }
     drop hint(ui, is (raw is_changed(@self.code)) : "Changed" : "As it was");
+    drop close_box(ui);
+    pass NIL;
+};
+func:show_this = NIL(Gallery->:self, Ui->:ui, PictureId:p) never fails { drop forget_picture(ui, self.shown); self.shown = p; pass NIL; };
+func:pictures_page = NIL(Gallery->:self, Ui->:ui) never fails {
+    if (ui.event.kind == UiEventKind.PastePicture) {
+        PictureId:p = raw load_picture(ui, ui.event_text[0i64...ui.event_text.count]);
+        ui.event.kind = UiEventKind.None;
+        if (p.id != NO_PICTURE.id) { drop show_this(self, ui, p); ui.again = true; }
+    }
+    if (raw shortcut(ui, "Ctrl+V")) { drop paste_picture(ui); }
+    bool:there = (raw picture_size(ui, self.shown)).width > 0i64;
+    if (there && (raw shortcut(ui, "Ctrl+C"))) { discard(raw copy_picture(ui, self.shown)); }
+    discard(raw scroll_area(ui, 12i64, 24i64));
+    drop heading(ui, "Pictures", 1i64);
+    drop row(ui, 10i64);
+        if (raw main_button(ui, "Open a picture...")) { drop ask_open(self); }
+        if (raw button_if(ui, "Copy", there)) { if (raw copy_picture(ui, self.shown)) { drop notify(ui, "Copied", NOTE_GOOD); } }
+        if (raw button(ui, "Paste")) { drop paste_picture(ui); }
+    drop close_box(ui);
+    if (self.looks > 0i64) { drop progress(ui, "Reading the picture", 0i64, 0i64); }
+    if (there) {
+        drop picture(ui, "The picture", self.shown, (ui.width >> 6i64) - self.side - 60i64, 0i64);
+        drop hint(ui, `&{(raw picture_size(ui, self.shown)).width} x &{(raw picture_size(ui, self.shown)).height} pixels`);
+    }
+    else { drop hint(ui, "Nothing yet. Open one, or paste one that another program has copied."); }
     drop close_box(ui);
     pass NIL;
 };

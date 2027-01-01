@@ -10,7 +10,7 @@ use "../text/utf8.npk".{Char, char_at};
 use "./host_types.npk".*;
 use "./keyboard.npk".*;
 use "./keymap.npk".{keymap_of_server};
-use "./transfers.npk".{clean_text, paths_of, MOST_MOVED, PATIENCE};
+use "./transfers.npk".{clean_text, own_or_clean, paths_of, MOST_MOVED, PATIENCE};
 use "./cursor_files.npk".*;
 use "./cursor_pictures.npk".{cursor_sheet, cursor_of, CursorSheet, CursorPlace, CURSOR_SIDE};
 use "./waiting.npk".*;
@@ -65,9 +65,10 @@ fixed int64:A_SETTINGS_OWNER = 46i64;
 fixed int64:A_SETTINGS = 47i64;
 fixed int64:A_MANAGER = 48i64;
 fixed int64:A_USER_TIME = 49i64;
-fixed int64:ATOMS = 50i64;
+fixed int64:A_PNG = 50i64;
+fixed int64:ATOMS = 51i64;
 func:atom_names = string() pure never fails {
-    pass "WM_PROTOCOLS WM_DELETE_WINDOW _NET_WM_PING _NET_WM_SYNC_REQUEST _NET_WM_SYNC_REQUEST_COUNTER _NET_WM_NAME _NET_WM_PID _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_TYPE_NORMAL _NET_WM_WINDOW_TYPE_POPUP_MENU _NET_WM_STATE _NET_WM_STATE_MAXIMIZED_VERT _NET_WM_STATE_MAXIMIZED_HORZ _NET_WM_STATE_FULLSCREEN _NET_WM_STATE_HIDDEN _NET_WM_MOVERESIZE _NET_ACTIVE_WINDOW _NET_STARTUP_ID _NET_STARTUP_INFO_BEGIN _NET_STARTUP_INFO _MOTIF_WM_HINTS UTF8_STRING CLIPBOARD TARGETS TIMESTAMP INCR TEXT text/plain;charset=utf-8 text/plain text/uri-list NPKGUI_0 NPKGUI_1 NPKGUI_2 NPKGUI_3 XdndAware XdndEnter XdndPosition XdndStatus XdndLeave XdndDrop XdndFinished XdndSelection XdndTypeList XdndActionCopy WM_CHANGE_STATE _GTK_SHOW_WINDOW_MENU _XSETTINGS_S0 _XSETTINGS_SETTINGS MANAGER _NET_WM_USER_TIME ";
+    pass "WM_PROTOCOLS WM_DELETE_WINDOW _NET_WM_PING _NET_WM_SYNC_REQUEST _NET_WM_SYNC_REQUEST_COUNTER _NET_WM_NAME _NET_WM_PID _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_TYPE_NORMAL _NET_WM_WINDOW_TYPE_POPUP_MENU _NET_WM_STATE _NET_WM_STATE_MAXIMIZED_VERT _NET_WM_STATE_MAXIMIZED_HORZ _NET_WM_STATE_FULLSCREEN _NET_WM_STATE_HIDDEN _NET_WM_MOVERESIZE _NET_ACTIVE_WINDOW _NET_STARTUP_ID _NET_STARTUP_INFO_BEGIN _NET_STARTUP_INFO _MOTIF_WM_HINTS UTF8_STRING CLIPBOARD TARGETS TIMESTAMP INCR TEXT text/plain;charset=utf-8 text/plain text/uri-list NPKGUI_0 NPKGUI_1 NPKGUI_2 NPKGUI_3 XdndAware XdndEnter XdndPosition XdndStatus XdndLeave XdndDrop XdndFinished XdndSelection XdndTypeList XdndActionCopy WM_CHANGE_STATE _GTK_SHOW_WINDOW_MENU _XSETTINGS_S0 _XSETTINGS_SETTINGS MANAGER _NET_WM_USER_TIME image/png ";
 };
 // The server's own, which everybody knows
 fixed int64:PRIMARY = 1i64;
@@ -119,8 +120,7 @@ struct:XExtension = { bool:there; int64:major; int64:event; int64:mistake; };
 struct:XSegment = { int64:window; int64:slot; int64:turn; int64:id; int64:pending; bool:stale; };        // shared memory that the server has, too
 #[derive(Copy)]
 struct:XWheel = { int64:device; int64:source; int64:number; bool:across; int64:step; int64:last; bool:known; };        // an axis that scrolls: what one step is, and where it was, in 1/65536
-#[derive(Copy)]
-struct:XGiving = { bool:there; int64:window; int64:property; int64:kind; bool:chosen; int64:at; int64:until; };        // a long text that goes to somebody in pieces
+struct:XGiving = { bool:there; int64:window; int64:property; int64:kind; List<uint8>:bytes; int64:at; int64:until; };        // something long that goes to somebody in pieces, as it was when they asked
 #[derive(Copy)]
 struct:XKey = { int64:window; int64:code; bool:down; int64:mods; int64:time; };         // one that waits for the keymap that gives it its meaning
 #[derive(Copy)]
@@ -136,15 +136,15 @@ pub struct:X11Host = {
     bool:ok; string:trouble; XWire:wire; bool:told; bool:begins;
     int64:base; int64:mask; int64:next_id; List<int64>:free_ids;
     int64:root; int64:visual; int64:depth; int64:screen_w; int64:screen_h; int64:gc; int64:colormap;
-    int64[50]:atoms; XExtension[9]:ext; bool:shm_works; int64:mistakes;
+    int64[51]:atoms; XExtension[9]:ext; bool:shm_works; int64:mistakes;
     List<XWindow>:windows; List<XSegment>:segments;
     int64:scale_120; int64:settings; int64:dpi; int64:window_scale; int64:xft_dpi;
     List<XWheel>:wheels; int64:time; OtherClock:clock;
     int64:pointer_window; int64:pointer_x; int64:pointer_y; int64:root_x; int64:root_y;
     Keyboard:keyboard; int64:maps_asked; List<XKey>:early_keys;
     List<int64>:cursors; int64:argb; string:theme; int64:cursor_size;
-    List<uint8>:clip_text; List<uint8>:chosen_text; int64:clip_window; int64:chosen_window; int64:clip_time; int64:chosen_time;
-    int64:paste; int64:paste_selection; int64:paste_window; int64:paste_kind; int64:paste_until; bool:paste_drops; int64:paste_slot; List<uint8>:paste_bytes;         // `paste`: 0 nothing, 1 asked for the kinds, 2 for the text, 3 pieces come
+    List<uint8>:clip_text; List<uint8>:chosen_text; bool:clip_picture; int64:clip_window; int64:chosen_window; int64:clip_time; int64:chosen_time;
+    int64:paste; int64:paste_selection; int64:paste_window; int64:paste_kind; int64:paste_until; bool:paste_drops; bool:paste_pictures; int64:paste_slot; List<uint8>:paste_bytes;         // `paste`: 0 nothing, 1 asked for the kinds, 2 for the text, 3 pieces come
     List<XGiving>:givings;
     int64:drag_from; int64:drag_window; int64:drag_kind; int64:drag_version; int64:drag_time; int64:drag_x; int64:drag_y;
     List<PixelBox>:monitors; int64:grabbed;
@@ -167,8 +167,8 @@ func:empty_x = X11Host(int32:socket) never fails {
         scale_120: 120i64, settings: 0i64, dpi: 0i64, window_scale: 0i64, xft_dpi: 0i64, wheels: raw list_init::<XWheel>(4i64), time: 0i64, clock: OtherClock{ known: false, behind: 0i64 },
         pointer_window: -1i64, pointer_x: 0i64, pointer_y: 0i64, root_x: 0i64, root_y: 0i64, keyboard: raw keyboard(), maps_asked: 0i64, early_keys: raw list_init::<XKey>(4i64),
         cursors: raw list_init::<int64>(14i64), argb: 0i64, theme: "", cursor_size: 24i64,
-        clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64), clip_window: -1i64, chosen_window: -1i64, clip_time: 0i64, chosen_time: 0i64,
-        paste: 0i64, paste_selection: 0i64, paste_window: -1i64, paste_kind: 0i64, paste_until: -1i64, paste_drops: false, paste_slot: 0i64, paste_bytes: raw list_init::<uint8>(64i64), givings: raw list_init::<XGiving>(2i64),
+        clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64), clip_picture: false, clip_window: -1i64, chosen_window: -1i64, clip_time: 0i64, chosen_time: 0i64,
+        paste: 0i64, paste_selection: 0i64, paste_window: -1i64, paste_kind: 0i64, paste_until: -1i64, paste_drops: false, paste_pictures: false, paste_slot: 0i64, paste_bytes: raw list_init::<uint8>(64i64), givings: raw list_init::<XGiving>(2i64),
         drag_from: 0i64, drag_window: -1i64, drag_kind: 0i64, drag_version: 0i64, drag_time: 0i64, drag_x: 0i64, drag_y: 0i64, monitors: raw list_init::<PixelBox>(2i64), grabbed: -1i64, slow_window: -1i64, slow_slot: 0i64, slow_turn: 0i64,
         part: raw list_init::<uint8>(64i64), startup: "" };
 };
@@ -196,6 +196,22 @@ func:x_tell = NIL(X11Host->:h, int64:i, HostEvents->:out) never fails {
     int64:o = h.windows[i].parent;
     if (raw x_ok(h, o)) { e.x = raw x_logical(h, h.windows[i].root_x - h.windows[o].root_x); e.y = raw x_logical(h, h.windows[i].root_y - h.windows[o].root_y); }
     drop put_host(out, e, h.part[0i64...0i64]);
+    pass NIL;
+};
+// A portal finds the window by this
+func:x_known_as = NIL(X11Host->:h, int64:i, HostEvents->:out) never fails {
+    if (h.windows[i].popup) { pass NIL; }
+    List<uint8>:t = raw list_init::<uint8>(16i64);
+    drop add_all(@t, string_bytes("x11:"));
+    int64:shift = 28i64;
+    bool:begun = false;
+    while (shift >= 0i64) decreases (shift + 4i64) {
+        int64:d = (h.windows[i].id >> shift) & 15i64;
+        begun = begun || (d != 0i64) || (shift == 0i64);
+        if (begun) { drop list_push(@t, (is (d < 10i64) : 48i64 + d : 87i64 + d) =>! uint8); }
+        shift = shift - 4i64;
+    }
+    drop put_host(out, raw host_event(HostEventKind.KnownAs, i), t[0i64...t.count]);
     pass NIL;
 };
 func:x_may = NIL(X11Host->:h, int64:i, HostEvents->:out) never fails { if (h.windows[i].mapped && !h.windows[i].waits) { drop put_host(out, raw host_event(HostEventKind.MayDraw, i), h.part[0i64...0i64]); } pass NIL; };
@@ -298,7 +314,7 @@ func:x_settings = NIL(X11Host->:h, HostEvents->:out) never fails {
     if (string_bytes(theme).len > 0i64) { h.theme = move(theme); }
     if ((size >= 8i64) && (size <= 256i64)) { h.cursor_size = size; }
     drop x_scale(h, out);
-    if (dark >= 0i64) { HostEvent:e = raw host_event(HostEventKind.Look, -1i64); e.a = dark; drop put_host(out, e, h.part[0i64...0i64]); }
+    if (dark >= 0i64) { HostEvent:e = raw host_event(HostEventKind.Look, -1i64); e.a = is (dark == 1i64) : 1i64 : 2i64; drop put_host(out, e, h.part[0i64...0i64]); }
     pass NIL;
 };
 func:n32_of = int64(fixed uint8[]:b, int64:at, bool:big) never fails {
@@ -503,10 +519,10 @@ func:lower_x = int64(int64:a, int64:b) pure never fails { pass is (a < b) : a : 
 func:higher_x = int64(int64:a, int64:b) pure never fails { pass is (a > b) : a : b; };
 
 // --- Selections: what was copied or chosen here, and elsewhere
-func:x_own = NIL(X11Host->:h, int64:window, bool:chosen, fixed uint8[]:t) never fails {
+func:x_own = NIL(X11Host->:h, int64:window, bool:chosen, bool:picture, fixed uint8[]:t) never fails {
     if (!(raw x_ok(h, window))) { pass NIL; }
     if (chosen) { drop list_clear(@h.chosen_text); drop add_all(@h.chosen_text, t); h.chosen_window = window; h.chosen_time = h.time; }
-    else { drop list_clear(@h.clip_text); drop add_all(@h.clip_text, t); h.clip_window = window; h.clip_time = h.time; }
+    else { drop list_clear(@h.clip_text); drop add_all(@h.clip_text, t); h.clip_picture = picture; h.clip_window = window; h.clip_time = h.time; }
     drop x3(@h.wire, 22i64, 0i64, h.windows[window].id, is (chosen) : PRIMARY : h.atoms[A_CLIPBOARD], h.time);
     pass NIL;
 };
@@ -522,11 +538,12 @@ func:x_ask = NIL(X11Host->:h, int64:window, int64:selection, int64:target, int64
     drop end_x(@h.wire);
     pass NIL;
 };
-func:x_paste = NIL(X11Host->:h, int64:window, bool:chosen, int64:now, HostEvents->:out) never fails {
+func:x_paste = NIL(X11Host->:h, int64:window, bool:chosen, bool:pictures, int64:now, HostEvents->:out) never fails {
     if (!(raw x_ok(h, window))) { pass NIL; }
     if (chosen && (h.chosen_window >= 0i64)) { drop put_input(out, window, raw ui_event(UiEventKind.Paste), h.chosen_text[0i64...h.chosen_text.count]); pass NIL; }
-    if (!chosen && (h.clip_window >= 0i64)) { drop put_input(out, window, raw ui_event(UiEventKind.Paste), h.clip_text[0i64...h.clip_text.count]); pass NIL; }
+    if (!chosen && (h.clip_window >= 0i64)) { drop put_input(out, window, raw ui_event(is (h.clip_picture) : UiEventKind.PastePicture : UiEventKind.Paste), h.clip_text[0i64...h.clip_text.count]); pass NIL; }
     h.paste = 1i64;
+    h.paste_pictures = pictures;
     h.paste_selection = is (chosen) : PRIMARY : h.atoms[A_CLIPBOARD];
     h.paste_window = window;
     h.paste_drops = false;
@@ -540,8 +557,9 @@ func:x_paste_ends = NIL(X11Host->:h, bool:well, int64:now, HostEvents->:out) nev
     int64:window = h.paste_window;
     bool:files = h.paste_kind == h.atoms[A_URIS];
     if (well && (raw x_ok(h, window))) {
-        List<uint8>:t = is (files) : raw paths_of(h.paste_bytes[0i64...h.paste_bytes.count]) : raw clean_text(h.paste_bytes[0i64...h.paste_bytes.count], h.paste_kind == STRING);
-        UiEvent:e = raw ui_event(is (h.paste_drops) : UiEventKind.Dropped : UiEventKind.Paste);
+        bool:picture = h.paste_kind == h.atoms[A_PNG];
+        List<uint8>:t = is (files) : raw paths_of(h.paste_bytes[0i64...h.paste_bytes.count]) : raw own_or_clean(picture, h.paste_bytes[0i64...h.paste_bytes.count], h.paste_kind == STRING);
+        UiEvent:e = raw ui_event(is (h.paste_drops) : UiEventKind.Dropped : (is (picture) : UiEventKind.PastePicture : UiEventKind.Paste));
         e.time_ns = now;
         e.from = is (files) : 1i64 : 0i64;
         e.x = h.drag_x;
@@ -560,11 +578,12 @@ func:x_paste_ends = NIL(X11Host->:h, bool:well, int64:now, HostEvents->:out) nev
     h.paste_bytes = move(none);
     pass NIL;
 };
-// The best of some kinds of text, or 0
+// The best of some kinds of text, or 0. Files only when something is dropped, and pictures only when it isn't
 func:x_best = int64(X11Host->:h, fixed int64[]:kinds, bool:files) never fails {
-    int64[6]:want = [is (files) : h.atoms[A_URIS] : 0i64, h.atoms[A_UTF8], h.atoms[A_PLAIN_UTF8], h.atoms[A_PLAIN], STRING, h.atoms[A_TEXT]];
+    int64:png = is (files) : 0i64 : h.atoms[A_PNG];
+    int64[8]:want = [is (files) : h.atoms[A_URIS] : 0i64, is (h.paste_pictures) : png : 0i64, h.atoms[A_UTF8], h.atoms[A_PLAIN_UTF8], h.atoms[A_PLAIN], STRING, h.atoms[A_TEXT], png];
     int64:k = 0i64;
-    while (k < 6i64) decreases (6i64 - k) { int64:i = 0i64; while (i < kinds.len) decreases (kinds.len - i) { if ((want[k] != 0i64) && (kinds[i] == want[k])) { pass want[k]; } i = i + 1i64; } k = k + 1i64; }
+    while (k < 8i64) decreases (8i64 - k) { int64:i = 0i64; while (i < kinds.len) decreases (kinds.len - i) { if ((want[k] != 0i64) && (kinds[i] == want[k])) { pass want[k]; } i = i + 1i64; } k = k + 1i64; }
     pass 0i64;
 };
 func:x_numbers = List<int64>(X11Host->:h, XMessage:m) never fails {
@@ -614,20 +633,23 @@ func:x_pasted = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) never 
 };
 // One kind of our text into somebody's property. False when we don't have it in that way
 func:x_give = bool(X11Host->:h, int64:to, int64:property, int64:target, bool:chosen, int64:now) never fails {
+    bool:picture = !chosen && h.clip_picture;
+    if ((target == h.atoms[A_TARGETS]) && picture) { int64[3]:all = [h.atoms[A_TARGETS], h.atoms[A_TIMESTAMP], h.atoms[A_PNG]]; drop set_numbers(@h.wire, to, property, ATOM, all[0i64...3i64]); pass true; }
     if (target == h.atoms[A_TARGETS]) { int64[7]:all = [h.atoms[A_TARGETS], h.atoms[A_TIMESTAMP], h.atoms[A_UTF8], h.atoms[A_PLAIN_UTF8], h.atoms[A_TEXT], h.atoms[A_PLAIN], STRING]; drop set_numbers(@h.wire, to, property, ATOM, all[0i64...7i64]); pass true; }
     if (target == h.atoms[A_TIMESTAMP]) { drop one_number(@h.wire, to, property, 19i64, is (chosen) : h.chosen_time : h.clip_time); pass true; }
     int64:kind = is (target == h.atoms[A_TEXT]) : h.atoms[A_UTF8] : target;
-    if ((kind != h.atoms[A_UTF8]) && (kind != h.atoms[A_PLAIN_UTF8]) && (kind != h.atoms[A_PLAIN]) && (kind != STRING)) { pass false; }
+    if (picture != (kind == h.atoms[A_PNG])) { pass false; }
+    if (!picture && (kind != h.atoms[A_UTF8]) && (kind != h.atoms[A_PLAIN_UTF8]) && (kind != h.atoms[A_PLAIN]) && (kind != STRING)) { pass false; }
     List<uint8>:t = raw x_own_text(h, chosen, kind == STRING);
     if (t.count > (raw lower_x(h.wire.longest, 1048576i64)) - 256i64) {
         // Too long for one request: it goes in pieces, each when the one before was taken
         if ((raw x_window_of(h, to)) < 0i64) { drop x3(@h.wire, 2i64, 0i64, to, 2048i64, 4194304i64); }
         drop one_number(@h.wire, to, property, h.atoms[A_INCR], t.count);
         int64:k = 0i64;
-        XGiving:g = XGiving{ there: true, window: to, property: property, kind: kind, chosen: chosen, at: 0i64, until: now + PATIENCE };
-        while (k < h.givings.count) decreases (h.givings.count - k) { if (!h.givings[k].there) { h.givings[k] = g; pass true; } k = k + 1i64; }
-        if (h.givings.count >= 64i64) { pass false; }
-        drop list_push(@h.givings, g);
+        while (k < h.givings.count) decreases (h.givings.count - k) { if (!h.givings[k].there) { break; } k = k + 1i64; }
+        if (k >= 64i64) { pass false; }
+        XGiving:g = XGiving{ there: true, window: to, property: property, kind: kind, bytes: move(t), at: 0i64, until: now + PATIENCE };
+        if (k < h.givings.count) { h.givings[k] = move(g); } else { drop list_push(@h.givings, move(g)); }
         pass true;
     }
     drop set_bytes(@h.wire, to, property, kind, t[0i64...t.count]);
@@ -667,20 +689,21 @@ func:x_requested = NIL(X11Host->:h, XMessage:m, int64:now) never fails {
     drop end_x(@h.wire);
     pass NIL;
 };
+func:x_given = NIL(X11Host->:h, int64:k) never fails { h.givings[k].there = false; List<uint8>:none = raw list_init::<uint8>(1i64); h.givings[k].bytes = move(none); pass NIL; };
 // The reader has taken a piece
 func:x_next_piece = NIL(X11Host->:h, int64:window, int64:property, int64:now) never fails {
     int64:k = 0i64;
     while (k < h.givings.count) decreases (h.givings.count - k) {
-        XGiving:g = h.givings[k];
-        if (g.there && (g.window == window) && (g.property == property)) {
-            List<uint8>:t = raw x_own_text(h, g.chosen, g.kind == STRING);
-            int64:to = raw lower_x(t.count, g.at + (raw lower_x(h.wire.longest, 1048576i64)) - 256i64);
-            int64:from = raw lower_x(g.at, t.count);
-            drop set_bytes(@h.wire, window, property, g.kind, t[from...to]);
+        if (h.givings[k].there && (h.givings[k].window == window) && (h.givings[k].property == property)) {
+            int64:from = h.givings[k].at;
+            int64:to = raw lower_x(h.givings[k].bytes.count, from + (raw lower_x(h.wire.longest, 1048576i64)) - 256i64);
+            List<uint8>:piece = raw list_init::<uint8>(to - from + 1i64);
+            drop add_all(@piece, h.givings[k].bytes[from...to]);
+            drop set_bytes(@h.wire, window, property, h.givings[k].kind, piece[0i64...piece.count]);
             h.givings[k].at = to;
             h.givings[k].until = now + PATIENCE;
             // An empty piece is the last one
-            if (from == to) { h.givings[k].there = false; drop x3(@h.wire, 2i64, 0i64, window, 2048i64, 0i64); }
+            if (from == to) { drop x_given(h, k); drop x3(@h.wire, 2i64, 0i64, window, 2048i64, 0i64); }
         }
         k = k + 1i64;
     }
@@ -940,7 +963,7 @@ func:on_x_event = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) neve
         (12i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 4i64)); if (w >= 0i64) { drop x_uncover(h, w, raw g16(@h.wire, m, 8i64), raw g16(@h.wire, m, 10i64), raw g16(@h.wire, m, 12i64), raw g16(@h.wire, m, 14i64)); } },
         (15i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 4i64)); if (w >= 0i64) { bool:c = (raw g8(@h.wire, m, 8i64)) == 2i64; if (c != h.windows[w].covered) { h.windows[w].covered = c; drop x_tell(h, w, out); if (!c) { drop x_may(h, w, out); } } } },
         (18i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 8i64)); if (w >= 0i64) { h.windows[w].mapped = false; drop x_tell(h, w, out); } },
-        (19i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 8i64)); if (w >= 0i64) { h.windows[w].mapped = true; h.windows[w].waits = false; drop x_tell(h, w, out); drop x_may(h, w, out); } },
+        (19i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 8i64)); if (w >= 0i64) { h.windows[w].mapped = true; h.windows[w].waits = false; drop x_known_as(h, w, out); drop x_tell(h, w, out); drop x_may(h, w, out); } },
         (22i64) { drop on_x_size(h, m, out); },
         (28i64) { drop on_x_property(h, m, now, out); },
         (29i64) {
@@ -1377,7 +1400,7 @@ impl:X11Host:Host = {
         if ((self.paste != 0i64) && (now >= self.paste_until)) { drop x_paste_ends(self, false, now, out); }
         if (self.slow_window >= 0i64) { HostEvent:r = raw host_event(HostEventKind.Released, self.slow_window); r.a = self.slow_slot; r.b = self.slow_turn; self.slow_window = -1i64; if (raw x_ok(self, r.window)) { drop put_host(out, r, self.part[0i64...0i64]); } }
         int64:k = 0i64;
-        while (k < self.givings.count) decreases (self.givings.count - k) { if (self.givings[k].there && (now >= self.givings[k].until)) { self.givings[k].there = false; } k = k + 1i64; }
+        while (k < self.givings.count) decreases (self.givings.count - k) { if (self.givings[k].there && (now >= self.givings[k].until)) { drop x_given(self, k); } k = k + 1i64; }
         k = 0i64;
         while (k < self.windows.count) decreases (self.windows.count - k) { if (self.windows[k].there && self.windows[k].waits && (self.windows[k].due >= 0i64) && (now >= self.windows[k].due)) { drop x_shown(self, k, out); } k = k + 1i64; }
         if (self.wire.line.gone && !was) { drop put_host(out, raw host_event(HostEventKind.Lost, -1i64), string_bytes("the X server is gone")); }
@@ -1530,10 +1553,11 @@ impl:X11Host:Host = {
     func:do_wish = NIL(Self->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, int64:now, HostEvents->:out) never fails {
         if (self.wire.line.gone || !(raw x_ok(self, window))) { pass NIL; }
         pick (wish.kind) {
-            (WishKind.Copy) { drop x_own(self, window, false, bytes); },
-            (WishKind.CopyChosen) { drop x_own(self, window, true, bytes); },
-            (WishKind.Paste) { drop x_paste(self, window, false, now, out); },
-            (WishKind.PasteChosen) { drop x_paste(self, window, true, now, out); },
+            (WishKind.Copy) { drop x_own(self, window, false, false, bytes); },
+            (WishKind.CopyPicture) { drop x_own(self, window, false, true, bytes); },
+            (WishKind.CopyChosen) { drop x_own(self, window, true, false, bytes); },
+            (WishKind.Paste) { drop x_paste(self, window, false, wish.n == 1i64, now, out); },
+            (WishKind.PasteChosen) { drop x_paste(self, window, true, false, now, out); },
             (*) { }
         }
         if (self.windows[window].popup) { pass NIL; }

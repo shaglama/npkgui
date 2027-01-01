@@ -1,0 +1,339 @@
+mod:file_chooser;
+
+// Which file, or which folder. The desktop's own dialog is asked where there is one, and this one is for where there is none. Folders are read in the background, so that a slow one holds up nothing; letters find names, and everything can be done without the pointer.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{higher_of, lower_of};
+use "../system/hash_index.npk".{mixed};
+use "../text/paragraph.npk".{TextOverflow, TextWrap};
+use "../system/os_files.npk".{add_all, own_value, same_text};
+use "../ui/box_style.npk".*;
+use "../ui/controls.npk".*;
+use "../ui/events.npk".*;
+use "../ui/menus.npk".*;
+use "../ui/text_edit.npk".*;
+use "../ui/theme.npk".*;
+use "../ui/ui.npk".*;
+use "../ui/views.npk".*;
+use "./background.npk".*;
+
+#[derive(Copy)]
+pub enum:FileWish = { Open; Save; Folder; };
+#[derive(Copy)]
+struct:FolderLine = { int64:from; int64:to; bool:folder; };             // a name in `text`
+pub struct:FileChooser = {
+    bool:shown; FileWish:wish;
+    bool:fresh; bool:opens; int64:outside; int64:times;              // it has only just been asked for, and nobody has seen it yet; the number of the desktop's dialog while it is there
+    List<uint8>:folder; List<uint8>:place;      // where it is, and what stands in the field for that
+    List<uint8>:name;                           // what to save it as, or what names have to have in them
+    int64:asked; List<uint8>:text; List<FolderLine>:all; List<FolderLine>:seen; int64:row;      // all that is in the folder, in its order, and what fits `name`
+    List<uint8>:filtered; bool:hidden_too; bool:filtered_hidden; bool:stale;
+    TaskEnd:how; bool:sure;                     // `sure`: a file that is there already may be replaced
+    List<uint8>:answer;
+};
+pub func:file_chooser = FileChooser() never fails {
+    pass FileChooser{ shown: false, wish: FileWish.Open, fresh: false, opens: false, outside: 0i64, times: 0i64, folder: raw list_init::<uint8>(64i64), place: raw list_init::<uint8>(64i64), name: raw list_init::<uint8>(32i64), asked: 0i64, text: raw list_init::<uint8>(1024i64), all: raw list_init::<FolderLine>(64i64), seen: raw list_init::<FolderLine>(64i64), row: -1i64,
+                      filtered: raw list_init::<uint8>(32i64), hidden_too: false, filtered_hidden: false, stale: false, how: TaskEnd.Done, sure: false, answer: raw list_init::<uint8>(64i64) };
+};
+func:set = NIL(List<uint8>->:l, fixed uint8[]:t) never fails { drop list_clear(l); drop add_all(l, t); pass NIL; };
+// The folder that a path is in, or itself when it ends with a /
+func:parent_of = int64(fixed uint8[]:p) never fails { int64:n = p.len; while (n > 1i64) decreases n { n = n - 1i64; if (p[n] == 47u8) { break; } } pass is (n < 1i64) : p.len : n; };
+// Begins. `at`: a file whose folder it begins in, and whose name it has, or a folder with a / behind it, or nothing for where somebody is at home
+pub func:show_chooser = NIL(FileChooser->:c, FileWish:wish, fixed uint8[]:at) never fails {
+    c.shown = true;
+    c.fresh = true;
+    c.sure = false;
+    c.wish = wish;
+    c.hidden_too = false;
+    drop list_clear(@c.name);
+    List<uint8>:start = raw list_init::<uint8>(64i64);
+    if (at.len > 0i64) {
+        int64:n = at.len;
+        while (n > 0i64) decreases n { if (at[n - 1i64] == 47u8) { break; } n = n - 1i64; }
+        drop add_all(@start, at[0i64...(is (n > 1i64) : n - 1i64 : n)]);
+        if (wish == FileWish.Save) { drop add_all(@c.name, at[n...at.len]); }
+    }
+    if (start.count == 0i64) { string:home = raw own_value("HOME"); drop add_all(@start, string_bytes(home)); }
+    if (start.count == 0i64) { drop list_push(@start, 47u8); }
+    drop set(@c.folder, start[0i64...start.count]);
+    pass NIL;
+};
+func:go_to_folder = NIL(FileChooser->:c, Background->:b, fixed uint8[]:path) never fails {
+    drop forget_task(b, c.asked);
+    List<uint8>:own = raw list_init::<uint8>(path.len + 1i64);
+    drop add_all(@own, path);
+    while (own.count > 1i64) decreases own.count { if (own[own.count - 1i64] != 47u8) { break; } drop list_truncate(@own, own.count - 1i64); }
+    drop set(@c.folder, own[0i64...own.count]);
+    drop set(@c.place, own[0i64...own.count]);
+    if (c.wish != FileWish.Save) { drop list_clear(@c.name); }
+    drop list_clear(@c.text);
+    drop list_clear(@c.all);
+    drop list_clear(@c.seen);
+    c.row = -1i64;
+    c.how = TaskEnd.Going;
+    c.asked = raw list_soon(b, own[0i64...own.count]);
+    pass NIL;
+};
+func:small = int64(uint8:c) pure never fails { pass is ((c >= 65u8) && (c <= 90u8)) : (c => int64) + 32i64 : c => int64; };
+// Folders before files, and then by their letters, large and small ones together, and numbers by what they are worth
+func:comes_before = bool(FileChooser->:c, FolderLine:a, FolderLine:b) never fails {
+    if (a.folder != b.folder) { pass a.folder; }
+    int64:i = a.from;
+    int64:k = b.from;
+    while ((i < a.to) && (k < b.to)) decreases (a.to - i) {
+        bool:digits = (c.text[i] >= 48u8) && (c.text[i] <= 57u8) && (c.text[k] >= 48u8) && (c.text[k] <= 57u8);
+        if (digits) {
+            while (i < a.to) decreases (a.to - i) { if (c.text[i] != 48u8) { break; } i = i + 1i64; }
+            while (k < b.to) decreases (b.to - k) { if (c.text[k] != 48u8) { break; } k = k + 1i64; }
+            int64:x = i;
+            int64:y = k;
+            while (x < a.to) decreases (a.to - x) { if ((c.text[x] < 48u8) || (c.text[x] > 57u8)) { break; } x = x + 1i64; }
+            while (y < b.to) decreases (b.to - y) { if ((c.text[y] < 48u8) || (c.text[y] > 57u8)) { break; } y = y + 1i64; }
+            if (x - i != y - k) { pass x - i < y - k; }
+            while (i < x) decreases (x - i) { if (c.text[i] != c.text[k]) { pass c.text[i] < c.text[k]; } i = i + 1i64; k = k + 1i64; }
+            continue;
+        }
+        int64:p = raw small(c.text[i]);
+        int64:q = raw small(c.text[k]);
+        if (p != q) { pass p < q; }
+        i = i + 1i64;
+        k = k + 1i64;
+    }
+    if ((a.to - i) != (b.to - k)) { pass (a.to - i) < (b.to - k); }
+    pass a.from < b.from;
+};
+// Sorted by halves, each time twice as long
+func:sort_lines = NIL(FileChooser->:c) never fails {
+    int64:n = c.all.count;
+    List<FolderLine>:other = raw list_init::<FolderLine>(n + 1i64);
+    int64:long = 1i64;
+    while (long < n) decreases (n - long) {
+        drop list_clear(@other);
+        int64:at = 0i64;
+        while (at < n) decreases (n - at) {
+            int64:i = at;
+            int64:half = is (at + long < n) : at + long : n;
+            int64:k = half;
+            int64:stop = is (at + (2i64 * long) < n) : at + (2i64 * long) : n;
+            while ((i < half) || (k < stop)) decreases ((half - i) + (stop - k)) {
+                bool:first = k >= stop;
+                if (!first && (i < half)) { first = !(raw comes_before(c, c.all[k], c.all[i])); }
+                if (first) { drop list_push(@other, c.all[i]); i = i + 1i64; } else { drop list_push(@other, c.all[k]); k = k + 1i64; }
+            }
+            at = stop;
+        }
+        at = 0i64;
+        while (at < n) decreases (n - at) { c.all[at] = other[at]; at = at + 1i64; }
+        long = 2i64 * long;
+    }
+    pass NIL;
+};
+func:take_folder = NIL(FileChooser->:c, Background->:b) never fails {
+    if (c.asked == 0i64) { pass NIL; }
+    TaskFacts:f = raw how_far(b, c.asked);
+    if (f.ending == TaskEnd.Going) { pass NIL; }
+    c.how = f.ending;
+    discard(raw take_bytes(b, c.asked, @c.text, 1073741824i64));
+    drop forget_task(b, c.asked);
+    c.asked = 0i64;
+    int64:at = 0i64;
+    while (at < c.text.count) decreases (c.text.count - at) {
+        int64:to = at + 1i64;
+        while (to < c.text.count) decreases (c.text.count - to) { if (c.text[to] == 0u8) { break; } to = to + 1i64; }
+        // What is neither a file nor a folder may be a link to either: it is offered like a file, and opened as what it is
+        drop list_push(@c.all, FolderLine{ from: at + 1i64, to: to, folder: c.text[at] == 100u8 });
+        at = to + 1i64;
+    }
+    drop sort_lines(c);
+    c.stale = true;
+    pass NIL;
+};
+func:has_in_it = bool(fixed uint8[]:t, fixed uint8[]:what) never fails {
+    int64:at = 0i64;
+    while (at + what.len <= t.len) decreases (t.len - at) {
+        int64:i = 0i64;
+        while (i < what.len) decreases (what.len - i) { if ((raw small(t[at + i])) != (raw small(what[i]))) { break; } i = i + 1i64; }
+        if (i == what.len) { pass true; }
+        at = at + 1i64;
+    }
+    pass false;
+};
+func:filter_lines = NIL(FileChooser->:c) never fails {
+    bool:by_name = (c.wish != FileWish.Save) && (c.name.count > 0i64);
+    if (!c.stale && (c.hidden_too == c.filtered_hidden) && (!by_name || (raw same_text(c.name[0i64...c.name.count], c.filtered[0i64...c.filtered.count]))) && (by_name || (c.filtered.count == 0i64))) { pass NIL; }
+    c.stale = false;
+    c.filtered_hidden = c.hidden_too;
+    drop list_clear(@c.filtered);
+    if (by_name) { drop add_all(@c.filtered, c.name[0i64...c.name.count]); }
+    drop list_clear(@c.seen);
+    int64:i = 0i64;
+    while (i < c.all.count) decreases (c.all.count - i) {
+        FolderLine:l = c.all[i];
+        i = i + 1i64;
+        if (!c.hidden_too && (l.to > l.from)) { if ((c.text[l.from] == 46u8) && !by_name) { continue; } }
+        if ((c.wish == FileWish.Folder) && !l.folder) { continue; }
+        if (by_name) { if (!(raw has_in_it(c.text[l.from...l.to], c.name[0i64...c.name.count]))) { continue; } }
+        drop list_push(@c.seen, l);
+    }
+    c.row = is (by_name && (c.seen.count > 0i64)) : 0i64 : -1i64;
+    pass NIL;
+};
+func:joined = List<uint8>(fixed uint8[]:folder, fixed uint8[]:name) never fails {
+    List<uint8>:o = raw list_init::<uint8>(folder.len + name.len + 2i64);
+    drop add_all(@o, folder);
+    bool:ends = folder.len == 0i64;
+    if (!ends) { ends = folder[folder.len - 1i64] != 47u8; }
+    if (ends) { drop list_push(@o, 47u8); }
+    drop add_all(@o, name);
+    pass move(o);
+};
+func:name_from_row = NIL(FileChooser->:c) never fails { if ((c.row < 0i64) || (c.row >= c.seen.count)) { pass NIL; } FolderLine:l = c.seen[c.row]; if (!l.folder) { drop set(@c.name, c.text[l.from...l.to]); c.sure = false; } pass NIL; };
+// Of a name, what somebody is most likely to change: all before the last dot
+func:stem_of = int64(fixed uint8[]:n) never fails { int64:i = n.len; while (i > 1i64) decreases i { i = i - 1i64; if (n[i] == 46u8) { pass i; } } pass n.len; };
+// One of the lines is meant: a folder is opened, and a file is the answer. True when there is one
+func:use_line = bool(FileChooser->:c, Background->:b, int64:i) never fails {
+    if ((i < 0i64) || (i >= c.seen.count)) { pass false; }
+    FolderLine:l = c.seen[i];
+    List<uint8>:p = raw path_of_line(c, i);
+    if (l.folder) { drop go_to_folder(c, b, p[0i64...p.count]); pass false; }
+    if (c.wish == FileWish.Save) { drop set(@c.name, c.text[l.from...l.to]); pass false; }
+    drop set(@c.answer, p[0i64...p.count]);
+    c.shown = false;
+    pass true;
+};
+func:path_of_line = List<uint8>(FileChooser->:c, int64:i) never fails { FolderLine:l = c.seen[i]; pass (raw joined(c.folder[0i64...c.folder.count], c.text[l.from...l.to])); };
+func:go_up = NIL(FileChooser->:c, Background->:b) never fails { int64:n = raw parent_of(c.folder[0i64...c.folder.count]); List<uint8>:p = raw list_init::<uint8>(n + 1i64); drop add_all(@p, c.folder[0i64...n]); drop go_to_folder(c, b, p[0i64...p.count]); pass NIL; };
+func:is_there_already = bool(FileChooser->:c) never fails {
+    int64:i = 0i64;
+    while (i < c.all.count) decreases (c.all.count - i) { if (raw same_text(c.text[c.all[i].from...c.all[i].to], c.name[0i64...c.name.count])) { pass true; } i = i + 1i64; }
+    pass false;
+};
+// The desktop's dialog. True when it has an answer
+func:ask_outside = bool(Ui->:ui, FileChooser->:c, string:title) never fails {
+    if (c.fresh && ((ui.desk & DESK_DIALOGS) != 0i64)) {
+        c.fresh = false;
+        c.shown = false;
+        c.times = c.times + 1i64;
+        c.outside = (raw mixed(raw coming_key(ui), c.times)) & 4294967295i64;
+        List<uint8>:t = raw list_init::<uint8>(128i64);
+        drop add_all(@t, string_bytes(title));
+        drop list_push(@t, 10u8);
+        drop add_all(@t, c.folder[0i64...c.folder.count]);
+        drop list_push(@t, 10u8);
+        drop add_all(@t, c.name[0i64...c.name.count]);
+        drop wish(ui, WishKind.AskFile, t[0i64...t.count], c.outside);
+        ui.wishes[ui.wishes.count - 1i64].a = is (c.wish == FileWish.Open) : 0i64 : (is (c.wish == FileWish.Save) : 1i64 : 2i64);
+    }
+    if ((c.outside == 0i64) || (ui.event.kind != UiEventKind.Chosen) || (ui.event.button != c.outside)) { pass false; }
+    c.outside = 0i64;
+    // There was none after all
+    if (ui.event.from == 2i64) { c.shown = true; c.fresh = true; ui.desk = ui.desk & ~DESK_DIALOGS; pass false; }
+    int64:n = 0i64;
+    while (n < ui.event_text.count) decreases (ui.event_text.count - n) { if (ui.event_text[n] == 0u8) { break; } n = n + 1i64; }
+    if ((ui.event.from != 0i64) || (n == 0i64)) { pass false; }
+    drop set(@c.answer, ui.event_text[0i64...n]);
+    pass true;
+};
+// The dialog, called in every view of its window. True when somebody has chosen: then the path is in `answer`
+pub func:choose_file = bool(Ui->:ui, FileChooser->:c, Background->:b) never fails {
+    string:title = is (c.wish == FileWish.Open) : raw word(ui, "Open a file") : (is (c.wish == FileWish.Save) : raw word(ui, "Save as") : raw word(ui, "Choose a folder"));
+    if (raw ask_outside(ui, c, title)) { pass true; }
+    if (c.shown && c.fresh) { c.fresh = false; c.opens = true; List<uint8>:p = raw list_init::<uint8>(c.folder.count + 1i64); drop add_all(@p, c.folder[0i64...c.folder.count]); drop go_to_folder(c, b, p[0i64...p.count]); }
+    if (c.shown) { drop take_folder(c, b); drop filter_lines(c); }
+    bool:was = c.shown;
+    if (!(raw open_dialog(ui, title, 620i64, @c.shown))) { if (was) { drop forget_task(b, c.asked); c.asked = 0i64; } pass false; }
+    bool:done = false;
+    drop row(ui, 8i64);
+        if ((raw icon_button(ui, "arrow-up", raw word(ui, "Parent folder"))) || (raw shortcut(ui, "Alt+Up"))) { drop go_up(c, b); }
+        if (raw icon_button(ui, "home", raw word(ui, "Home folder"))) { string:home = raw own_value("HOME"); drop go_to_folder(c, b, string_bytes(home)); }
+        drop fill_column(ui, 0i64);
+        drop named(ui, "folder");
+        int64:place = raw coming_key(ui);
+        // The end of a path says more than its beginning
+        if (!(raw same_text(c.place[0i64...c.place.count], c.folder[0i64...c.folder.count])) && (ui.focus != place)) { drop set(@c.place, c.folder[0i64...c.folder.count]); }
+        if (ui.focus != place) { drop put_caret(ui, place, c.place.count); }
+        FieldUsed:u = raw text_input(ui, raw word(ui, "Folder"), string_bytes("/"), @c.place, raw field_look());
+        drop close_box(ui);
+        if (u.entered) { List<uint8>:p = raw list_init::<uint8>(c.place.count + 1i64); drop add_all(@p, c.place[0i64...c.place.count]); if (p.count > 0i64) { drop go_to_folder(c, b, p[0i64...p.count]); } }
+    drop close_box(ui);
+    Look:l = raw look(raw column_style(0i64));
+    l.box.height = raw px(300i64);
+    l.box.border = raw all_sides(1i64);
+    l.line = ui.theme.line;
+    l.back = ui.theme.page;
+    l.radius = ui.theme.radius;
+    discard(raw open_box(ui, l));
+    int64:used = -1i64;
+    int64:list = 0i64;
+    if (c.seen.count == 0i64) {
+        Look:none = raw look(raw fill_style(raw column_style(0i64)));
+        none.box.padding = raw sides(10i64, 8i64);
+        discard(raw open_box(ui, none));
+        drop hint(ui, is (c.how == TaskEnd.Going) : raw word(ui, "Reading...") : (is (c.how == TaskEnd.Missing) : raw word(ui, "There is no such folder") : (is (c.how != TaskEnd.Done) : raw word(ui, "This folder can't be read") : (is (c.all.count == 0i64) : raw word(ui, "This folder is empty") : raw word(ui, "Nothing found")))));
+        drop close_box(ui);
+    }
+    else {
+        RowsSeen:r = raw open_rows(ui, raw word(ui, "Files"), c.seen.count, 26i64, Role.ListBox);
+        list = r.key;
+        if ((raw row_keys(ui, r.key, c.seen.count, @c.row)) && (c.wish == FileWish.Save)) { drop name_from_row(c); }
+        if (raw key_pressed(ui, r.key, KEY_ENTER, 0i64)) { used = c.row; }
+        if (raw key_pressed(ui, r.key, KEY_BACKSPACE, 0i64)) { used = -2i64; }
+        int64:i = r.first;
+        while (i < r.last) decreases (r.last - i) {
+            FolderLine:n = c.seen[i];
+            RowUsed:q = raw open_row(ui, i, i == c.row, Role.Option);
+            drop name_node(ui, raw open_node(ui), c.text[n.from...n.to]);
+            if (q.clicked) { c.row = i; if (c.wish == FileWish.Save) { drop name_from_row(c); } }
+            if (q.twice) { used = i; }
+            drop icon(ui, is (n.folder) : "folder" : "file", 16i64, is (n.folder) : ui.theme.accent_text : ui.theme.soft);
+            TextLook:x = raw text_look(ui);
+            x.wrap = TextWrap.None;
+            x.overflow = TextOverflow.EllipsisMiddle;
+            x.most_lines = 1i64;
+            x.look.box.least_w = raw px(0i64);
+            int64:t = raw put_text(ui, c.text[n.from...n.to], x);
+            ui.nodes[t].role = Role.None;
+            drop close_box(ui);
+            i = i + 1i64;
+        }
+        drop close_rows(ui);
+    }
+    drop close_box(ui);
+    drop row(ui, 12i64);
+        drop fill_column(ui, 0i64);
+        drop named(ui, "name");
+        int64:field = raw coming_key(ui);
+        // Who opens it can type at once, and choose with the arrows
+        if (c.opens) { c.opens = false; ui.focus = field; drop choose_in(ui, field, 0i64, raw stem_of(c.name[0i64...c.name.count])); }
+        int64:step = 0i64;
+        if (raw key_pressed(ui, field, KEY_DOWN, 0i64)) { step = 1i64; }
+        if (raw key_pressed(ui, field, KEY_UP, 0i64)) { step = -1i64; }
+        if ((step != 0i64) && (c.seen.count > 0i64)) { c.row = raw lower_of(raw higher_of(c.row + step, 0i64), c.seen.count - 1i64); drop show_row(ui, list, c.row); if (c.wish == FileWish.Save) { drop name_from_row(c); } }
+        string:called = is (c.wish == FileWish.Save) : raw word(ui, "Name") : raw word(ui, "Find");
+        string:empty = is (c.wish == FileWish.Save) : raw word(ui, "File name") : raw word(ui, "Search in this folder");
+        FieldUsed:v = raw text_input(ui, called, string_bytes(empty), @c.name, raw field_look());
+        drop close_box(ui);
+        if (v.changed && (c.wish != FileWish.Save)) { ui.again = true; }
+        discard(raw check_box(ui, raw word(ui, "Show hidden files"), @c.hidden_too));
+    drop close_box(ui);
+    if (c.sure) { drop hint(ui, raw word(ui, "There is a file with this name already. Saving replaces it.")); }
+    drop dialog_buttons(ui);
+        if (raw button(ui, raw word(ui, "Cancel"))) { c.shown = false; }
+        bool:go = raw main_button(ui, is (c.wish == FileWish.Save) : (is (c.sure) : raw word(ui, "Replace") : raw word(ui, "Save")) : (is (c.wish == FileWish.Folder) : raw word(ui, "Choose") : raw word(ui, "Open")));
+        if (v.entered && (c.wish != FileWish.Save)) { used = c.row; }
+        if (v.changed) { c.sure = false; }
+        if ((go || v.entered) && (c.wish == FileWish.Save) && !c.sure && (raw is_there_already(c))) { c.sure = true; }
+        else if ((go || v.entered) && (c.wish == FileWish.Save) && (c.name.count > 0i64)) { List<uint8>:p = raw joined(c.folder[0i64...c.folder.count], c.name[0i64...c.name.count]); drop set(@c.answer, p[0i64...p.count]); c.shown = false; done = true; }
+        if (go && (c.wish == FileWish.Open)) { used = c.row; }
+        // The folder that is chosen in the list, or the one that one is in
+        if (go && (c.wish == FileWish.Folder)) {
+            if ((c.row >= 0i64) && (c.row < c.seen.count)) { List<uint8>:p = raw path_of_line(c, c.row); drop set(@c.answer, p[0i64...p.count]); } else { List<uint8>:p = raw list_init::<uint8>(64i64); drop add_all(@p, c.folder[0i64...c.folder.count]); drop set(@c.answer, p[0i64...p.count]); }
+            c.shown = false;
+            done = true;
+        }
+    drop close_box(ui);
+    drop close_dialog(ui);
+    if (used == -2i64) { drop go_up(c, b); }
+    else if (used >= 0i64) { if (raw use_line(c, b, used)) { done = true; } }
+    if (used != -1i64) { ui.again = true; }
+    if (!c.shown) { drop forget_task(b, c.asked); c.asked = 0i64; }
+    pass done;
+};

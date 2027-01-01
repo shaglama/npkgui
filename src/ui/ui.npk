@@ -15,6 +15,8 @@ use "./theme.npk".*;
 use "./motion.npk".*;
 use "./events.npk".*;
 use "./icons.npk".*;
+use "./catalog.npk".{Catalog, no_catalog, said_as};
+use "../../../npkrender-scene/src/assets/pictures.npk".{Pictures};
 
 // --- What a box is
 pub fixed int64:CLICKS = 1i64;                  // can be pressed
@@ -116,12 +118,20 @@ pub struct:UiLayer = {
 pub struct:UiPop = { int64:key; int64:over; BoxQ6:at; bool:sideways; int64:width; int64:height; bool:placed; BoxQ6:spot; bool:used; };          // `over`: the key of the one that it came out of, or 0
 #[derive(Copy)]
 struct:Swipe = { int64:time; int64:dx; int64:dy; };
+// For who writes the program: see inspector.npk
+#[derive(Copy)]
+pub struct:FrameFigures = { bool:by_gpu; int64:all_ns; int64:look_ns; int64:supply_ns; int64:draw_ns; int64:commands; int64:batches; int64:damage; };
+pub struct:Inspector = { int64:mode; FrameFigures:last; int64[128]:frames; int64:next; int64:count; int64:view_ns; int64:boxes; List<uint8>:under; };
+pub func:no_inspector = Inspector() never fails { pass Inspector{ mode: 0i64, last: FrameFigures{ by_gpu: false, all_ns: 0i64, look_ns: 0i64, supply_ns: 0i64, draw_ns: 0i64, commands: 0i64, batches: 0i64, damage: 0i64 }, frames: [], next: 0i64, count: 0i64, view_ns: 0i64, boxes: 0i64, under: raw list_init::<uint8>(1i64) }; };
 pub struct:Ui = {
     UiTools:tools;
     Theme:theme;
     int64:scale_120; int64:width; int64:height;             // of the window, in 1/64 of a logical pixel
     int64:now;                                  // in ns
     int64:window; int64:states; bool:stays;     // which one of the program's windows; the WINDOW_ bits; whether it stays although somebody wants it closed
+    Inspector:inspector;
+    Catalog:own_words; Catalog:stock_words;     // those of the program, and those of this library
+    int64:desk;                                 // what the desktop can do besides: the DESK_ bits
     List<uint8>:handle;                         // what other programs know it by, for a portal that puts a dialog in front of it
     // What is shown
     LayoutTree:tree; List<UiNode>:nodes; List<uint8>:words; List<Drawn>:drawn; List<Content>:contents; List<UiLayer>:layers;
@@ -146,6 +156,7 @@ pub struct:Ui = {
     bool:again;                                 // something was used: what was described before that may be different now
     // What is to come
     Finger:finger; List<Swipe>:swipes; int64:swiped_x; int64:swiped_y;         // the finger on the screen; how a touchpad or a finger has moved something lately, and the keys of what was moved
+    AccessAsk:later;                            // what an entry of a field's menu has asked for: the next view does it
     AccessAsk:asked; List<uint8>:asked_text;    // by a screen reader, for the next view
     int64:round;                                // while a window with its own frame is drawn: its corners
     bool:can_pop; List<UiPop>:pops;             // whether the window system has such surfaces, and those there are
@@ -181,13 +192,15 @@ pub struct:Content = { ContentKind:kind; int64:text; int64:width; int64:height; 
 // What the windows of a program share: how text is shaped and drawn, and its icons. These are addresses, as numbers: whoever makes a Ui keeps the three where they are as long as it lives. The borrow checker knows nothing of it, for it would let
 // nobody use them in between
 #[derive(Copy)]
-pub struct:UiTools = { int64:engine; int64:session; int64:icons; };
+pub struct:UiTools = { int64:engine; int64:session; int64:icons; int64:pictures; };
 struct:HeldEngine = { wild TextEngine->:at; };
 struct:HeldSession = { wild ShapeSession->:at; };
 struct:HeldIcons = { wild Icons->:at; };
+struct:HeldPictures = { wild Pictures->:at; };
 pub func:number_of_engine = int64(TextEngine->:e) never fails { HeldEngine:h = HeldEngine{ at: e =>! wild TextEngine-> }; pass <-((@h) =>! wild int64->); };
 pub func:number_of_session = int64(ShapeSession->:s) never fails { HeldSession:h = HeldSession{ at: s =>! wild ShapeSession-> }; pass <-((@h) =>! wild int64->); };
 pub func:number_of_icons = int64(Icons->:k) never fails { HeldIcons:h = HeldIcons{ at: k =>! wild Icons-> }; pass <-((@h) =>! wild int64->); };
+pub func:number_of_pictures = int64(Pictures->:k) never fails { HeldPictures:h = HeldPictures{ at: k =>! wild Pictures-> }; pass <-((@h) =>! wild int64->); };
 pub func:new_ui = Ui(UiTools:tools, Theme:theme) never fails {
     pass Ui{ tools: tools, theme: theme, scale_120: 120i64, width: 51200i64, height: 38400i64, now: 0i64,
         tree: raw layout_tree(), nodes: raw list_init::<UiNode>(64i64), words: raw list_init::<uint8>(256i64), drawn: raw list_init::<Drawn>(16i64), contents: raw list_init::<Content>(32i64), layers: raw list_init::<UiLayer>(4i64),
@@ -195,13 +208,14 @@ pub func:new_ui = Ui(UiTools:tools, Theme:theme) never fails {
         event: raw ui_event(UiEventKind.None), event_text: raw list_init::<uint8>(16i64), pointer_x: 0i64, pointer_y: 0i64, pointer_in: false, under: raw list_init::<int64>(16i64), pressed: 0i64, press_button: 0i64, press_x: 0i64, press_y: 0i64, press_time: -1000000000000i64,
         presses: 0i64, press_mods: 0i64, went_down: 0i64, clicked: 0i64, clicked_button: 0i64, key_there: false, chord: KeyChord{ key: 0i64, mods: 0i64 }, next_chord: KeyChord{ key: 0i64, mods: 0i64 }, chord_time: 0i64, focus: 0i64, ring: false, active: true,
         drag: 0i64, drag_kind: 0i64, dragged: raw list_init::<uint8>(16i64), dropped: false, drag_outside: false, shut: 0i64, bar: -1i64, bar_across: false, bar_from: 0i64, again: false, wake_at: -1i64, caret_since: -1i64, pointer: Pointer.Arrow,
-        wishes: raw list_init::<UiWish>(4i64), wish_bytes: raw list_init::<uint8>(64i64), caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, typing: false, window: 0i64, states: 0i64, stays: false, handle: raw list_init::<uint8>(16i64), around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, secret: false, many_lines: false, finger: Finger{ way: FingerWay.None, id: 0i64, x: 0i64, y: 0i64, last_x: 0i64, last_y: 0i64, began: 0i64 }, swipes: raw list_init::<Swipe>(32i64), swiped_x: 0i64, swiped_y: 0i64, asked: AccessAsk{ key: 0i64, deed: AccessDeed.None, number: 0i64 }, asked_text: raw list_init::<uint8>(16i64), round: 0i64, can_pop: false, pops: raw list_init::<UiPop>(2i64), focus_before: 0i64, hover_since: 0i64, steps: 0i64, menus: 1i64, menu_step: 0i64, focus_layers: raw list_init::<int64>(4i64), notes: raw list_init::<UiNote>(2i64), histories: raw list_init::<EditHistory>(4i64), shown: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), preedit_from: -1i64, preedit_to: -1i64, stripes: false };
+        wishes: raw list_init::<UiWish>(4i64), wish_bytes: raw list_init::<uint8>(64i64), caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, typing: false, window: 0i64, states: 0i64, stays: false, inspector: raw no_inspector(), own_words: raw no_catalog(), stock_words: raw no_catalog(), desk: 0i64, handle: raw list_init::<uint8>(16i64), around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, secret: false, many_lines: false, finger: Finger{ way: FingerWay.None, id: 0i64, x: 0i64, y: 0i64, last_x: 0i64, last_y: 0i64, began: 0i64 }, swipes: raw list_init::<Swipe>(32i64), swiped_x: 0i64, swiped_y: 0i64, later: AccessAsk{ key: 0i64, deed: AccessDeed.None, number: 0i64, other: 0i64 }, asked: AccessAsk{ key: 0i64, deed: AccessDeed.None, number: 0i64, other: 0i64 }, asked_text: raw list_init::<uint8>(16i64), round: 0i64, can_pop: false, pops: raw list_init::<UiPop>(2i64), focus_before: 0i64, hover_since: 0i64, steps: 0i64, menus: 1i64, menu_step: 0i64, focus_layers: raw list_init::<int64>(4i64), notes: raw list_init::<UiNote>(2i64), histories: raw list_init::<EditHistory>(4i64), shown: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), preedit_from: -1i64, preedit_to: -1i64, stripes: false };
 };
 // The same for a window of a list: what its program remembers is no address of the list, which the borrow checker can't see. Used at once, and never kept
 struct:HeldUi = { wild Ui->:at; };
 pub func:apart = Ui->(Ui->:ui) never fails { HeldUi:h = HeldUi{ at: ui =>! wild Ui-> }; int64:n = <-((@h) =>! wild int64->); pass ((#wild_ptr<Ui>(n)) =>! Ui->); };
 pub func:engine_of = TextEngine->(Ui->:ui) never fails { pass ((#wild_ptr<TextEngine>(ui.tools.engine)) =>! TextEngine->); };
 pub func:icons_of = Icons->(Ui->:ui) never fails { pass ((#wild_ptr<Icons>(ui.tools.icons)) =>! Icons->); };
+pub func:pictures_of = Pictures->(Ui->:ui) never fails { pass ((#wild_ptr<Pictures>(ui.tools.pictures)) =>! Pictures->); };
 pub func:session_of = ShapeSession->(Ui->:ui) never fails { pass ((#wild_ptr<ShapeSession>(ui.tools.session)) =>! ShapeSession->); };
 func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
 func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
@@ -368,6 +382,24 @@ pub func:open_node = int64(Ui->:ui) never fails { pass ui.open[ui.open.count - 1
 // What a screen reader says for a box
 pub func:name_node = NIL(Ui->:ui, int64:n, fixed uint8[]:name) never fails { ui.nodes[n].name_from = ui.words.count; drop add_all(@ui.words, name); ui.nodes[n].name_to = ui.words.count; pass NIL; };
 pub func:value_node = NIL(Ui->:ui, int64:n, fixed uint8[]:value) never fails { ui.nodes[n].value_from = ui.words.count; drop add_all(@ui.words, value); ui.nodes[n].value_to = ui.words.count; pass NIL; };
+// The text of a field, of which a long one gives only what is round the caret: a piece that stays the same while the caret moves a little. `text` begins at the byte `first` of all `count`, where value_first says; the node's `number` is the caret in the piece, `least` the other end of
+// what is chosen, and `most` where the piece begins
+fixed int64:VALUE_BLOCK = 8192i64;
+pub fixed int64:VALUE_PIECE = 24576i64;
+pub func:value_first = int64(int64:count, int64:at) pure never fails { pass (is ((count <= VALUE_PIECE) || (at < 2i64 * VALUE_BLOCK)) : 0i64 : ((at / VALUE_BLOCK) - 1i64) * VALUE_BLOCK); };
+func:between = int64(int64:v, int64:low, int64:high) pure never fails { pass (is (v < low) : low : (is (v > high) : high : v)); };
+pub func:value_text = NIL(Ui->:ui, int64:n, fixed uint8[]:text, int64:first, int64:count, int64:at, int64:anchor) never fails {
+    // Whole characters
+    int64:from = 0i64;
+    int64:to = text.len;
+    if (first > 0i64) { while (from < to) decreases (to - from) { if ((text[from] & 192u8) != 128u8) { break; } from = from + 1i64; } }
+    if (first + text.len < count) { int64:back = 4i64; while ((back > 0i64) && (to > from)) decreases back { back = back - 1i64; to = to - 1i64; if ((text[to] & 192u8) != 128u8) { break; } } }
+    drop value_node(ui, n, text[from...to]);
+    ui.nodes[n].most = first + from;
+    ui.nodes[n].number = raw between(at - first - from, 0i64, to - from);
+    ui.nodes[n].least = raw between(anchor - first - from, 0i64, to - from);
+    pass NIL;
+};
 
 #[derive(Copy)]
 pub struct:TextLook = {
@@ -494,6 +526,31 @@ pub func:shortcut = bool(Ui->:ui, string:keys) never fails {
     ui.again = true;
     pass true;
 };
+// --- Words
+func:as_string = string(fixed uint8[]:t) never fails { pass string_concat(string_from_bytes(t.ptr, t.len), ""); };
+// A text in the language of whoever uses the program, if its catalogue or that of this library has it: word(ui, "Save")
+pub func:word = string(Ui->:ui, string:text) never fails {
+    List<uint8>:o = raw list_init::<uint8>(64i64);
+    if (raw said_as(@ui.own_words, string_bytes(text), -1i64, @o)) { pass raw as_string(o[0i64...o.count]); }
+    if (raw said_as(@ui.stock_words, string_bytes(text), -1i64, @o)) { pass raw as_string(o[0i64...o.count]); }
+    pass string_concat(text, "");
+};
+// One of a text that has a number in it, where %d stands: counted(ui, "%d file", "%d files", n)
+pub func:counted = string(Ui->:ui, string:one, string:more, int64:n) never fails {
+    List<uint8>:o = raw list_init::<uint8>(64i64);
+    bool:known = raw said_as(@ui.own_words, string_bytes(one), is (n < 0i64) : 0i64 - (n + 1i64) + 1i64 : n, @o);
+    if (!known) { known = raw said_as(@ui.stock_words, string_bytes(one), is (n < 0i64) : 0i64 - (n + 1i64) + 1i64 : n, @o); }
+    if (!known) { if (n == 1i64) { drop add_all(@o, string_bytes(one)); } else { drop add_all(@o, string_bytes(more)); } }
+    List<uint8>:r = raw list_init::<uint8>(64i64);
+    string:number = `&{n}`;
+    int64:i = 0i64;
+    while (i < o.count) decreases (o.count - i) {
+        bool:here = (o[i] == 37u8) && (i + 1i64 < o.count);
+        if (here) { here = o[i + 1i64] == 100u8; }
+        if (here) { drop add_all(@r, string_bytes(number)); i = i + 2i64; } else { drop list_push(@r, o[i]); i = i + 1i64; }
+    }
+    pass raw as_string(r[0i64...r.count]);
+};
 pub func:node_of_key = int64(Ui->:ui, int64:key) never fails {
     if (key == 0i64) { pass -1i64; }
     int64:i = 0i64;
@@ -508,6 +565,19 @@ pub func:wish = NIL(Ui->:ui, WishKind:kind, fixed uint8[]:bytes, int64:n) never 
 };
 // Another window of the program, which its view describes when `ui.window` is this number; the first one is 0. When it is there already it comes to the front
 pub func:open_window = NIL(Ui->:ui, int64:number, string:title, int64:width, int64:height) never fails { drop wish(ui, WishKind.NewWindow, string_bytes(title), number); int64:k = ui.wishes.count - 1i64; ui.wishes[k].a = width; ui.wishes[k].b = height; pass NIL; };
+
+pub func:open_link = NIL(Ui->:ui, string:address) never fails { drop wish(ui, WishKind.OpenLink, string_bytes(address), 0i64); pass NIL; };
+// Something that should be known also where nobody looks at the window just now: a notification of the desktop, if it has such (DESK_NOTES). A click on it comes as the event NoteUsed with its number
+pub func:notify_outside = NIL(Ui->:ui, string:title, string:text, int64:number) never fails {
+    List<uint8>:b = raw list_init::<uint8>(128i64);
+    drop add_all(@b, string_bytes(title));
+    drop list_push(@b, 10u8);
+    drop add_all(@b, string_bytes(text));
+    drop wish(ui, WishKind.Notify, b[0i64...b.count], number);
+    pass NIL;
+};
+// Said at once to somebody who can't see the window
+pub func:say_aloud = NIL(Ui->:ui, string:text, bool:urgent) never fails { drop wish(ui, WishKind.Say, string_bytes(text), is (urgent) : 1i64 : 0i64); pass NIL; };
 
 // In the view that gets the event CloseAsked: the program asks first whether something should be saved
 pub func:stay_open = NIL(Ui->:ui) never fails { ui.stays = true; pass NIL; };
@@ -876,6 +946,7 @@ pub func:begin_view = NIL(Ui->:ui) never fails {
     drop list_clear(@ui.contents);
     drop list_clear(@ui.layers);
     drop list_clear(@ui.open);
+    if (ui.later.key != 0i64) { ui.asked = ui.later; ui.later.key = 0i64; }
     ui.again = false;
     ui.wake_at = -1i64;
     ui.caret_since = -1i64;
@@ -1097,17 +1168,37 @@ pub func:end_view = bool(Ui->:ui) never fails {
 pub fixed int64:WATCHES_SIZE = 65536i64;
 
 // --- What somebody does who can't see it
+// From a place in what a text has told to one in all of it, and in front of a whole character
+func:told_place = int64(Ui->:ui, int64:n, int64:at) never fails {
+    int64:from = ui.nodes[n].value_from;
+    int64:i = raw between(at, 0i64, ui.nodes[n].value_to - from);
+    while (i > 0i64) decreases i { if (from + i >= ui.nodes[n].value_to) { break; } if ((ui.words[from + i] & 192u8) != 128u8) { break; } i = i - 1i64; }
+    pass ui.nodes[n].most + i;
+};
 // Something is used by its key, as the tree for screen readers has it. False when it isn't there or can't be used so; else the next view does it
-pub func:access_do = bool(Ui->:ui, int64:key, AccessDeed:deed, int64:number, fixed uint8[]:text) never fails {
+pub func:access_do = bool(Ui->:ui, int64:key, AccessDeed:deed, int64:number, int64:other, fixed uint8[]:text) never fails {
     int64:n = raw node_of_key(ui, key);
     if (n < 0i64) { pass false; }
     int64:f = ui.nodes[n].flags;
+    Role:role = ui.nodes[n].role;
     bool:can = (f & OFF) == 0i64;
+    bool:writes = can && ((f & TAKES_TEXT) != 0i64);
     pick (deed) {
-        (AccessDeed.Press) { if (!can || ((f & CLICKS) == 0i64)) { pass false; } ui.clicked = key; ui.clicked_button = BUTTON_LEFT; if ((f & FOCUSES) != 0i64) { ui.focus = key; } },
+        (AccessDeed.Press, AccessDeed.Use) {
+            if (!can || ((f & CLICKS) == 0i64)) { pass false; }
+            ui.clicked = key;
+            ui.clicked_button = BUTTON_LEFT;
+            // Rows, and the titles of menus, are used as soon as the button goes down
+            if ((role == Role.Option) || (role == Role.TreeItem) || (role == Role.Row) || (role == Role.Cell) || ((role == Role.MenuItem) && ((ui.nodes[n].state & STATE_CAN_OPEN) != 0i64))) { ui.went_down = key; ui.press_button = BUTTON_LEFT; ui.press_mods = 0i64; ui.presses = is (deed == AccessDeed.Use) : 2i64 : 1i64; }
+            if (((f & FOCUSES) != 0i64) && ((f & KEEPS_FOCUS) == 0i64)) { ui.focus = key; }
+        },
+        (AccessDeed.Open) { if (!can || ((ui.nodes[n].state & STATE_CAN_OPEN) == 0i64)) { pass false; } if (role != Role.TreeItem) { pass (raw access_do(ui, key, AccessDeed.Press, 0i64, 0i64, text)); } ui.asked = AccessAsk{ key: key, deed: deed, number: 0i64, other: 0i64 }; },
         (AccessDeed.Focus) { if (!can || ((f & FOCUSES) == 0i64)) { pass false; } ui.focus = key; ui.ring = true; },
-        (AccessDeed.SetNumber) { if (!can) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: number }; },
-        (AccessDeed.SetText) { if (!can || ((f & TAKES_TEXT) == 0i64)) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: 0i64 }; drop list_clear(@ui.asked_text); drop add_all(@ui.asked_text, text); },
+        (AccessDeed.SetNumber) { if (!can) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: number, other: 0i64 }; },
+        (AccessDeed.SetText, AccessDeed.Insert) { if (!writes || ((ui.nodes[n].state & STATE_READ_ONLY) != 0i64)) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: 0i64, other: 0i64 }; drop list_clear(@ui.asked_text); drop add_all(@ui.asked_text, text); },
+        (AccessDeed.Cut, AccessDeed.Paste, AccessDeed.Undo, AccessDeed.Redo) { if (!writes || ((ui.nodes[n].state & STATE_READ_ONLY) != 0i64)) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: 0i64, other: 0i64 }; },
+        (AccessDeed.Copy, AccessDeed.ChooseAll) { if (!writes) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: 0i64, other: 0i64 }; },
+        (AccessDeed.Choose) { if (!writes) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: raw told_place(ui, n, number), other: raw told_place(ui, n, other) }; },
         (AccessDeed.Show) {
             // Every box around it that scrolls, from the inside to the outside
             int64:k = ui.nodes[n].parent;

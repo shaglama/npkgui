@@ -1,0 +1,143 @@
+# The words of npkgui in ja
+msgid ""
+msgstr ""
+"Project-Id-Version: npkgui\n"
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Open a file"
+msgstr "ファイルを開く"
+
+msgid "Save as"
+msgstr "名前を付けて保存"
+
+msgid "Choose a folder"
+msgstr "フォルダーの選択"
+
+msgid "Parent folder"
+msgstr "上のフォルダー"
+
+msgid "Home folder"
+msgstr "ホームフォルダー"
+
+msgid "Folder"
+msgstr "フォルダー"
+
+msgid "Reading..."
+msgstr "読み込み中…"
+
+msgid "There is no such folder"
+msgstr "このフォルダーはありません"
+
+msgid "This folder can't be read"
+msgstr "このフォルダーは読み取れません"
+
+msgid "This folder is empty"
+msgstr "このフォルダーは空です"
+
+msgid "Nothing found"
+msgstr "見つかりません"
+
+msgid "Files"
+msgstr "ファイル"
+
+msgid "Name"
+msgstr "名前"
+
+msgid "Find"
+msgstr "検索"
+
+msgid "File name"
+msgstr "ファイル名"
+
+msgid "Search in this folder"
+msgstr "このフォルダー内を検索"
+
+msgid "Show hidden files"
+msgstr "隠しファイルを表示"
+
+msgid "There is a file with this name already. Saving replaces it."
+msgstr "同じ名前のファイルがすでにあります。保存すると置き換えられます。"
+
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgid "Replace"
+msgstr "置換"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Choose"
+msgstr "選択"
+
+msgid "Open"
+msgstr "開く"
+
+msgid "Match case"
+msgstr "大文字と小文字を区別"
+
+msgid "Previous match"
+msgstr "前の一致"
+
+msgid "Next match"
+msgstr "次の一致"
+
+msgid "Not found"
+msgstr "見つかりません"
+
+msgid "1000 or more"
+msgstr "1000 件以上"
+
+msgid "Replace with"
+msgstr "置換後の文字列"
+
+msgid "Replace all"
+msgstr "すべて置換"
+
+msgid "Close"
+msgstr "閉じる"
+
+msgid "%d found"
+msgid_plural "%d found"
+msgstr[0] "%d 件"
+
+msgid "%d replaced"
+msgid_plural "%d replaced"
+msgstr[0] "%d 件を置換しました"
+
+msgid "Undo"
+msgstr "元に戻す"
+
+msgid "Redo"
+msgstr "やり直し"
+
+msgid "Cut"
+msgstr "切り取り"
+
+msgid "Copy"
+msgstr "コピー"
+
+msgid "Paste"
+msgstr "貼り付け"
+
+msgid "Select all"
+msgstr "すべて選択"
+
+msgid "Menu"
+msgstr "メニュー"
+
+msgid "Minimize"
+msgstr "最小化"
+
+msgid "Restore"
+msgstr "元のサイズに戻す"
+
+msgid "Maximize"
+msgstr "最大化"
+
+msgid "Commands"
+msgstr "コマンド"

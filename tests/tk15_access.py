@@ -87,16 +87,32 @@ def deeds():
     print("WP-TK-15 everything by its name")
 
 
+def more_deeds():
+    """What needs more than a click: menus, trees, and the places of a text"""
+    steps = listen(["do File press", "do New press", "do Lists press", "do A_tree press", "do Folder_2 press", "do Folder_2 open", "do Folder_1 open", "do Controls press", "do Name text 0 Grüße_an_alle", "do Name choose 5 3", "do Name insert 0 uu",
+                    "do Code press", "do scales.npk choose 4 0", "do scales.npk insert 0 // MOD", "do scales.npk choose 2000000 2000000", "do Wrap_long_lines open"])
+    assert steps[0].good and steps[0].named("New")["role"] == "menu item" and steps[1].good
+    assert all(n["name"] != "New" for n in steps[1].tree.values()), "a menu is gone after its entry was used"
+    shown = [next(n for n in s.tree.values() if n["name"] == "Folder 2" and n["place"] == 18) for s in steps[4:7]]
+    assert steps[4].good and shown[0]["state"] & 4 and [bool(n["state"] & 8) for n in shown] == [False, True, True], shown
+    # Bytes 3 and 5 of Grüße are in the middle of ü and ß: a place is before whole characters
+    assert steps[9].good and steps[10].named("Name")["value"] == "Gruuße_an_alle", steps[10].named("Name")
+    code = steps[13].named("scales.npk")
+    assert code["value"].startswith("// MODscales;||") and code["number"] == 6, (code["value"][:30], code["number"])
+    assert steps[14].good and steps[14].named("scales.npk")["number"] == len(code["value"].encode()) and not steps[15].good
+    print("WP-TK-15 menus, trees and places in texts")
+
+
 def follows(seed: int) -> tuple[int, int]:
     """Whatever happens, the tree of changes is the tree that one gets anew"""
     rng = random.Random(seed)
-    names = ["Save_changes", "Preview", "Delete", "Controls", "Lists", "Code", "Colours", "File", "View", "Help", "Volume", "Name", "Font", "Wrap_long_lines", "Small", "Large", "A_tree", "A_table", "Numbers", "Open_recent", "About", "Another_window", "Close", "Search"]
+    names = ["Save_changes", "Preview", "Delete", "Controls", "Lists", "Code", "Colours", "File", "View", "Help", "Volume", "Name", "scales.npk", "Folder_2", "Folder_3", "Font", "Wrap_long_lines", "Small", "Large", "A_tree", "A_table", "Numbers", "Open_recent", "About", "Another_window", "Close", "Search"]
     keys = ["Tab", "Shift+Tab", "Enter", "Space", "Escape", "Up", "Down", "Left", "Right", "Home", "End", "PageUp", "PageDown", "Ctrl+A", "Ctrl+Shift+P", "F1", "Ctrl+Z", "Backspace"]
     script = []
     for _ in range(60):
         what = rng.random()
         if what < 0.5:
-            script.append(f"do {rng.choice(names)} {rng.choice(['press', 'press', 'press', 'focus', 'show', 'number 7', 'text 0 some words'])}")
+            script.append(f"do {rng.choice(names)} {rng.choice(['press', 'press', 'press', 'focus', 'show', 'number 7', 'text 0 some words', 'open', 'use', f'choose {rng.randrange(60)} {rng.randrange(60)}', 'insert 0 ünd'])}")
         elif what < 0.85:
             script.append(f"key {rng.choice(keys)}")
         elif what < 0.93:
@@ -116,6 +132,7 @@ def follows(seed: int) -> tuple[int, int]:
 if __name__ == "__main__":
     focus()
     deeds()
+    more_deeds()
     got = suite.spread(follows, list(range(suite.count(60))))
     took = min(s.took for s in listen(["key Tab"] * 40, timed=True)[1:])
     print(f"WP-TK-15 PASS: {len(got)} trees that only hear of changes are right at {60 * len(got)} moments, and heard of {sum(a for a, _ in got)} things where {sum(b for _, b in got)} are; a step takes {took / 1000:.0f} µs")

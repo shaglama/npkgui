@@ -4,7 +4,7 @@ mod:console_host;
 use "../../../npkrender-scene/src/contracts/renderer_types.npk".{FrameBuffer, SurfaceDesc, SurfaceKind, surface_desc};
 use "../../../npkrender-scene/src/contracts/geometry.npk".{PixelBox};
 use "../../../npkrender-gpu/src/contracts/gpu_types.npk".{GpuDmaBufImage};
-use "../system/os_files.npk".{add_all, answer_of, close_it, open_to_read, own_folder, own_value, path_bytes, read_folder, Folder, read_whole, WholeFile, same_text};
+use "../system/os_files.npk".{add_all, answer_of, close_it, open_to_read, own_value, path_bytes, read_folder, Folder, read_whole, WholeFile, same_text, shared_path};
 use "../ui/events.npk".*;
 use "./evdev.npk".*;
 use "./host_types.npk".*;
@@ -19,7 +19,7 @@ pub struct:ConsoleHost = {
     int64:scale_120; int64:width; int64:height; bool:open; bool:sized; bool:may;       // logical
     List<uint8>:screen_path; int64:card;        // which of /dev/dri is tried
     int64:terminal; int64:signals; int64:old_mode; bool:away; bool:lets_go; bool:left;             // `lets_go`: it has to be said that the screen is free
-    List<uint8>:clip_text; List<uint8>:chosen_text;
+    bool:clip_picture; List<uint8>:clip_text; List<uint8>:chosen_text;
 };
 fixed int64:SYS_IOCTL = 16i64;
 fixed int64:LEAVES = 10i64;                     // SIGUSR1 and SIGUSR2: what the terminal says when it goes and comes
@@ -114,14 +114,14 @@ func:scale_said = int64() never fails {
 };
 func:empty_console = ConsoleHost() never fails {
     pass ConsoleHost{ ok: true, trouble: "", devices: raw list_init::<InputDevice>(8i64), watch: -1i64, screen: InputScreen{ width: 0i64, height: 0i64, x: 0i64, y: 0i64, known: false, shortcut: 0i64 }, keyboard: raw keyboard(), lit: 4294967295u32, scale_120: raw scale_said(), width: 0i64, height: 0i64,
-                      open: false, sized: false, may: false, screen_path: raw list_init::<uint8>(32i64), card: 0i64, terminal: -1i64, signals: -1i64, old_mode: 3i64, away: false, lets_go: false, left: false, clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64) };
+                      open: false, sized: false, may: false, screen_path: raw list_init::<uint8>(32i64), card: 0i64, terminal: -1i64, signals: -1i64, old_mode: 3i64, away: false, lets_go: false, left: false, clip_picture: false, clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64) };
 };
 // What the keys mean: a keymap in XKB's text form that NPKGUI_KEYMAP names, or the American one that comes with the program
 func:load_keys = NIL(ConsoleHost->:h) never fails {
     string:path = raw own_value("NPKGUI_KEYMAP");
     int64:turn = 0i64;
     while (turn < 2i64) decreases (2i64 - turn) {
-        if (turn == 1i64) { string:folder = raw own_value("NPKGUI_DATA_DIR"); if (string_bytes(folder).len == 0i64) { string:own = raw own_folder(); folder = string_concat(own, "/assets"); } path = string_concat(folder, "/keymaps/us.xkb"); }
+        if (turn == 1i64) { path = raw shared_path("keymaps/us.xkb"); }
         if (string_bytes(path).len > 0i64) { WholeFile:f = raw read_whole(string_bytes(path), MOST_TEXT); if (f.good && (f.bytes.len > 0i64)) { Keymap:m = raw read_keymap(f.bytes[0i64...f.bytes.len]); if (m.ok) { h.keyboard.map = move(m); pass NIL; } } }
         turn = turn + 1i64;
     }
@@ -229,9 +229,9 @@ impl:ConsoleHost:Host = {
     func:do_wish = NIL(Self->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, int64:now, HostEvents->:out) never fails {
         // There is nobody else to copy for
         pick (wish.kind) {
-            (WishKind.Copy) { drop list_clear(@self.clip_text); drop add_all(@self.clip_text, bytes); },
+            (WishKind.Copy, WishKind.CopyPicture) { self.clip_picture = wish.kind == WishKind.CopyPicture; drop list_clear(@self.clip_text); drop add_all(@self.clip_text, bytes); },
             (WishKind.CopyChosen) { drop list_clear(@self.chosen_text); drop add_all(@self.chosen_text, bytes); },
-            (WishKind.Paste) { UiEvent:e = raw ui_event(UiEventKind.Paste); e.time_ns = now; drop put_input(out, window, e, self.clip_text[0i64...self.clip_text.count]); },
+            (WishKind.Paste) { UiEvent:e = raw ui_event(is (self.clip_picture) : UiEventKind.PastePicture : UiEventKind.Paste); e.time_ns = now; drop put_input(out, window, e, self.clip_text[0i64...self.clip_text.count]); },
             (WishKind.PasteChosen) { UiEvent:e = raw ui_event(UiEventKind.Paste); e.time_ns = now; drop put_input(out, window, e, self.chosen_text[0i64...self.chosen_text.count]); },
             (WishKind.Token) { drop put_host(out, raw host_event(HostEventKind.Token, window), bytes[0i64...0i64]); },
             (*) { }

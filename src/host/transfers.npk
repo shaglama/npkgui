@@ -1,6 +1,6 @@
 mod:transfers;
 
-// Texts that come and go through pipes: the clipboard, and what is dragged from one program to another. The other program may be slow, may have died, or may never stop: nobody waits for it, it has a second and a half for each step, and more than 64
+// Texts and pictures that come and go through pipes: the clipboard, and what is dragged from one program to another. The other program may be slow, may have died, or may never stop: nobody waits for it, it has a second and a half for each step, and more than 64
 // MiB are refused.
 use "../system/os_files.npk".{add_all, close_it, answer_of, same_text};
 use "../text/utf8.npk".{Char, char_at, put_char};
@@ -65,11 +65,13 @@ pub fixed int64:AS_UTF8 = 1i64;                 // text/plain;charset=utf-8, or 
 pub fixed int64:AS_TEXT = 2i64;                 // text/plain
 pub fixed int64:AS_LATIN = 4i64;                // STRING of an X server
 pub fixed int64:AS_FILES = 8i64;                // text/uri-list
+pub fixed int64:AS_PICTURE = 64i64;             // image/png, as a file
 pub func:mime_kind = int64(fixed uint8[]:t) never fails {
     if ((raw same_text(t, string_bytes("text/plain;charset=utf-8"))) || (raw same_text(t, string_bytes("text/plain;charset=UTF-8"))) || (raw same_text(t, string_bytes("UTF8_STRING")))) { pass AS_UTF8; }
     if ((raw same_text(t, string_bytes("text/plain"))) || (raw same_text(t, string_bytes("TEXT")))) { pass AS_TEXT; }
     if (raw same_text(t, string_bytes("STRING"))) { pass AS_LATIN; }
     if (raw same_text(t, string_bytes("text/uri-list"))) { pass AS_FILES; }
+    if (raw same_text(t, string_bytes("image/png"))) { pass AS_PICTURE; }
     pass 0i64;
 };
 func:hex_of = int64(uint8:c) pure never fails {
@@ -107,6 +109,8 @@ func:starts_with = bool(fixed uint8[]:t, fixed uint8[]:s) never fails {
     if (t.len < s.len) { pass false; }
     pass (raw same_text(t[0i64...s.len], s));
 };
+// A picture stays what it is
+pub func:own_or_clean = List<uint8>(bool:picture, fixed uint8[]:t, bool:latin) never fails { if (!picture) { pass (raw clean_text(t, latin)); } List<uint8>:o = raw list_init::<uint8>(t.len + 1i64); drop add_all(@o, t); pass move(o); };
 // Text from somewhere else as one may use it: each line ends with one sign, there is no 0, and every character is one
 pub func:clean_text = List<uint8>(fixed uint8[]:t, bool:latin) never fails {
     List<uint8>:o = raw list_init::<uint8>(t.len + 1i64);

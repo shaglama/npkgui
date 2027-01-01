@@ -1,0 +1,5 @@
+mod:app_errors;
+
+// What the way to a window system and to other programs can fail with, for the `failsafe` of a program with windows. None of them comes out of a call of this library.
+pub use "../../../npkbus/src/contracts/types_errors.npk".{EBusAddressTooLong, EBusNoBus};
+pub use "../../../nitpick/lib/nproc.npk".{EProcArgs, EProcSpawn, EProcDeadline, EProcWait};

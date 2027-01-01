@@ -213,6 +213,7 @@ pub func:tree_row = TreeUsed(Ui->:ui, int64:i, TreeEntry:e, string:picture, fixe
         if (!e.is_open && (raw key_pressed(ui, list_key, KEY_RIGHT, 0i64))) { turned = true; }
         if (e.is_open && (raw key_pressed(ui, list_key, KEY_LEFT, 0i64))) { turned = true; }
     }
+    if ((ui.asked.key == r.key) && (ui.asked.deed == AccessDeed.Open)) { turned = true; ui.again = true; }
     bool:entered = chosen && ((raw key_pressed(ui, list_key, KEY_ENTER, 0i64)) || (raw key_pressed(ui, list_key, KEY_SPACE, 0i64)));
     pass TreeUsed{ clicked: r.clicked, twice: r.twice || entered, turned: turned, key: r.key };
 };

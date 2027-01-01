@@ -56,6 +56,11 @@ step "WP-TK-06 the console of a real kernel, where there is one to be had (AT-TK
 step "WP-TK-30 what window systems say isn't trusted (AT-TK-03..07)" python3 -B tests/tk30_packets.py
 step "WP-TK-25, 26, 29 a program in windows, and a GPU that goes (AT-TK-05, 24, 25)" python3 -B tests/tk26_windows.py
 step "WP-TK-15, 16 what a screen reader hears (AT-TK-17, 18)" python3 -B tests/tk15_access.py
+step "WP-TK-27, 39, 40 what a desktop has beside windows, and the inspector (AT-TK-18, 24, 29)" python3 -B tests/tk39_desk.py
+step "WP-TK-39 texts in other languages (AT-TK-29)" python3 -B tests/tk39_words.py
+step "WP-TK-40 files and programs without waiting (AT-TK-30)" python3 -B tests/tk40_background.py
+step "WP-TK-20, 39, 40 a dialog for files (AT-TK-29, 30)" python3 -B tests/tk40_chooser.py
+step "WP-TK-14, 40 pictures (AT-TK-14)" python3 -B tests/tk14_pictures.py
 step "WP-TK-08..10, 12 boxes next to two browsers (AT-TK-10..12)" python3 -B tests/tk09_boxes.py
 step "WP-TK-23, 24 the code editor next to a model, and a million rows (AT-TK-13, 22, 23, 32, 33)" python3 -B tests/tk23_editor.py
 step "WP-TK-22 a text of any size (AT-TK-22)" python3 -B tests/tk22_rope.py

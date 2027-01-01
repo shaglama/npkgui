@@ -119,6 +119,8 @@ pub func:button_of = bool(Ui->:ui, fixed uint8[]:picture, fixed uint8[]:text, fi
     pass (raw was_clicked(ui, key)) && can;
 };
 pub func:button = bool(Ui->:ui, string:text) never fails { pass (raw button_of(ui, string_bytes(""), string_bytes(text), string_bytes(""), ButtonKind.Plain, true, false)); };
+// One that can't be used just now when `can` is false
+pub func:button_if = bool(Ui->:ui, string:text, bool:can) never fails { pass (raw button_of(ui, string_bytes(""), string_bytes(text), string_bytes(""), ButtonKind.Plain, can, false)); };
 pub func:main_button = bool(Ui->:ui, string:text) never fails { pass (raw button_of(ui, string_bytes(""), string_bytes(text), string_bytes(""), ButtonKind.Main, true, false)); };
 pub func:danger_button = bool(Ui->:ui, string:text) never fails { pass (raw button_of(ui, string_bytes(""), string_bytes(text), string_bytes(""), ButtonKind.Danger, true, false)); };
 pub func:icon_button = bool(Ui->:ui, string:picture, string:name) never fails {
@@ -139,6 +141,8 @@ pub func:link = bool(Ui->:ui, string:text) never fails {
     if (raw is_hovered(ui, key)) { ui.nodes[n].line = ui.theme.accent_text; ui.tree.nodes[n].style.border = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: 64i64 }; ui.tree.nodes[n].style.margin = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: -64i64 }; }
     pass (raw was_clicked(ui, key));
 };
+// A link that is opened by whatever the desktop opens such links with: https://..., mailto:...
+pub func:web_link = bool(Ui->:ui, string:text, string:address) never fails { bool:used = raw link(ui, text); if (used) { drop open_link(ui, address); } pass used; };
 
 // --- What is on or off
 // The box around a mark and its text, which are pressed together

@@ -305,6 +305,9 @@ def input(path):
         s.done()
 
 
+PNG = b"\x89PNG\r\n\x1a\n\0\0\r\n" + bytes(range(256))
+
+
 class Owner:
     """Somebody else with something to paste."""
 
@@ -376,6 +379,13 @@ def pasting(path):
         paste(o)
         assert given(s.wait_for("Paste")[0]) == b"old"
         o.close()
+        # A picture, for who wants one rather than a text, and where there is no text; nothing in it is touched
+        for kinds, wanted in (({"UTF8_STRING": b"no", "image/png": PNG}, 1), ({"text/html": b"no", "image/png": PNG}, 0)):
+            o = Owner(s, kinds)
+            s.say(f"wish 0 paste {wanted} -")
+            o.serve(2)
+            assert given(s.wait_for("PastePicture")[0]) == PNG and not s.heard("Paste")
+            o.close()
         # Much of it
         text = bytes(random.Random(5).choices(range(32, 127), k=1_500_000))
         o = Owner(s, {"text/plain;charset=utf-8": text}, pieces=100_000)
@@ -412,7 +422,7 @@ def copying(path):
     with Server() as s:
         s.start(path)
         small, large = "Größe ∮", "öäü" * 700_000
-        for selection, wish, text in (("CLIPBOARD", "copy", small), ("PRIMARY", "copy_chosen", small), ("CLIPBOARD", "copy", large)):
+        for selection, wish, text in (("CLIPBOARD", "copy", small), ("PRIMARY", "copy_chosen", small), ("CLIPBOARD", "copy", large), ("CLIPBOARD", "copy_picture", PNG)):
             s.say(f"wish 0 {wish} 0 {plain(text)}")
             s.until(lambda: struct.unpack_from("<I", s.x.answer(s.x.ask(23, 0, struct.pack("<I", s.x.atom(selection)))), 8)[0] == s.w)
             x = X(s.display)
@@ -433,9 +443,22 @@ def copying(path):
                     x.wait(lambda m: m[0] & 127 == 28 and m[16] == 0)
                     kind, data = x.prop(to, "TEST", remove=True)
                     if not data:
+                        s.say(f"wish 0 {wish} 0 {plain(text)}")
+                        s.say("wish 0 paste 0 -")
+                        s.wait_for("Paste", seconds=20)
+                        s.heard("Paste")
                         return kind, whole
                     whole += data
+                    # What is copied meanwhile is none of their business
+                    if len(whole) == len(data):
+                        s.say(f"wish 0 {wish} 0 {plain('else')}")
             kinds = {x.name(a) for a in struct.unpack(f"<{len(get('TARGETS')[1]) // 4}I", get("TARGETS")[1])}
+            if text is PNG:
+                assert kinds == {"TARGETS", "TIMESTAMP", "image/png"} and get("image/png") == ("image/png", PNG) and get("UTF8_STRING") is None
+                s.say("wish 0 paste 0 -")
+                assert given(s.wait_for("PastePicture")[0]) == PNG
+                x.close()
+                continue
             assert {"TARGETS", "UTF8_STRING", "STRING", "text/plain;charset=utf-8", "TIMESTAMP"} <= kinds
             assert get("UTF8_STRING") == ("UTF8_STRING", text.encode()) and get("image/png") is None
             assert get("STRING") == ("STRING", text.encode("latin-1", "replace"))
@@ -510,7 +533,7 @@ def scaling(path):
         assert s.wait_for("Resized")[-1][2]["c"] == 240 and s.wait_for("Look")[-1][2]["a"] == 1
         o.change(me, "_XSETTINGS_SETTINGS", "_XSETTINGS_SETTINGS", 8, settings({"Net/ThemeName": "Adwaita", "Xft/DPI": 96 * 1024}))
         o.sync()
-        assert s.wait_for("Resized")[-1][2]["c"] == 120 and s.wait_for("Look")[-1][2]["a"] == 0
+        assert s.wait_for("Resized")[-1][2]["c"] == 120 and s.wait_for("Look")[-1][2]["a"] == 2
         # And nonsense
         for data in (b"", b"\0" * 11, settings({"a": "b"})[:-5], struct.pack("<BxxxII", 0, 1, 0xFFFFFFFF) + b"\1\0\xff\xff" * 30):
             o.change(me, "_XSETTINGS_SETTINGS", "_XSETTINGS_SETTINGS", 8, data)

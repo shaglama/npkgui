@@ -45,9 +45,9 @@ pub func:title_bar = NIL(Ui->:ui, string:title, FrameState:f) never fails {
     x.look.box.least_w = raw px(0i64);
     discard(raw put_text(ui, string_bytes(title), x));
     drop spring(ui);
-    if (f.can_minimize) { if (raw frame_button(ui, "minimize", "Minimize", false)) { drop wish(ui, WishKind.Minimize, string_bytes(""), 0i64); } }
-    if (f.can_maximize) { if (raw frame_button(ui, is (f.maximized) : "restore" : "maximize", is (f.maximized) : "Restore" : "Maximize", false)) { drop wish(ui, WishKind.Maximize, string_bytes(""), 0i64); } }
-    if (raw frame_button(ui, "close", "Close", true)) { drop wish(ui, WishKind.Close, string_bytes(""), 0i64); }
+    if (f.can_minimize) { if (raw frame_button(ui, "minimize", raw word(ui, "Minimize"), false)) { drop wish(ui, WishKind.Minimize, string_bytes(""), 0i64); } }
+    if (f.can_maximize) { if (raw frame_button(ui, is (f.maximized) : "restore" : "maximize", is (f.maximized) : raw word(ui, "Restore") : raw word(ui, "Maximize"), false)) { drop wish(ui, WishKind.Maximize, string_bytes(""), 0i64); } }
+    if (raw frame_button(ui, "close", raw word(ui, "Close"), true)) { drop wish(ui, WishKind.Close, string_bytes(""), 0i64); }
     drop close_box(ui);
     if (raw menu_asked(ui, key)) { drop wish(ui, WishKind.WindowMenu, string_bytes(""), 0i64); }
     pass NIL;
@@ -144,9 +144,9 @@ pub func:command_palette = int64(Ui->:ui, string:empty, string:commands, List<ui
     around.box.height = raw px(is (found.count > 9i64) : 306i64 : (is (found.count == 0i64) : 44i64 : found.count * 34i64));
     around.box.margin = raw all_sides(6i64);
     discard(raw open_box(ui, around));
-    if (found.count == 0i64) { Look:none = raw look(raw column_style(0i64)); none.box.padding = raw sides(8i64, 12i64); discard(raw open_box(ui, none)); drop hint(ui, "Nothing is called that"); drop close_box(ui); }
+    if (found.count == 0i64) { Look:none = raw look(raw column_style(0i64)); none.box.padding = raw sides(8i64, 12i64); discard(raw open_box(ui, none)); drop hint(ui, raw word(ui, "Nothing found")); drop close_box(ui); }
     else {
-        RowsSeen:r = raw open_rows(ui, "Commands", found.count, 34i64, Role.ListBox);
+        RowsSeen:r = raw open_rows(ui, raw word(ui, "Commands"), found.count, 34i64, Role.ListBox);
         int64:list = raw open_node(ui);
         ui.nodes[list].flags = ui.nodes[list].flags & ~FOCUSES;
         int64:i = r.first;

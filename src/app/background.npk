@@ -1,0 +1,460 @@
+mod:background;
+
+// What takes a while, without anybody waiting for it: files and folders are read and written by threads of their own, and other programs run beside this one. The window's thread only hands over what is to be done, as records through a pipe, and
+// takes what has come. Everything has a number, by which a view asks how far it is.
+use "../../../nitpick/lib/nproc.npk".*;
+use "../../../npkimg/src/api/npkimg_api.npk".{ImgSession, ImageId, ImageLimits, ImageSurface, DecodeResult, DecodeOptions, ImgStatus, PixelFormat, ResampleFilter, DEFAULT_GUI_IMAGE_LIMITS, session_new, image_surface, image_pixels, decode_auto, resample};
+use "../../../npkrender-scene/src/contracts/scene.npk".{PictureId, NO_PICTURE};
+use "../ui/ui.npk".{Ui};
+use "../ui/pictures.npk".{new_picture};
+use "../system/os_files.npk".{add_all, answer_of, close_it, open_to_read, own_value, path_bytes, read_folder, Folder, FileKind, replace_file};
+use "../host/host_types.npk".{WaitFile};
+use "../host/waiting.npk".{quick_file, file_bytes};
+use "./program.npk".{WorkerEnds};
+
+fixed int64:RECORD = 4096i64;                   // as much as goes into a pipe at once or not at all
+fixed int64:HEAD = 64i64;
+fixed int64:PIECE = 262144i64;
+fixed int64:AT_ONCE = 1048576i64;               // taken from one pipe in one turn
+fixed Duration:END_IN = Duration{ ns: 8000000000i64 };
+#[derive(Copy)]
+pub enum:TaskEnd = { Going; Done; Missing; Forbidden; TooLarge; Failed; GivenUp; NoSuchTask; };
+fixed int64:READ_FILE = 1i64;
+fixed int64:WRITE_FILE = 2i64;
+fixed int64:LIST_FOLDER = 3i64;
+fixed int64:HELPER = 4i64;
+fixed int64:READ_PICTURE = 5i64;
+#[derive(Copy)]
+pub struct:TaskFacts = { TaskEnd:ending; int64:size; int64:have; int64:status; };            // how large it will be, or -1 when nobody knows; what has come and isn't taken yet; of a program its exit code, or minus the signal that ended it
+struct:Going = { int64:id; int64:kind; TaskEnd:ending; int64:file; List<uint8>:bytes; int64:taken; int64:size; int64:most; int64:status; bool:said; int64:into; int64:mouth; List<uint8>:left; int64:helper; };    // `file`: where its bytes come from; `said`: its thread has said how it ended; `into` and `left`: what a program still has to read; `mouth`: the other end of that, which it may not have opened yet
+pub struct:Background = {
+    int64:jobs_from; int64:jobs_to; int64:done_from; int64:done_to;        // two pipes
+    int64:next; List<Going>:going; List<uint8>:records; int64:handed; int64:workers;
+    List<Proc>:helpers; List<bool>:helper_there;
+    bool:news;                                  // something is different since somebody has asked
+};
+func:two_ends = NIL(int64->:from, int64->:to) never fails {
+    int32[2]:f = [-1i32, -1i32];
+    discard(raw answer_of(sys(293i64, f[0i64...2i64].ptr, 524288i64)));
+    <-from = f[0i64] => int64;
+    <-to = f[1i64] => int64;
+    pass NIL;
+};
+pub func:background = Background(int64:workers) never fails {
+    Background:b = Background{ jobs_from: -1i64, jobs_to: -1i64, done_from: -1i64, done_to: -1i64, next: 1i64, going: raw list_init::<Going>(4i64), records: raw list_init::<uint8>(0i64), handed: 0i64, workers: workers, helpers: raw list_init::<Proc>(1i64), helper_there: raw list_init::<bool>(1i64), news: false };
+    drop two_ends(@b.jobs_from, @b.jobs_to);
+    drop two_ends(@b.done_from, @b.done_to);
+    drop quick_file(b.jobs_to);
+    drop quick_file(b.done_from);
+    pass move(b);
+};
+pub func:worker_ends = WorkerEnds(Background->:b) never fails { pass WorkerEnds{ jobs: b.jobs_from, done: b.done_to, count: b.workers }; };
+
+// --- The threads
+func:put_word = NIL(uint8[]:b, int64:at, int64:v) never fails { uint64:u = v =>! uint64; int64:k = 0i64; while (k < 8i64) decreases (8i64 - k) { b[(8i64 * at) + k] = ((u >> ((8i64 * k) =>! uint64)) & 255u64) =>! uint8; k = k + 1i64; } pass NIL; };
+func:get_word = int64(uint8[]:b, int64:at) never fails { uint64:u = 0u64; int64:k = 8i64; while (k > 0i64) decreases k { k = k - 1i64; u = (u << 8u64) | (b[(8i64 * at) + k] => uint64); } pass u =>! int64; };
+func:say_done = NIL(int64:to, int64:id, int64:what, int64:v) never fails {
+    buffer:b = buffer_new(32i64);
+    drop put_word(b[0i64...32i64], 0i64, id);
+    drop put_word(b[0i64...32i64], 1i64, what);
+    drop put_word(b[0i64...32i64], 2i64, v);
+    discard(raw answer_of(sys(1i64, to, b[0i64...32i64].ptr, 32i64)));
+    pass NIL;
+};
+fixed int64:SIZE_IS = 1i64;
+fixed int64:ENDED = 2i64;
+func:as_number = int64(TaskEnd:e) pure never fails { pass e =>! int64; };
+func:end_of_open = TaskEnd(Result<int64>:r) never fails { if (!r.is_error) { pass TaskEnd.Going; } pass is (r.err == NotFound) : TaskEnd.Missing : TaskEnd.Forbidden; };
+// Everything of it into a pipe. False when nobody reads there any more
+func:put_through = bool(int64:to, fixed uint8[]:b) never fails {
+    int64:at = 0i64;
+    while (at < b.len) decreases (b.len - at) { int64:n = raw answer_of(sys(1i64, to, (b[at...b.len].ptr) =>! uint8->, b.len - at)); if (n <= 0i64) { pass false; } at = at + n; }
+    pass true;
+};
+func:read_job = TaskEnd(fixed uint8[]:path, int64:out, int64:most, int64:id, int64:done) never fails {
+    buffer:p = raw path_bytes(path);
+    Result<int64>:r = sys(257i64, -100i64, p[0i64...p.len].ptr, 524288i64, 0i64);
+    TaskEnd:e = raw end_of_open(r);
+    if (e != TaskEnd.Going) { pass e; }
+    int64:file = r ?| -1i64;
+    // Its size, where it is a file that has one
+    buffer:facts = buffer_new(144i64);
+    if ((raw answer_of(sys(5i64, file, facts[0i64...144i64].ptr))) >= 0i64) {
+        int64:mode = ((facts[24i64] => int64) | ((facts[25i64] => int64) << 8i64)) & 61440i64;
+        if (mode == 16384i64) { drop close_it(file); pass TaskEnd.Failed; }
+        if (mode == 32768i64) { int64:size = raw get_word(facts[0i64...144i64], 6i64); if (size > most) { drop close_it(file); pass TaskEnd.TooLarge; } drop say_done(done, id, SIZE_IS, size); }
+    }
+    buffer:b = buffer_new(PIECE);
+    int64:sent = 0i64;
+    e = TaskEnd.Done;
+    while (true) unbounded {
+        Result<int64>:n = sys(0i64, file, b[0i64...PIECE].ptr, PIECE);
+        if (n.is_error) { if (n.err == Interrupted) { continue; } e = TaskEnd.Failed; break; }
+        if (n.value == 0i64) { break; }
+        sent = sent + n.value;
+        if (sent > most) { e = TaskEnd.TooLarge; break; }
+        if (!(raw put_through(out, b[0i64...n.value]))) { e = TaskEnd.GivenUp; break; }
+    }
+    drop close_it(file);
+    pass e;
+};
+// A file as the pixels of a picture, no larger than `side` each way, if that isn't 0: its width and its height, each as 8 bytes, and then its rows
+func:picture_job = TaskEnd(fixed uint8[]:path, int64:out, int64:side) never fails {
+    buffer:p = raw path_bytes(path);
+    Result<int64>:r = sys(257i64, -100i64, p[0i64...p.len].ptr, 524288i64, 0i64);
+    TaskEnd:e = raw end_of_open(r);
+    if (e != TaskEnd.Going) { pass e; }
+    int64:file = r ?| -1i64;
+    List<uint8>:all = raw list_init::<uint8>(PIECE);
+    buffer:b = buffer_new(PIECE);
+    e = TaskEnd.Done;
+    while (true) unbounded {
+        Result<int64>:n = sys(0i64, file, b[0i64...PIECE].ptr, PIECE);
+        if (n.is_error) { if (n.err == Interrupted) { continue; } e = TaskEnd.Failed; break; }
+        if (n.value == 0i64) { break; }
+        if (all.count + n.value > MOST_PICTURE) { e = TaskEnd.TooLarge; break; }
+        drop add_all(@all, b[0i64...n.value]);
+    }
+    drop close_it(file);
+    if (e != TaskEnd.Done) { pass e; }
+    ImgSession:s = raw session_new();
+    ImageLimits:l = DEFAULT_GUI_IMAGE_LIMITS;
+    l.max_alloc_bytes = 1073741824i64;
+    DecodeResult:d = raw decode_auto(@s, all[0i64...all.count], l, DecodeOptions{ out_format: PixelFormat.Bgra8Premul, apply_orientation: true, reduce_log2: 0i32, icon_target_px: 0i32 });
+    if (d.status != ImgStatus.Ok) { pass TaskEnd.Failed; }
+    ImageId:image = d.image;
+    ImageSurface:q = raw image_surface(@s, image);
+    int64:longest = is (q.width > q.height) : q.width => int64 : q.height => int64;
+    if ((side > 0i64) && (longest > side)) {
+        int64:w = (((q.width => int64) * side) + (longest / 2i64)) / longest;
+        int64:h = (((q.height => int64) * side) + (longest / 2i64)) / longest;
+        DecodeResult:small = raw resample(@s, image, (is (w < 1i64) : 1i64 : w) =>! int32, (is (h < 1i64) : 1i64 : h) =>! int32, ResampleFilter.Mitchell, l, PixelFormat.Bgra8Premul);
+        if (small.status == ImgStatus.Ok) { image = small.image; q = raw image_surface(@s, image); }
+    }
+    buffer:head = buffer_new(16i64);
+    drop put_word(head[0i64...16i64], 0i64, q.width => int64);
+    drop put_word(head[0i64...16i64], 1i64, q.height => int64);
+    if (!(raw put_through(out, head[0i64...16i64]))) { pass TaskEnd.GivenUp; }
+    int64:y = 0i64;
+    while (y < (q.height => int64)) decreases ((q.height => int64) - y) {
+        uint8[]:pixels = raw image_pixels(@s, image);
+        int64:at = y * (q.stride_bytes => int64);
+        if (!(raw put_through(out, pixels[at...at + (4i64 * (q.width => int64))]))) { pass TaskEnd.GivenUp; }
+        y = y + 1i64;
+    }
+    pass TaskEnd.Done;
+};
+fixed int64:MOST_PICTURE = 268435456i64;        // bytes of the file of a picture
+func:list_job = TaskEnd(fixed uint8[]:path, int64:out) never fails {
+    Folder:f = raw read_folder(path, 1000000i64);
+    if (!f.good) { int64:t = raw open_to_read(path); TaskEnd:e = is (t < 0i64) : TaskEnd.Missing : TaskEnd.Failed; drop close_it(t); pass e; }
+    // Each with a letter for what it is, and a 0 behind it, for a name may have everything else in it
+    List<uint8>:o = raw list_init::<uint8>(f.text.count + (2i64 * f.entries.count) + 1i64);
+    int64:i = 0i64;
+    while (i < f.entries.count) decreases (f.entries.count - i) {
+        drop list_push(@o, is (f.entries[i].kind == FileKind.Folder) : 100u8 : (is (f.entries[i].kind == FileKind.Plain) : 102u8 : 111u8));
+        drop add_all(@o, f.text[f.entries[i].from...f.entries[i].to]);
+        drop list_push(@o, 0u8);
+        i = i + 1i64;
+    }
+    pass is (raw put_through(out, o[0i64...o.count])) : TaskEnd.Done : TaskEnd.GivenUp;
+};
+func:write_job = TaskEnd(fixed uint8[]:path, int64:from, int64:bytes) never fails {
+    List<uint8>:b = raw file_bytes(from, 0i64, bytes);
+    if (b.count != bytes) { pass TaskEnd.Failed; }
+    pass is (raw replace_file(path, b[0i64...b.count])) : TaskEnd.Done : TaskEnd.Failed;
+};
+// A thread that does one thing after the other, until nobody has any more to do. A thread ends with the block that has started it, so that none can be started in a loop or an `if`: a program starts four of them side by side, with the numbers 0 to 3, and those that
+// it doesn't want are gone at once
+pub thread async func:background_worker = NIL(int64:jobs, int64:done, int64:number, int64:workers) joins END_IN {
+    if (number >= workers) { pass NIL; }
+    buffer:b = buffer_new(RECORD);
+    while (true) unbounded {
+        Result<int64>:r = sys(0i64, jobs, b[0i64...RECORD].ptr, RECORD);
+        if (r.is_error) { if (r.err == Interrupted) { continue; } break; }
+        if (r.value == 0i64) { break; }
+        if (r.value < RECORD) { continue; }
+        uint8[]:w = b[0i64...RECORD];
+        int64:kind = raw get_word(w, 0i64);
+        int64:id = raw get_word(w, 1i64);
+        int64:file = raw get_word(w, 2i64);
+        int64:most = raw get_word(w, 3i64);
+        int64:text = raw get_word(w, 4i64);
+        if ((text < 0i64) || (text > RECORD - HEAD)) { continue; }
+        List<uint8>:path = raw list_init::<uint8>(text + 1i64);
+        int64:k = 0i64;
+        while (k < text) decreases (text - k) { drop list_push(@path, b[HEAD + k]); k = k + 1i64; }
+        TaskEnd:e = TaskEnd.Failed;
+        pick (kind) {
+            (READ_FILE) { e = raw read_job(path[0i64...path.count], file, most, id, done); },
+            (WRITE_FILE) { e = raw write_job(path[0i64...path.count], file, most); },
+            (LIST_FOLDER) { e = raw list_job(path[0i64...path.count], file); },
+            (READ_PICTURE) { e = raw picture_job(path[0i64...path.count], file, most); },
+            (*) { }
+        }
+        drop close_it(file);
+        drop say_done(done, id, ENDED, raw as_number(e));
+    }
+    pass NIL;
+};
+
+// --- Handing over
+func:new_going = Going(int64:id, int64:kind, int64:file) never fails {
+    pass Going{ id: id, kind: kind, ending: TaskEnd.Going, file: file, bytes: raw list_init::<uint8>(0i64), taken: 0i64, size: -1i64, most: 0i64, status: 0i64, said: false, into: -1i64, mouth: -1i64, left: raw list_init::<uint8>(0i64), helper: -1i64 };
+};
+func:put_record = NIL(Background->:b, int64:kind, int64:id, int64:file, int64:most, fixed uint8[]:text) never fails {
+    buffer:r = buffer_new(RECORD);
+    uint8[]:w = r[0i64...RECORD];
+    drop put_word(w, 0i64, kind);
+    drop put_word(w, 1i64, id);
+    drop put_word(w, 2i64, file);
+    drop put_word(w, 3i64, most);
+    drop put_word(w, 4i64, text.len);
+    int64:i = 0i64;
+    while (i < text.len) decreases (text.len - i) { w[HEAD + i] = text[i]; i = i + 1i64; }
+    drop add_all(@b.records, w);
+    drop hand_over(b);
+    pass NIL;
+};
+// As many as there is room for just now
+func:hand_over = NIL(Background->:b) never fails {
+    while (b.handed + RECORD <= b.records.count) decreases (b.records.count - b.handed) { if ((raw answer_of(sys(1i64, b.jobs_to, b.records[b.handed...b.handed + RECORD].ptr, RECORD))) != RECORD) { pass NIL; } b.handed = b.handed + RECORD; }
+    drop list_clear(@b.records);
+    b.handed = 0i64;
+    pass NIL;
+};
+func:add_going = int64(Background->:b, move Going:g) never fails {
+    int64:id = g.id;
+    b.next = b.next + 1i64;
+    int64:i = 0i64;
+    while (i < b.going.count) decreases (b.going.count - i) { if (b.going[i].id == 0i64) { b.going[i] = move(g); pass id; } i = i + 1i64; }
+    drop list_push(@b.going, move(g));
+    pass id;
+};
+func:going_at = int64(Background->:b, int64:id) never fails { int64:i = 0i64; while (i < b.going.count) decreases (b.going.count - i) { if ((b.going[i].id == id) && (id > 0i64)) { pass i; } i = i + 1i64; } pass -1i64; };
+func:ask_bytes = int64(Background->:b, int64:kind, fixed uint8[]:path, int64:most) never fails {
+    int64:from = -1i64;
+    int64:to = -1i64;
+    drop two_ends(@from, @to);
+    int64:id = b.next;
+    Going:g = raw new_going(id, kind, from);
+    g.most = most;
+    if ((from < 0i64) || (path.len == 0i64) || (path.len > RECORD - HEAD)) { drop close_it(from); drop close_it(to); g.file = -1i64; g.ending = TaskEnd.Failed; g.said = true; pass (raw add_going(b, move(g))); }
+    drop quick_file(from);
+    discard(raw add_going(b, move(g)));
+    // The thread closes the other end
+    drop put_record(b, kind, id, to, most, path);
+    pass id;
+};
+// A file, of at most so many bytes: its number. Its bytes can be taken as they come
+pub func:read_soon = int64(Background->:b, fixed uint8[]:path, int64:most) never fails { pass (raw ask_bytes(b, READ_FILE, path, most)); };
+// What is in a folder: `d` for a folder, `f` for a file, `o` for anything else, then the name and a 0, in no order
+pub func:list_soon = int64(Background->:b, fixed uint8[]:path) never fails { pass (raw ask_bytes(b, LIST_FOLDER, path, 1073741824i64)); };
+// A picture from a file of any kind that npkimg reads, no larger than `side` pixels each way if that isn't 0. take_picture gives it when it is done
+pub func:picture_soon = int64(Background->:b, fixed uint8[]:path, int64:side) never fails { pass (raw ask_bytes(b, READ_PICTURE, path, side)); };
+pub func:take_picture = PictureId(Background->:b, int64:id, Ui->:ui) never fails {
+    int64:i = raw going_at(b, id);
+    if (i < 0i64) { pass NO_PICTURE; }
+    if ((b.going[i].kind != READ_PICTURE) || (b.going[i].ending != TaskEnd.Done) || (b.going[i].bytes.count < 16i64)) { pass NO_PICTURE; }
+    buffer:head = buffer_new(16i64);
+    int64:k = 0i64;
+    while (k < 16i64) decreases (16i64 - k) { head[k] = b.going[i].bytes[k]; k = k + 1i64; }
+    int64:w = raw get_word(head[0i64...16i64], 0i64);
+    int64:h = raw get_word(head[0i64...16i64], 1i64);
+    int64:count = b.going[i].bytes.count;
+    if ((w < 1i64) || (h < 1i64) || (w > 65536i64) || (h > 65536i64) || (count != 16i64 + (4i64 * w * h))) { pass NO_PICTURE; }
+    pass (raw new_picture(ui, w, h, b.going[i].bytes[16i64...count], 4i64 * w));
+};
+// A file is written beside the one that is there, and takes its place when it is whole. Who may do what with it stays as it is
+pub func:write_soon = int64(Background->:b, fixed uint8[]:path, fixed uint8[]:bytes) never fails {
+    buffer:name = raw path_bytes(string_bytes("to write"));
+    int64:f = raw answer_of(sys(319i64, name[0i64...name.len].ptr, 1i64));
+    int64:id = b.next;
+    Going:g = raw new_going(id, WRITE_FILE, -1i64);
+    if ((f < 0i64) || !(raw put_through(f, bytes)) || (path.len == 0i64) || (path.len > RECORD - HEAD)) { drop close_it(f); g.ending = TaskEnd.Failed; g.said = true; pass (raw add_going(b, move(g))); }
+    discard(raw add_going(b, move(g)));
+    drop put_record(b, WRITE_FILE, id, f, bytes.len, path);
+    pass id;
+};
+// Another program: its words, each in a line, the first as one would type it. What it says can be taken as it comes; what it is told is written as it reads
+pub func:run_soon = int64(Background->:b, fixed uint8[]:words) never fails {
+    int64:id = b.next;
+    Going:g = raw new_going(id, HELPER, -1i64);
+    int64:from = -1i64;
+    int64:to = -1i64;
+    drop two_ends(@from, @to);
+    Result<Proc>:r = spawn_helper(words, from);
+    if (r.is_error) { drop close_it(from); drop close_it(to); g.ending = TaskEnd.Failed; g.said = true; pass (raw add_going(b, move(g))); }
+    Proc:p = move(r.value);
+    drop quick_file(to);
+    g.into = to;
+    g.mouth = from;
+    g.file = (p.out.value) => int64;
+    g.helper = b.helpers.count;
+    drop list_push(@b.helpers, move(p));
+    drop list_push(@b.helper_there, true);
+    pass (raw add_going(b, move(g)));
+};
+// The language's own way to start a program gives it nothing to read. A shell goes before it that takes our pipe, by the name that it has among this program's files
+func:spawn_helper = Proc(fixed uint8[]:words, int64:from) {
+    ProcArgs:a = raw args_init();
+    defer { drop args_free(@a); }
+    relay args_push(@a, "sh");
+    relay args_push(@a, "-c");
+    string:script = `exec "$@" < /proc/$PPID/fd/&{from}`;
+    relay args_push(@a, script);
+    relay args_push(@a, "sh");
+    int64:at = 0i64;
+    while (at < words.len) decreases (words.len - at) {
+        int64:to = at;
+        while (to < words.len) decreases (words.len - to) { if (words[to] == 10u8) { break; } to = to + 1i64; }
+        fixed uint8[]:one = words[at...to];
+        relay args_push(@a, string_from_bytes(one.ptr, one.len));
+        at = to + 1i64;
+    }
+    ProcArgs:e = raw args_init();
+    defer { drop args_free(@e); }
+    cstring[]:all = environ();
+    int64:i = 0i64;
+    while (i < all.len) decreases (all.len - i) { relay args_push_cstring(@e, all[i]); i = i + 1i64; }
+    Path:shell = relay path_parse("/bin/sh");
+    pass (relay proc_spawn(shell, @a, @e));
+};
+pub func:tell_helper = NIL(Background->:b, int64:id, fixed uint8[]:bytes) never fails { int64:i = raw going_at(b, id); if (i < 0i64) { pass NIL; } if (b.going[i].into >= 0i64) { drop add_all(@b.going[i].left, bytes); drop feed_helper(b, i); } pass NIL; };
+// Nothing more will be said to it
+pub func:end_of_words = NIL(Background->:b, int64:id) never fails { int64:i = raw going_at(b, id); if (i >= 0i64) { b.going[i].said = true; drop feed_helper(b, i); } pass NIL; };
+func:feed_helper = NIL(Background->:b, int64:i) never fails {
+    int64:at = 0i64;
+    int64:count = b.going[i].left.count;
+    while ((at < count) && (b.going[i].into >= 0i64)) decreases (count - at) {
+        int64:to = is (count - at > 65536i64) : at + 65536i64 : count;
+        Result<int64>:r = sys(1i64, b.going[i].into, b.going[i].left[at...to].ptr, to - at);
+        if (r.is_error) { if (r.err == WouldBlock) { break; } drop close_it(b.going[i].into); b.going[i].into = -1i64; at = count; break; }
+        at = at + r.value;
+    }
+    if (at > 0i64) { int64:k = at; while (k < count) decreases (count - k) { b.going[i].left[k - at] = b.going[i].left[k]; k = k + 1i64; } drop list_truncate(@b.going[i].left, count - at); }
+    if (b.going[i].said && (b.going[i].left.count == 0i64) && (b.going[i].into >= 0i64)) { drop close_it(b.going[i].into); b.going[i].into = -1i64; }
+    pass NIL;
+};
+
+// --- How far it is
+pub func:how_far = TaskFacts(Background->:b, int64:id) never fails {
+    int64:i = raw going_at(b, id);
+    if (i < 0i64) { pass TaskFacts{ ending: TaskEnd.NoSuchTask, size: -1i64, have: 0i64, status: 0i64 }; }
+    pass TaskFacts{ ending: b.going[i].ending, size: b.going[i].size, have: b.going[i].bytes.count - b.going[i].taken, status: b.going[i].status };
+};
+// What has come and wasn't taken yet, up to so many bytes at once, behind what is in `into`. How many there were
+pub func:take_bytes = int64(Background->:b, int64:id, List<uint8>->:into, int64:most) never fails {
+    int64:i = raw going_at(b, id);
+    if (i < 0i64) { pass 0i64; }
+    int64:from = b.going[i].taken;
+    int64:to = b.going[i].bytes.count;
+    if (to - from > most) { to = from + most; }
+    drop add_all(into, b.going[i].bytes[from...to]);
+    b.going[i].taken = to;
+    if (to == b.going[i].bytes.count) { drop list_clear(@b.going[i].bytes); b.going[i].taken = 0i64; }
+    pass to - from;
+};
+// It is of no interest any more, whether it is done or not. A program is ended
+pub func:forget_task = NIL(Background->:b, int64:id) never fails {
+    int64:i = raw going_at(b, id);
+    if (i < 0i64) { pass NIL; }
+    drop close_it(b.going[i].into);
+    drop close_it(b.going[i].mouth);
+    int64:h = b.going[i].helper;
+    if (h >= 0i64) { if (b.helper_there[h]) { drop proc_reap(@b.helpers[h]); b.helper_there[h] = false; } } else { drop close_it(b.going[i].file); }
+    Going:none = raw new_going(0i64, 0i64, -1i64);
+    b.going[i] = move(none);
+    pass NIL;
+};
+pub func:background_files = NIL(Background->:b, List<WaitFile>->:out) never fails {
+    drop list_push(out, WaitFile{ file: b.done_from, reads: true, writes: false });
+    if (b.records.count > 0i64) { drop list_push(out, WaitFile{ file: b.jobs_to, reads: false, writes: true }); }
+    int64:i = 0i64;
+    while (i < b.going.count) decreases (b.going.count - i) {
+        // Who doesn't take what has come gets no more for a while
+        if ((b.going[i].id > 0i64) && (b.going[i].file >= 0i64) && (b.going[i].bytes.count < MOST_KEPT)) { drop list_push(out, WaitFile{ file: b.going[i].file, reads: true, writes: false }); }
+        if ((b.going[i].into >= 0i64) && (b.going[i].left.count > 0i64)) { drop list_push(out, WaitFile{ file: b.going[i].into, reads: false, writes: true }); }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+fixed int64:MOST_KEPT = 1073741824i64;
+fixed int64:MOST_SAID = 16777216i64;            // bytes of a program that nobody takes
+// Takes what has come, no longer than until `until`. Whether anything is different
+pub func:tend_background = bool(Background->:b, int64:until) never fails {
+    bool:news = false;
+    buffer:r = buffer_new(1024i64);
+    int64:turns = 256i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        if ((raw answer_of(sys(0i64, b.done_from, r[0i64...32i64].ptr, 32i64))) != 32i64) { break; }
+        int64:i = raw going_at(b, raw get_word(r[0i64...32i64], 0i64));
+        if (i < 0i64) { continue; }
+        int64:v = raw get_word(r[0i64...32i64], 2i64);
+        if ((raw get_word(r[0i64...32i64], 1i64)) == SIZE_IS) { b.going[i].size = v; if ((v > 0i64) && (v <= MOST_KEPT) && (b.going[i].bytes.count == 0i64)) { List<uint8>:room = raw list_init::<uint8>(v + 1i64); b.going[i].bytes = move(room); } }
+        else { b.going[i].said = true; b.going[i].status = v; }
+        news = true;
+    }
+    if (b.records.count > 0i64) { drop hand_over(b); }
+    buffer:p = buffer_new(65536i64);
+    int64:i = 0i64;
+    while (i < b.going.count) decreases (b.going.count - i) {
+        if (b.going[i].id > 0i64) {
+            int64:came = 0i64;
+            int64:most = is (b.going[i].kind == HELPER) : MOST_SAID : MOST_KEPT;
+            while ((b.going[i].file >= 0i64) && (came < AT_ONCE) && (b.going[i].bytes.count < most)) decreases (AT_ONCE - came) {
+                Result<int64>:n = sys(0i64, b.going[i].file, p[0i64...65536i64].ptr, 65536i64);
+                if (n.is_error) { if (n.err == WouldBlock) { break; } if (b.going[i].helper < 0i64) { drop close_it(b.going[i].file); } b.going[i].file = -1i64; break; }
+                if (n.value == 0i64) { if (b.going[i].helper < 0i64) { drop close_it(b.going[i].file); } b.going[i].file = -1i64; news = true; break; }
+                drop add_all(@b.going[i].bytes, p[0i64...n.value]);
+                came = came + n.value;
+                news = true;
+                if (mono_now() >= until) { break; }
+            }
+            if ((b.going[i].into >= 0i64) && (b.going[i].left.count > 0i64)) { drop feed_helper(b, i); }
+            // It is over when its thread has said so and everything has come
+            if ((b.going[i].ending == TaskEnd.Going) && (b.going[i].file < 0i64)) {
+                int64:h = b.going[i].helper;
+                if (h >= 0i64) { drop end_helper(b, i, h); news = true; }
+                else if (b.going[i].said) { b.going[i].ending = raw end_numbered(b.going[i].status); news = true; }
+            }
+        }
+        i = i + 1i64;
+    }
+    pass news;
+};
+func:end_numbered = TaskEnd(int64:n) pure never fails { fixed TaskEnd[8]:ALL = [TaskEnd.Going, TaskEnd.Done, TaskEnd.Missing, TaskEnd.Forbidden, TaskEnd.TooLarge, TaskEnd.Failed, TaskEnd.GivenUp, TaskEnd.NoSuchTask]; pass is ((n >= 1i64) && (n < 8i64)) : ALL[is ((n >= 1i64) && (n < 8i64)) : n : 0i64] : TaskEnd.Failed; };
+// A program has said its last: with which code it has ended
+func:end_helper = NIL(Background->:b, int64:i, int64:h) never fails {
+    b.going[i].ending = TaskEnd.Done;
+    if (!b.helper_there[h]) { pass NIL; }
+    // waitid by its file, as soon as it is over; one that has closed its mouth and goes on is ended
+    buffer:s = buffer_new(128i64);
+    int64:turns = 200i64;
+    bool:over = false;
+    while ((turns > 0i64) && !over) decreases turns {
+        turns = turns - 1i64;
+        int64:r = raw answer_of(sys(247i64, 3i64, (b.helpers[h].pidfd.value) => int64, s[0i64...128i64].ptr, 16777221i64, 0i64));
+        int64:who = (s[16i64] => int64) | ((s[17i64] => int64) << 8i64) | ((s[18i64] => int64) << 16i64);
+        over = (r >= 0i64) && (who != 0i64);
+        if (!over) { int64[2]:t = [0i64, 1000000i64]; discard(raw answer_of(sys(35i64, t[0i64...2i64].ptr, 0i64))); }
+    }
+    if (over) { int64:code = (s[24i64] => int64) | ((s[25i64] => int64) << 8i64); b.going[i].status = is ((s[8i64] => int64) == 1i64) : code : 0i64 - code; }
+    drop proc_reap(@b.helpers[h]);
+    b.helper_there[h] = false;
+    drop close_it(b.going[i].into);
+    b.going[i].into = -1i64;
+    drop close_it(b.going[i].mouth);
+    b.going[i].mouth = -1i64;
+    pass NIL;
+};
+// Before the threads are waited for: they get no more to do, and who writes finds nobody who reads
+pub func:end_background = NIL(Background->:b) never fails {
+    int64:i = 0i64;
+    while (i < b.going.count) decreases (b.going.count - i) { if (b.going[i].id > 0i64) { drop forget_task(b, b.going[i].id); } i = i + 1i64; }
+    drop close_it(b.jobs_to);
+    b.jobs_to = -1i64;
+    pass NIL;
+};
+pub func:close_background = NIL(Background->:b) never fails { drop close_it(b.jobs_from); drop close_it(b.done_from); drop close_it(b.done_to); pass NIL; };

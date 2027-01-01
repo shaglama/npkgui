@@ -1,0 +1,104 @@
+mod:test_desk;
+
+// A desktop for tests: what a program asks of it goes to the standard output, and what it says comes from the standard input, a line each.
+//     can 15 | look 2 0 0 1 | deed WINDOW KEY DEED NUMBER OTHER TEXT | answer WINDOW ID STATUS PATH | keys 1
+// Links are opened as they are where nothing is known of the desktop. Without NPKGUI_TEST_DESK=1 it is as if it weren't there.
+use "./access_lines.npk".*;
+use "../src/app/desk.npk".*;
+use "../src/host/host_types.npk".*;
+use "../src/host/waiting.npk".*;
+use "../src/system/os_files.npk".{add_all, answer_of, own_value, same_text};
+use "../src/ui/access_changes.npk".{AccessUpdate};
+use "../src/ui/events.npk".*;
+
+pub struct:TestDesk = { PlainDesk:plain; bool:used; bool:over; int64:can; bool:keys; List<uint8>:input; };
+pub func:test_desk = TestDesk() never fails {
+    string:asked = raw own_value("NPKGUI_TEST_DESK");
+    TestDesk:t = TestDesk{ plain: raw plain_desk(), used: raw same_text(string_bytes(asked), string_bytes("1")), over: false, can: DESK_LINKS, keys: false, input: raw list_init::<uint8>(256i64) };
+    if (t.used) { drop quick_file(0i64); }
+    pass move(t);
+};
+func:put = NIL(List<uint8>->:o) never fails {
+    int64:at = 0i64;
+    while (at < (<-o).count) decreases ((<-o).count - at) {
+        int64:n = raw answer_of(sys(1i64, 1i64, (<-o)[at...(<-o).count].ptr, (<-o).count - at));
+        if (n <= 0i64) { break; }
+        at = at + n;
+    }
+    pass NIL;
+};
+func:add_line = NIL(List<uint8>->:o, fixed uint8[]:b) never fails { int64:i = 0i64; while (i < b.len) decreases (b.len - i) { if (b[i] == 10u8) { drop list_push(o, 92u8); drop list_push(o, 110u8); } else { drop list_push(o, b[i]); } i = i + 1i64; } pass NIL; };
+func:number_at = int64(fixed uint8[]:l, int64:which) never fails {
+    int64:i = raw word_from(l, which);
+    bool:below = false;
+    if (i < l.len) { if (l[i] == 45u8) { below = true; i = i + 1i64; } }
+    int64:v = 0i64;
+    while (i < l.len) decreases (l.len - i) { if ((l[i] < 48u8) || (l[i] > 57u8)) { break; } if (v > 900000000000000000i64) { break; } v = (v * 10i64) + ((l[i] => int64) - 48i64); i = i + 1i64; }
+    pass is (below) : -v : v;
+};
+func:word_from = int64(fixed uint8[]:l, int64:which) never fails { int64:i = 0i64; int64:n = which; while ((i < l.len) && (n > 0i64)) decreases (l.len - i) { if (l[i] == 32u8) { n = n - 1i64; } i = i + 1i64; } pass i; };
+func:starts = bool(fixed uint8[]:l, string:w) never fails { fixed uint8[]:b = string_bytes(w); if (l.len < b.len) { pass false; } pass (raw same_text(l[0i64...b.len], b)); };
+func:obey = NIL(TestDesk->:t, fixed uint8[]:l, HostEvents->:out) never fails {
+    if (raw starts(l, "can ")) { t.can = raw number_at(l, 1i64); }
+    else if (raw starts(l, "keys ")) { t.keys = (raw number_at(l, 1i64)) == 1i64; }
+    else if (raw starts(l, "look ")) { HostEvent:e = raw host_event(HostEventKind.Look, -1i64); e.a = raw number_at(l, 1i64); e.b = raw number_at(l, 2i64); e.c = raw number_at(l, 3i64); e.d = raw number_at(l, 4i64); drop put_host(out, e, l[0i64...0i64]); }
+    else if (raw starts(l, "deed ")) { HostEvent:e = raw host_event(HostEventKind.Deed, raw number_at(l, 1i64)); e.a = raw number_at(l, 2i64); e.b = raw number_at(l, 3i64); e.c = raw number_at(l, 4i64); e.d = raw number_at(l, 5i64); drop put_host(out, e, l[(raw word_from(l, 6i64))...l.len]); }
+    else if (raw starts(l, "answer ")) { UiEvent:e = raw ui_event(UiEventKind.Chosen); e.button = raw number_at(l, 2i64); e.from = raw number_at(l, 3i64); drop put_input(out, raw number_at(l, 1i64), e, l[(raw word_from(l, 4i64))...l.len]); }
+    pass NIL;
+};
+impl:TestDesk:Desk = {
+    func:desk_can = int64(TestDesk->:self) never fails { pass self.can; };
+    func:desk_wish = bool(TestDesk->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, fixed uint8[]:handle, int64:now, HostEvents->:out) never fails {
+        if (self.used) {
+            List<uint8>:o = raw list_init::<uint8>(128i64);
+            string:s = `wish &{window} &{wish.kind =>! int64} &{wish.n} &{wish.a} `;
+            drop add_all(@o, string_bytes(s));
+            drop add_line(@o, handle);
+            drop list_push(@o, 32u8);
+            drop add_line(@o, bytes);
+            drop list_push(@o, 10u8);
+            drop put(@o);
+        }
+        pass (raw self.plain.desk_wish(window, wish, bytes, handle, now, out));
+    };
+    // An input method that makes a capital of each x, and lets everything else through
+    func:desk_key = bool(TestDesk->:self, int64:_~window, UiEvent:e, fixed uint8[]:_~text, int64:_~now) never fails { pass self.keys && (e.key == 120i64); };
+    func:desk_tree = NIL(TestDesk->:self, int64:window, fixed uint8[]:title, AccessUpdate->:update, bool:whole, int64:_~now) never fails {
+        if (!self.used) { pass NIL; }
+        List<uint8>:o = raw list_init::<uint8>(4096i64);
+        string:s = `tree &{window} &{is (whole) : 1i64 : 0i64} `;
+        drop add_all(@o, string_bytes(s));
+        drop add_line(@o, title);
+        drop list_push(@o, 10u8);
+        drop tell_changes(update, @o);
+        drop put(@o);
+        pass NIL;
+    };
+    func:desk_closed = NIL(TestDesk->:self, int64:window, int64:_~now) never fails {
+        if (!self.used) { pass NIL; }
+        List<uint8>:o = raw list_init::<uint8>(32i64);
+        string:s = `closed &{window}`;
+        drop add_all(@o, string_bytes(s));
+        drop list_push(@o, 10u8);
+        drop put(@o);
+        pass NIL;
+    };
+    func:desk_files = NIL(TestDesk->:self, List<WaitFile>->:out) never fails { drop self.plain.desk_files(out); if (self.used && !self.over) { drop list_push(out, WaitFile{ file: 0i64, reads: true, writes: false }); } pass NIL; };
+    func:desk_in = NIL(TestDesk->:self, int64:now, HostEvents->:out) never fails {
+        drop self.plain.desk_in(now, out);
+        if (!self.used || self.over) { pass NIL; }
+        buffer:b = buffer_new(65536i64);
+        Result<int64>:r = sys(0i64, 0i64, b[0i64...65536i64].ptr, 65536i64);
+        if (r.is_error) { pass NIL; }
+        if (r.value == 0i64) { self.over = true; pass NIL; }
+        drop add_all(@self.input, b[0i64...r.value]);
+        List<uint8>:all = raw list_init::<uint8>(self.input.count + 1i64);
+        drop add_all(@all, self.input[0i64...self.input.count]);
+        int64:from = 0i64;
+        int64:i = 0i64;
+        while (i < all.count) decreases (all.count - i) { if (all[i] == 10u8) { drop obey(self, all[from...i], out); from = i + 1i64; } i = i + 1i64; }
+        drop list_clear(@self.input);
+        drop add_all(@self.input, all[from...all.count]);
+        pass NIL;
+    };
+};

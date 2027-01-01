@@ -1,0 +1,145 @@
+# The words of npkgui in nl
+msgid ""
+msgstr ""
+"Project-Id-Version: npkgui\n"
+"Language: nl\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Open a file"
+msgstr "Bestand openen"
+
+msgid "Save as"
+msgstr "Opslaan als"
+
+msgid "Choose a folder"
+msgstr "Map kiezen"
+
+msgid "Parent folder"
+msgstr "Bovenliggende map"
+
+msgid "Home folder"
+msgstr "Persoonlijke map"
+
+msgid "Folder"
+msgstr "Map"
+
+msgid "Reading..."
+msgstr "Bezig met lezen…"
+
+msgid "There is no such folder"
+msgstr "Deze map bestaat niet"
+
+msgid "This folder can't be read"
+msgstr "Deze map kan niet worden gelezen"
+
+msgid "This folder is empty"
+msgstr "Deze map is leeg"
+
+msgid "Nothing found"
+msgstr "Niets gevonden"
+
+msgid "Files"
+msgstr "Bestanden"
+
+msgid "Name"
+msgstr "Naam"
+
+msgid "Find"
+msgstr "Zoeken"
+
+msgid "File name"
+msgstr "Bestandsnaam"
+
+msgid "Search in this folder"
+msgstr "Zoeken in deze map"
+
+msgid "Show hidden files"
+msgstr "Verborgen bestanden tonen"
+
+msgid "There is a file with this name already. Saving replaces it."
+msgstr "Er is al een bestand met deze naam. Bij opslaan wordt het vervangen."
+
+msgid "Cancel"
+msgstr "Annuleren"
+
+msgid "Replace"
+msgstr "Vervangen"
+
+msgid "Save"
+msgstr "Opslaan"
+
+msgid "Choose"
+msgstr "Kiezen"
+
+msgid "Open"
+msgstr "Openen"
+
+msgid "Match case"
+msgstr "Hoofdlettergevoelig"
+
+msgid "Previous match"
+msgstr "Vorig resultaat"
+
+msgid "Next match"
+msgstr "Volgend resultaat"
+
+msgid "Not found"
+msgstr "Niet gevonden"
+
+msgid "1000 or more"
+msgstr "1000 of meer"
+
+msgid "Replace with"
+msgstr "Vervangen door"
+
+msgid "Replace all"
+msgstr "Alles vervangen"
+
+msgid "Close"
+msgstr "Sluiten"
+
+msgid "%d found"
+msgid_plural "%d found"
+msgstr[0] "%d gevonden"
+msgstr[1] "%d gevonden"
+
+msgid "%d replaced"
+msgid_plural "%d replaced"
+msgstr[0] "%d vervangen"
+msgstr[1] "%d vervangen"
+
+msgid "Undo"
+msgstr "Ongedaan maken"
+
+msgid "Redo"
+msgstr "Opnieuw"
+
+msgid "Cut"
+msgstr "Knippen"
+
+msgid "Copy"
+msgstr "Kopiëren"
+
+msgid "Paste"
+msgstr "Plakken"
+
+msgid "Select all"
+msgstr "Alles selecteren"
+
+msgid "Menu"
+msgstr "Menu"
+
+msgid "Minimize"
+msgstr "Minimaliseren"
+
+msgid "Restore"
+msgstr "Herstellen"
+
+msgid "Maximize"
+msgstr "Maximaliseren"
+
+msgid "Commands"
+msgstr "Opdrachten"

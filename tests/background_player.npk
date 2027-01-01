@@ -1,0 +1,125 @@
+mod:background_player;
+
+// Files and programs without waiting: background_player WORKERS. Lines from the standard input: `read PATH MOST`, `list PATH`, `write PATH TEXT`, `run WORDS...`, `tell N TEXT`, `mute N`, `forget N`, `take N` (says a hash of what has come), `quit`. It says what each number has become, and at the end
+// the longest turn of its loop in microseconds.
+use "../tools/files.npk".*;
+use "../src/app/background.npk".*;
+use "../src/host/host_types.npk".{WaitFile};
+use "../src/host/waiting.npk".*;
+use "../src/system/hash_index.npk".{hash_of, HASH_START};
+use "../src/system/os_files.npk".{add_all, answer_of, same_text};
+use "../src/contracts/app_errors.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+func:word_at = int64(fixed uint8[]:l, int64:which) never fails { int64:i = 0i64; int64:n = which; while ((i < l.len) && (n > 0i64)) decreases (l.len - i) { if (l[i] == 32u8) { n = n - 1i64; } i = i + 1i64; } pass i; };
+func:word_end = int64(fixed uint8[]:l, int64:from) never fails { int64:i = from; while (i < l.len) decreases (l.len - i) { if (l[i] == 32u8) { break; } i = i + 1i64; } pass i; };
+func:word_is = bool(fixed uint8[]:l, int64:which, string:w) never fails { int64:i = raw word_at(l, which); pass (raw same_text(l[i...(raw word_end(l, i))], string_bytes(w))); };
+func:number_of = int64(fixed uint8[]:l, int64:which) never fails { int64:i = raw word_at(l, which); int64:v = 0i64; while (i < l.len) decreases (l.len - i) { if ((l[i] < 48u8) || (l[i] > 57u8)) { break; } v = (v * 10i64) + ((l[i] => int64) - 48i64); i = i + 1i64; } pass v; };
+func:obey = bool(Background->:b, fixed uint8[]:l, List<int64>->:watched) never fails {
+    int64:id = 0i64;
+    int64:a = raw word_at(l, 1i64);
+    fixed uint8[]:path = l[a...(raw word_end(l, a))];
+    if (raw word_is(l, 0i64, "quit")) { pass false; }
+    if (raw word_is(l, 0i64, "read")) { id = raw read_soon(b, path, raw number_of(l, 2i64)); }
+    else if (raw word_is(l, 0i64, "list")) { id = raw list_soon(b, path); }
+    else if (raw word_is(l, 0i64, "write")) { id = raw write_soon(b, path, l[(raw word_at(l, 2i64))...l.len]); }
+    else if (raw word_is(l, 0i64, "run")) { List<uint8>:w = raw list_init::<uint8>(64i64); int64:i = a; while (i < l.len) decreases (l.len - i) { drop list_push(@w, is (l[i] == 32u8) : 10u8 : l[i]); i = i + 1i64; } id = raw run_soon(b, w[0i64...w.count]); }
+    else if (raw word_is(l, 0i64, "tell")) { List<uint8>:w = raw list_init::<uint8>(64i64); drop add_all(@w, l[(raw word_at(l, 2i64))...l.len]); drop list_push(@w, 10u8); drop tell_helper(b, raw number_of(l, 1i64), w[0i64...w.count]); }
+    else if (raw word_is(l, 0i64, "mute")) { drop end_of_words(b, raw number_of(l, 1i64)); }
+    else if (raw word_is(l, 0i64, "forget")) { drop forget_task(b, raw number_of(l, 1i64)); string:s = `forgotten &{raw number_of(l, 1i64)}`; drop say(1i64, s); }
+    else if (raw word_is(l, 0i64, "take")) { List<uint8>:t = raw list_init::<uint8>(1024i64); discard(raw take_bytes(b, raw number_of(l, 1i64), @t, 1073741824i64)); string:s = `took &{raw number_of(l, 1i64)} &{t.count} &{raw hash_of(t[0i64...t.count], HASH_START)} `; discard(raw write_full(1i64, string_bytes(s))); discard(raw write_full(1i64, t[0i64...(is (t.count > 200i64) : 0i64 : t.count)])); drop say(1i64, ""); }
+    if (id > 0i64) { string:s = `began &{id}`; drop say(1i64, s); drop list_push(watched, id); }
+    pass true;
+};
+func:tell_ends = NIL(Background->:b, List<int64>->:watched) never fails {
+    int64:i = 0i64;
+    while (i < (<-watched).count) decreases ((<-watched).count - i) {
+        TaskFacts:f = raw how_far(b, (<-watched)[i]);
+        if ((f.ending != TaskEnd.Going) && ((<-watched)[i] > 0i64)) { string:s = `ended &{(<-watched)[i]} &{f.ending =>! int64} &{f.size} &{f.have} &{f.status}`; if (f.ending != TaskEnd.NoSuchTask) { drop say(1i64, s); } (<-watched)[i] = 0i64; }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+async func:play = int64(int64:workers) {
+    Background:b = raw background(workers);
+    List<int64>:watched = raw list_init::<int64>(16i64);
+    List<uint8>:input = raw list_init::<uint8>(256i64);
+    List<WaitFile>:files = raw list_init::<WaitFile>(8i64);
+    buffer:r = buffer_new(65536i64);
+    int64:longest = 0i64;
+    drop quick_file(0i64);
+    {
+        drop background_worker(b.jobs_from, b.done_to, 0i64, workers);
+        drop background_worker(b.jobs_from, b.done_to, 1i64, workers);
+        drop background_worker(b.jobs_from, b.done_to, 2i64, workers);
+        drop background_worker(b.jobs_from, b.done_to, 3i64, workers);
+        bool:goes_on = true;
+        while (goes_on) unbounded {
+            int64:began = mono_now();
+            int64:n = raw answer_of(sys(0i64, 0i64, r[0i64...65536i64].ptr, 65536i64));
+            if (n == 0i64) { goes_on = false; }
+            if (n > 0i64) { drop add_all(@input, r[0i64...n]); }
+            int64:from = 0i64;
+            int64:i = 0i64;
+            while ((i < input.count) && goes_on) decreases (input.count - i) { if (input[i] == 10u8) { goes_on = raw obey(@b, input[from...i], @watched); from = i + 1i64; } i = i + 1i64; }
+            if (from > 0i64) { List<uint8>:left = raw list_init::<uint8>(64i64); drop add_all(@left, input[from...input.count]); input = move(left); }
+            discard(raw tend_background(@b, began + 2000000i64));
+            drop tell_ends(@b, @watched);
+            int64:took = mono_now() - began;
+            if (took > longest) { longest = took; }
+            drop list_clear(@files);
+            drop background_files(@b, @files);
+            drop list_push(@files, WaitFile{ file: 0i64, reads: true, writes: false });
+            if (goes_on) { drop wait_for(files[0i64...files.count], -1i64); }
+        }
+        drop end_background(@b);
+    }
+    drop close_background(@b);
+    pass longest;
+};
+async func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    Result<int64>:l = await play(raw number(raw arg(argv, 1i64)));
+    if (l.is_error) { exit 2i32; }
+    string:s = `longest &{l.value / 1000i64}`;
+    drop say(1i64, s);
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (EBusAddressTooLong) { exit 90i32; },
+        (EBusNoBus) { exit 90i32; },
+        (EProcArgs) { exit 90i32; },
+        (EProcSpawn) { exit 90i32; },
+        (EProcDeadline) { exit 90i32; },
+        (EProcWait) { exit 90i32; },
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};
