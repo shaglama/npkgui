@@ -2,13 +2,14 @@ mod:console_host;
 
 // A screen without a window system: one window that fills it, with keyboards, mice and touch screens straight from the kernel. On a virtual terminal it makes room when somebody switches to another one, and leaves the text there as it was.
 use "../../../npkrender-scene/src/contracts/renderer_types.npk".{FrameBuffer, SurfaceDesc, SurfaceKind, surface_desc};
-use "../../../npkrender-scene/src/contracts/geometry.npk".{PixelBox};
+use "../../../npkrender-scene/src/contracts/geometry.npk".{PixelBox, BoxQ6};
 use "../../../npkrender-gpu/src/contracts/gpu_types.npk".{GpuDmaBufImage};
 use "../system/os_files.npk".{add_all, answer_of, close_it, open_to_read, own_value, path_bytes, read_folder, Folder, read_whole, WholeFile, same_text, shared_path};
 use "../ui/events.npk".*;
 use "./evdev.npk".*;
 use "./host_types.npk".*;
 use "./keyboard.npk".*;
+use "./login_seat.npk".*;
 use "./keymap.npk".{read_keymap, Keymap, KeyMods, MOST_TEXT, REAL_LOCK};
 use "./waiting.npk".*;
 
@@ -20,8 +21,14 @@ pub struct:ConsoleHost = {
     List<uint8>:screen_path; int64:card;        // which of /dev/dri is tried
     int64:terminal; int64:signals; int64:old_mode; bool:away; bool:lets_go; bool:left;             // `lets_go`: it has to be said that the screen is free
     bool:clip_picture; List<uint8>:clip_text; List<uint8>:chosen_text;
+    LoginSeat:seat; bool:seated;               // with `seated`: who opens the devices for us and looks after the terminal
+    List<SeatCard>:cards; bool:locked;          // the screens that it has given; `locked`: there are devices that only somebody else may open
 };
+#[derive(Copy)]
+struct:SeatCard = { int64:minor; int64:file; };
 fixed int64:SYS_IOCTL = 16i64;
+fixed int64:MOST_CARDS = 8i64;
+fixed int64:SEAT_PATIENCE = 5000000000i64;      // for logind, which has to start sometimes
 fixed int64:LEAVES = 10i64;                     // SIGUSR1 and SIGUSR2: what the terminal says when it goes and comes
 fixed int64:COMES = 12i64;
 func:terminal_says = int64(int64:file, int64:what, int64:v) never fails { pass (raw answer_of(sys(SYS_IOCTL, file, what, v))); };
@@ -72,6 +79,13 @@ func:find_devices = NIL(ConsoleHost->:h) never fails {
         if (!(raw same_text(name[0i64...5i64], string_bytes("event")))) { continue; }
         int64:n = 0i64;
         int64:k = 5i64;
+        if (h.seated) {
+            List<uint8>:place = raw list_init::<uint8>(32i64);
+            drop add_all(@place, string_bytes("/dev/input/"));
+            drop add_all(@place, name);
+            drop ask_seat(@h.seat, false, raw minor_of(place[0i64...place.count]));
+            continue;
+        }
         while (k < name.len) decreases (name.len - k) { n = is ((name[k] < 48u8) || (name[k] > 57u8) || (n > 1000000i64)) : 1000000i64 : (n * 10i64) + ((name[k] => int64) - 48i64); k = k + 1i64; }
         bool:known = n >= 1000000i64;
         k = 0i64;
@@ -84,12 +98,98 @@ func:find_devices = NIL(ConsoleHost->:h) never fails {
         // Lights of a keyboard are written, where one may
         int64:file = raw answer_of(sys(257i64, -100i64, path[0i64...path.count].ptr, 526338i64, 0i64));
         if (file < 0i64) { file = raw answer_of(sys(257i64, -100i64, path[0i64...path.count].ptr, 526336i64, 0i64)); }
-        if (file < 0i64) { continue; }
+        if (file < 0i64) { h.locked = true; continue; }
         InputDevice:d = raw device_of_file(file);
         d.number = n;
         if (d.file >= 0i64) { drop add_device(h, move(d)); }
     }
     h.lit = 4294967295u32;
+    pass NIL;
+};
+// The second half of a device's number, or -1 when there is none of this name
+func:minor_of = int64(fixed uint8[]:name) never fails {
+    buffer:p = raw path_bytes(name);
+    buffer:b = buffer_new(144i64);
+    if ((raw answer_of(sys(4i64, p[0i64...p.len].ptr, b[0i64...144i64].ptr))) < 0i64) { pass -1i64; }
+    // st_rdev, whose parts are not beside each other
+    int64:v = (b[40i64] => int64) | ((b[41i64] => int64) << 8i64) | ((b[42i64] => int64) << 16i64) | ((b[43i64] => int64) << 24i64);
+    pass (v & 255i64) | ((v >> 12i64) & 1048320i64);
+};
+// NPKGUI_SCREEN names a device; else the first that has a screen
+func:card_path = string(int64:n) never fails { string:said = raw own_value("NPKGUI_SCREEN"); if (string_bytes(said).len > 0i64) { pass is (n == 0i64) : move(said) : ""; } pass `/dev/dri/card&{n}`; };
+// Whether a screen can be opened by whoever has started this, or there is none at all
+func:screens_are_open = bool() never fails {
+    bool:none = true;
+    int64:n = 0i64;
+    while (n < MOST_CARDS) decreases (MOST_CARDS - n) {
+        string:path = raw card_path(n);
+        n = n + 1i64;
+        if ((string_bytes(path).len == 0i64) || ((raw minor_of(string_bytes(path))) < 0i64)) { continue; }
+        none = false;
+        buffer:p = raw path_bytes(string_bytes(path));
+        int64:file = raw answer_of(sys(257i64, -100i64, p[0i64...p.len].ptr, 526338i64, 0i64));
+        if (file >= 0i64) { drop close_it(file); pass true; }
+    }
+    pass none;
+};
+// Everything from logind instead. False when it doesn't give us a screen: `trouble` says why
+func:take_seat = bool(ConsoleHost->:h) never fails {
+    int64:until = mono_now() + SEAT_PATIENCE;
+    LoginSeat:s = raw open_seat(until);
+    if (!(raw is_ours(@s))) { h.trouble = string_concat(s.trouble, ""); pass false; }
+    // What was open already is closed: nobody else gets its keys from us
+    int64:i = 0i64;
+    while (i < h.devices.count) decreases (h.devices.count - i) { drop close_it(h.devices[i].file); h.devices[i].file = -1i64; i = i + 1i64; }
+    h.seat = move(s);
+    h.seated = true;
+    i = 0i64;
+    while (i < MOST_CARDS) decreases (MOST_CARDS - i) {
+        string:path = raw card_path(i);
+        int64:minor = is (string_bytes(path).len == 0i64) : -1i64 : raw minor_of(string_bytes(path));
+        if (minor >= 0i64) { drop list_push(@h.cards, SeatCard{ minor: minor, file: -1i64 }); drop ask_seat(@h.seat, true, minor); }
+        i = i + 1i64;
+    }
+    drop find_devices(h);
+    drop wait_for_devices(@h.seat, until);
+    HostEvents:none = raw host_events();
+    drop take_from_seat(h, mono_now(), @none);
+    i = 0i64;
+    while (i < h.cards.count) decreases (h.cards.count - i) { if (h.cards[i].file >= 0i64) { pass true; } i = i + 1i64; }
+    h.trouble = "logind has no screen for this session";
+    drop leave_seat(h);
+    pass false;
+};
+func:leave_seat = NIL(ConsoleHost->:h) never fails {
+    if (!h.seated) { pass NIL; }
+    int64:i = 0i64;
+    while (i < h.cards.count) decreases (h.cards.count - i) { drop close_it(h.cards[i].file); i = i + 1i64; }
+    drop list_clear(@h.cards);
+    drop close_seat(@h.seat);
+    h.seated = false;
+    pass NIL;
+};
+func:device_numbered = int64(ConsoleHost->:h, int64:number) never fails { int64:i = 0i64; while (i < h.devices.count) decreases (h.devices.count - i) { if ((h.devices[i].file >= 0i64) && (h.devices[i].number == number)) { pass i; } i = i + 1i64; } pass -1i64; };
+// What logind has given and taken away since
+func:take_from_seat = NIL(ConsoleHost->:h, int64:now, HostEvents->:out) never fails {
+    int64:i = 0i64;
+    while (i < h.seat.news.count) decreases (h.seat.news.count - i) {
+        SeatNews:n = h.seat.news[i];
+        i = i + 1i64;
+        bool:mine = false;
+        if (h.card < h.cards.count) { mine = h.cards[h.card].minor == n.minor; }
+        pick (n.kind) {
+            (SeatNewsKind.ScreenTaken) { int64:k = 0i64; while (k < h.cards.count) decreases (h.cards.count - k) { if (h.cards[k].minor == n.minor) { h.cards[k].file = n.file; } k = k + 1i64; } },
+            (SeatNewsKind.ScreenAway) { if (mine) { drop switched(h, true, now, out); } h.lets_go = true; },
+            (SeatNewsKind.ScreenBack) { if (mine) { drop switched(h, false, now, out); } },
+            (SeatNewsKind.InputTaken, SeatNewsKind.InputAway, SeatNewsKind.InputBack) {
+                int64:k = raw device_numbered(h, n.minor);
+                if (k >= 0i64) { drop release_all(@h.devices[k], @h.screen, @h.keyboard, now, out); drop close_it(h.devices[k].file); h.devices[k].file = -1i64; }
+                if (n.file >= 0i64) { InputDevice:d = raw device_of_file(n.file); d.number = n.minor; if (d.file >= 0i64) { drop add_device(h, move(d)); h.lit = 4294967295u32; } }
+            },
+            (SeatNewsKind.Gone) { List<uint8>:none = raw list_init::<uint8>(1i64); drop put_host(out, raw host_event(HostEventKind.Lost, 0i64), none[0i64...0i64]); }
+        }
+    }
+    drop list_clear(@h.seat.news);
     pass NIL;
 };
 // One that somebody else has opened: a session that owns them, or a test
@@ -114,7 +214,7 @@ func:scale_said = int64() never fails {
 };
 func:empty_console = ConsoleHost() never fails {
     pass ConsoleHost{ ok: true, trouble: "", devices: raw list_init::<InputDevice>(8i64), watch: -1i64, screen: InputScreen{ width: 0i64, height: 0i64, x: 0i64, y: 0i64, known: false, shortcut: 0i64 }, keyboard: raw keyboard(), lit: 4294967295u32, scale_120: raw scale_said(), width: 0i64, height: 0i64,
-                      open: false, sized: false, may: false, screen_path: raw list_init::<uint8>(32i64), card: 0i64, terminal: -1i64, signals: -1i64, old_mode: 3i64, away: false, lets_go: false, left: false, clip_picture: false, clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64) };
+                      open: false, sized: false, may: false, screen_path: raw list_init::<uint8>(32i64), card: 0i64, terminal: -1i64, signals: -1i64, old_mode: 3i64, away: false, lets_go: false, left: false, seat: raw no_seat(), seated: false, cards: raw list_init::<SeatCard>(2i64), locked: false, clip_picture: false, clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64) };
 };
 // What the keys mean: a keymap in XKB's text form that NPKGUI_KEYMAP names, or the American one that comes with the program
 func:load_keys = NIL(ConsoleHost->:h) never fails {
@@ -130,13 +230,22 @@ func:load_keys = NIL(ConsoleHost->:h) never fails {
 pub func:console_host = ConsoleHost() never fails {
     ConsoleHost:h = raw empty_console();
     drop load_keys(@h);
-    drop take_terminal(@h);
     h.watch = raw answer_of(sys(294i64, 526336i64));
     buffer:folder = raw path_bytes(string_bytes("/dev/input"));
     discard(raw answer_of(sys(254i64, h.watch, folder[0i64...folder.len].ptr, 772i64)));          // made, changed in who may use it, or gone
     drop find_devices(@h);
+    // Somebody who may open everything needs nobody else, and somebody who may not has logind, where there is one. NPKGUI_SEAT=logind asks it in any case, and NPKGUI_SEAT=direct never
+    string:how = raw own_value("NPKGUI_SEAT");
+    bool:by_login = raw same_text(string_bytes(how), string_bytes("logind"));
+    bool:lacks = (h.locked && ((raw devices_open(@h)) == 0i64)) || !(raw screens_are_open());
+    if (by_login || (lacks && !(raw same_text(string_bytes(how), string_bytes("direct"))))) {
+        if (raw take_seat(@h)) { pass move(h); }
+        if (by_login) { h.ok = false; pass move(h); }
+    }
+    drop take_terminal(@h);
     pass move(h);
 };
+func:devices_open = int64(ConsoleHost->:h) never fails { int64:n = 0i64; int64:i = 0i64; while (i < h.devices.count) decreases (h.devices.count - i) { if (h.devices[i].file >= 0i64) { n = n + 1i64; } i = i + 1i64; } pass n; };
 // Without the kernel's devices and terminal: with those that add_device is given
 pub func:bare_console = ConsoleHost() never fails { ConsoleHost:h = raw empty_console(); drop load_keys(@h); pass move(h); };
 
@@ -169,9 +278,14 @@ impl:ConsoleHost:Host = {
         while (i < self.devices.count) decreases (self.devices.count - i) { if (self.devices[i].file >= 0i64) { drop list_push(out, WaitFile{ file: self.devices[i].file, reads: true, writes: false }); } i = i + 1i64; }
         if (self.watch >= 0i64) { drop list_push(out, WaitFile{ file: self.watch, reads: true, writes: false }); }
         if (self.signals >= 0i64) { drop list_push(out, WaitFile{ file: self.signals, reads: true, writes: false }); }
+        if (self.seated) { drop seat_files(@self.seat, out); }
         pass NIL;
     };
-    func:next_moment = int64(Self->:self) never fails { pass self.keyboard.again_at; };
+    func:next_moment = int64(Self->:self) never fails {
+        int64:a = self.keyboard.again_at;
+        int64:b = is (self.seated) : raw seat_moment(@self.seat) : -1i64;
+        pass is ((b >= 0i64) && ((a < 0i64) || (b < a))) : b : a;
+    };
     func:take_in = NIL(Self->:self, int64:now, HostEvents->:out) never fails {
         buffer:b = buffer_new(4096i64);
         // Who switches to another terminal, and back
@@ -182,6 +296,7 @@ impl:ConsoleHost:Host = {
             if ((b[0i64] => int64) == LEAVES) { drop switched(self, true, now, out); self.lets_go = true; }
             else { discard(raw terminal_says(self.terminal, 22021i64, 2i64)); self.lets_go = false; drop switched(self, false, now, out); }
         }
+        if (self.seated) { drop seat_goes_on(@self.seat, now); drop take_from_seat(self, now, out); }
         if (self.watch >= 0i64) { if ((raw answer_of(sys(0i64, self.watch, b[0i64...4096i64].ptr, 4096i64))) > 0i64) { drop find_devices(self); } }
         if (self.open && self.sized && (self.keyboard.window < 0i64)) { drop give_keyboard(@self.keyboard, 0i64, now, out); }
         int64:i = 0i64;
@@ -191,7 +306,11 @@ impl:ConsoleHost:Host = {
             }
             i = i + 1i64;
         }
-        if (self.screen.shortcut != 0i64) { if (self.terminal >= 0i64) { discard(raw terminal_says(self.terminal, 22022i64, self.screen.shortcut)); } self.screen.shortcut = 0i64; }
+        if (self.screen.shortcut != 0i64) {
+            if (self.seated) { drop seat_switches(@self.seat, self.screen.shortcut); }
+            else if (self.terminal >= 0i64) { discard(raw terminal_says(self.terminal, 22022i64, self.screen.shortcut)); }
+            self.screen.shortcut = 0i64;
+        }
         drop repeat_keys(@self.keyboard, now, out);
         uint32:lit = self.keyboard.own.locked;
         if ((lit != self.lit) && !self.away) {
@@ -202,20 +321,23 @@ impl:ConsoleHost:Host = {
         pass NIL;
     };
     // The program has stopped drawing by now: the other terminal may have the screen
-    func:write_out = NIL(Self->:self) never fails { if (self.lets_go) { self.lets_go = false; discard(raw terminal_says(self.terminal, 22021i64, 1i64)); } pass NIL; };
+    func:write_out = NIL(Self->:self) never fails {
+        if (!self.lets_go) { pass NIL; }
+        self.lets_go = false;
+        if (self.seated) { drop seat_rests(@self.seat); } else { discard(raw terminal_says(self.terminal, 22021i64, 1i64)); }
+        pass NIL;
+    };
     func:open_window = int64(Self->:self, WindowWish->:_~w) never fails { if (self.open) { pass -1i64; } self.open = true; pass 0i64; };
     func:open_popup = int64(Self->:_~self, int64:_~parent, PopupWish:_~w) never fails { pass -1i64; };
     func:close_window = NIL(Self->:self, int64:_~window) never fails { self.open = false; pass NIL; };
-    // NPKGUI_SCREEN names a device; else the first that has a screen
     func:surface_of = SurfaceDesc(Self->:self, int64:_~window, bool:_~gpu) never fails {
         SurfaceDesc:d = raw surface_desc(SurfaceKind.Screen, 0i64, 0i64);
-        string:said = raw own_value("NPKGUI_SCREEN");
-        if (string_bytes(said).len > 0i64) { d.screen_path = is (self.card == 0i64) : move(said) : ""; }
-        else { int64:n = self.card; d.screen_path = `/dev/dri/card&{n}`; }
+        if (self.seated) { d.screen_path = ""; if (self.card < self.cards.count) { d.screen_fd = self.cards[self.card].file; } }
+        else { d.screen_path = raw card_path(self.card); }
         pass move(d);
     };
     func:sized = bool(Self->:self, int64:_~window, int64:width, int64:height, HostEvents->:out) never fails {
-        if ((width <= 0i64) || (height <= 0i64)) { self.card = self.card + 1i64; pass self.card < 8i64; }
+        if ((width <= 0i64) || (height <= 0i64)) { self.card = self.card + 1i64; pass self.card < (is (self.seated) : self.cards.count : MOST_CARDS); }
         self.width = raw sane_size((width * 120i64) / self.scale_120);
         self.height = raw sane_size((height * 120i64) / self.scale_120);
         self.screen.width = self.width << 6i64;
@@ -254,6 +376,7 @@ impl:ConsoleHost:Host = {
         }
         drop close_it(self.signals);
         self.signals = -1i64;
+        drop leave_seat(self);
         pass NIL;
     };
 };

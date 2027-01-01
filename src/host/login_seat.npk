@@ -1,0 +1,131 @@
+mod:login_seat;
+
+// The screen and the keyboards of a console for somebody who isn't root: systemd-logind opens them for the session that is in front, and takes them away while another one is there. It also looks after the terminal: who has its control gets no text
+// and no keys there, and when the program ends, however that happens, everything is as it was.
+//     open_seat -> ask_seat ... -> seat_goes_on, and what has happened is in `news` -> seat_rests -> close_seat
+use "../../../npkbus/src/api/npkbus_facade.npk".{DesktopAppDesc, desktop_app, DesktopBusHub, hub_closed, hub_reopen, hub_close, hub_poll_events, DEFAULT_BUS_LIMITS, DesktopNews, DesktopOutcome, DesktopBusEvent, INPUTS, SCREENS, hub_logind_open, hub_logind_take_control, hub_logind_take_device,
+    hub_logind_ack_pause, hub_logind_switch_to, hub_logind_close};
+use "./bus_files.npk".*;
+use "./host_types.npk".{WaitFile};
+use "./waiting.npk".*;
+
+// ScreenTaken and InputTaken: `file`, or -1 when it can't be had. ScreenAway: another session comes to the front, and seat_rests says that nobody draws any more. InputBack: `file` instead of the one that InputAway has made useless. Gone: there is no seat any more
+#[derive(Copy)]
+pub enum:SeatNewsKind = { ScreenTaken; InputTaken; ScreenAway; ScreenBack; InputAway; InputBack; Gone; };
+#[derive(Copy)]
+pub struct:SeatNews = { SeatNewsKind:kind; int64:minor; int64:file; };
+#[derive(Copy)]
+enum:SeatStep = { Off; Asked; Controls; Ours; Failed; };
+pub struct:LoginSeat = {
+    DesktopBusHub:hub; SeatStep:step; bool:connected;
+    string:trouble;                             // why there is none
+    int64:waits;                                // for so many devices
+    List<SeatNews>:news; List<int64>:owed;      // screens that another session waits for
+};
+pub func:is_ours = bool(LoginSeat->:s) never fails { pass s.step == SeatStep.Ours; };
+func:seat_fails = NIL(LoginSeat->:s, string:why) never fails {
+    if (s.step == SeatStep.Ours) { drop list_push(@s.news, SeatNews{ kind: SeatNewsKind.Gone, minor: 0i64, file: -1i64 }); }
+    s.step = SeatStep.Failed;
+    s.trouble = string_concat(why, "");
+    s.waits = 0i64;
+    pass NIL;
+};
+func:take_seat_news = NIL(LoginSeat->:s, DesktopBusEvent->:e) never fails {
+    bool:screen = e.a == (SCREENS => int64);
+    pick (e.news) {
+        (DesktopNews.NoBusAvailable) { if (e.a == 1i64) { drop seat_fails(s, "there is no system bus to ask for a seat"); } },
+        (DesktopNews.BusDisconnected) { if (e.a == 1i64) { drop seat_fails(s, "the system bus is gone"); } },
+        (DesktopNews.SessionGone) { drop seat_fails(s, "the session has ended"); },
+        (DesktopNews.SessionFailed) { drop seat_fails(s, e.text); },
+        (DesktopNews.SessionReady) {
+            if (s.step != SeatStep.Asked) { pass NIL; }
+            if (string_bytes(e.text).len == 0i64) { drop seat_fails(s, "this session has no screen: it is one over the network, or of a service"); pass NIL; }
+            s.step = SeatStep.Controls;
+            Result<NIL>:r = hub_logind_take_control(@s.hub, false);
+            if (r.is_error) { drop seat_fails(s, "logind can't be asked"); }
+        },
+        (DesktopNews.ControlTaken) { if (e.outcome == DesktopOutcome.Done) { s.step = SeatStep.Ours; } else { drop seat_fails(s, "another program has the screen of this session"); } },
+        (DesktopNews.VtDeviceTaken) {
+            if (s.waits > 0i64) { s.waits = s.waits - 1i64; }
+            drop list_push(@s.news, SeatNews{ kind: is (screen) : SeatNewsKind.ScreenTaken : SeatNewsKind.InputTaken, minor: e.b, file: is (e.outcome == DesktopOutcome.Done) : e.file => int64 : -1i64 });
+        },
+        (DesktopNews.VtDevicePaused) {
+            if (screen && (e.c == 0i64)) { drop list_push(@s.owed, e.b); }
+            drop list_push(@s.news, SeatNews{ kind: is (screen) : SeatNewsKind.ScreenAway : SeatNewsKind.InputAway, minor: e.b, file: -1i64 });
+        },
+        (DesktopNews.VtDeviceResumed) { drop list_push(@s.news, SeatNews{ kind: is (screen) : SeatNewsKind.ScreenBack : SeatNewsKind.InputBack, minor: e.b, file: e.file => int64 }); },
+        (*) { }
+    }
+    pass NIL;
+};
+// What has come since. Nothing here waits
+pub func:seat_goes_on = NIL(LoginSeat->:s, int64:now) never fails {
+    if (!s.connected) { pass NIL; }
+    drop bus_goes_on(@s.hub, now);
+    int64:turns = 10000i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        DesktopBusEvent:e = raw hub_poll_events(@s.hub);
+        if (e.news == DesktopNews.Nothing) { break; }
+        drop take_seat_news(s, @e);
+    }
+    pass NIL;
+};
+// Sleeps until something has come, or the time
+func:wait_there = NIL(LoginSeat->:s, int64:until) never fails {
+    List<WaitFile>:files = raw list_init::<WaitFile>(3i64);
+    drop bus_files(@s.hub, @files);
+    int64:due = raw bus_moment(@s.hub);
+    drop wait_for(files[0i64...files.count], is ((due >= 0i64) && (due < until)) : due : until);
+    drop seat_goes_on(s, mono_now());
+    pass NIL;
+};
+// None yet: no bus is open for it
+pub func:no_seat = LoginSeat() never fails {
+    DesktopAppDesc:a = raw desktop_app("npkgui", "npkgui", "1.0");
+    pass LoginSeat{ hub: raw hub_closed(@a, DEFAULT_BUS_LIMITS, mono_now()), step: SeatStep.Off, connected: false, trouble: "", waits: 0i64, news: raw list_init::<SeatNews>(4i64), owed: raw list_init::<int64>(2i64) };
+};
+// The seat of this session, if logind gives it to us before this time; else `trouble` says why not
+pub func:open_seat = LoginSeat(int64:until) never fails {
+    LoginSeat:s = raw no_seat();
+    s.step = SeatStep.Asked;
+    s.connected = true;
+    Result<NIL>:r = hub_reopen(@s.hub, 1i64, mono_now());
+    if (!r.is_error) { r = hub_logind_open(@s.hub); }
+    if (r.is_error) { drop seat_fails(@s, "there is no system bus to ask for a seat"); }
+    int64:turns = 100000i64;
+    while (((s.step == SeatStep.Asked) || (s.step == SeatStep.Controls)) && (turns > 0i64) && (mono_now() < until)) decreases turns { turns = turns - 1i64; drop wait_there(@s, until); }
+    if ((s.step == SeatStep.Asked) || (s.step == SeatStep.Controls)) { drop seat_fails(@s, "logind doesn't answer"); }
+    if (s.step == SeatStep.Failed) { drop hub_close(@s.hub); s.connected = false; }
+    pass move(s);
+};
+// For the device with this number, unless it has been asked for already
+pub func:ask_seat = NIL(LoginSeat->:s, bool:screen, int64:minor) never fails {
+    if ((s.step != SeatStep.Ours) || (minor < 0i64)) { pass NIL; }
+    Result<NIL>:r = hub_logind_take_device(@s.hub, is (screen) : SCREENS : INPUTS, minor =>! uint32);
+    if (!r.is_error) { s.waits = s.waits + 1i64; }
+    pass NIL;
+};
+// Until all of them have come or can't, and no longer than that
+pub func:wait_for_devices = NIL(LoginSeat->:s, int64:until) never fails {
+    int64:turns = 100000i64;
+    while ((s.waits > 0i64) && (turns > 0i64) && (mono_now() < until)) decreases turns { turns = turns - 1i64; drop wait_there(s, until); }
+    pass NIL;
+};
+// Nobody draws any more: the session that waits may come to the front
+pub func:seat_rests = NIL(LoginSeat->:s) never fails {
+    int64:i = 0i64;
+    while (i < s.owed.count) decreases (s.owed.count - i) { Result<NIL>:r = hub_logind_ack_pause(@s.hub, SCREENS, s.owed[i] =>! uint32); if (r.is_error) { } i = i + 1i64; }
+    drop list_clear(@s.owed);
+    drop bus_goes_on(@s.hub, mono_now());
+    pass NIL;
+};
+pub func:seat_switches = NIL(LoginSeat->:s, int64:terminal) never fails { if (s.step == SeatStep.Ours) { Result<NIL>:r = hub_logind_switch_to(@s.hub, terminal =>! uint32); if (r.is_error) { } drop bus_goes_on(@s.hub, mono_now()); } pass NIL; };
+pub func:seat_files = NIL(LoginSeat->:s, List<WaitFile>->:out) never fails { if (s.connected) { drop bus_files(@s.hub, out); } pass NIL; };
+pub func:seat_moment = int64(LoginSeat->:s) never fails { pass is (s.connected) : raw bus_moment(@s.hub) : -1i64; };
+// Everything goes back. The files of the devices are closed by whoever has taken them
+pub func:close_seat = NIL(LoginSeat->:s) never fails {
+    if (s.connected) { drop hub_logind_close(@s.hub); drop hub_close(@s.hub); s.connected = false; }
+    s.step = SeatStep.Off;
+    pass NIL;
+};

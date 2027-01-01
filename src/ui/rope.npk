@@ -337,11 +337,12 @@ func:behind_line = int64(fixed uint8[]:b, int64:lines) never fails {
     while (i < b.len) decreases (b.len - i) { if (b[i] == 10u8) { left = left - 1i64; if (left == 0i64) { pass i + 1i64; } } i = i + 1i64; }
     pass b.len;
 };
-// Where a line is: from its first byte to before what ends it. Faster than asking for both
+// Where a line is: from its first byte to before what ends it, and where the next one begins. Faster than asking for each
 #[derive(Copy)]
-pub struct:RowBytes = { int64:from; int64:to; };
-pub func:row_bytes = RowBytes(Rope->:r, int64:row) never fails {
-    int64:from = raw row_start(r, row);
+pub struct:RowBytes = { int64:from; int64:to; int64:next; };
+pub func:row_bytes = RowBytes(Rope->:r, int64:row) never fails { pass (raw row_from(r, raw row_start(r, row))); };
+// The same for a line that begins at `from`: who goes from one to the next finds them this way
+pub func:row_from = RowBytes(Rope->:r, int64:from) never fails {
     int64:size = raw rope_length(r);
     int64:at = from;
     while (at < size) decreases (size - at) {
@@ -358,9 +359,9 @@ pub func:row_bytes = RowBytes(Rope->:r, int64:row) never fails {
         int64:base = (p % SLAB) * PIECE;
         int64:d = is (s.lines == 0i64) : s.bytes - k : raw behind_line(r.slabs[p / SLAB][(base + k)...(base + s.bytes)], 1i64);
         at = at + d;
-        if (s.lines > 0i64) { if ((raw byte_in(r, n, k + d - 1i64)) == 10u8) { at = at - 1i64; if ((at > from) && ((raw byte_at(r, at - 1i64)) == 13u8)) { at = at - 1i64; } pass RowBytes{ from: from, to: at }; } }
+        if (s.lines > 0i64) { if ((raw byte_in(r, n, k + d - 1i64)) == 10u8) { int64:next = at; at = at - 1i64; if ((at > from) && ((raw byte_at(r, at - 1i64)) == 13u8)) { at = at - 1i64; } pass RowBytes{ from: from, to: at, next: next }; } }
     }
-    pass RowBytes{ from: from, to: size };
+    pass RowBytes{ from: from, to: size, next: size };
 };
 // Where what can be seen of a line ends: in front of \n, or \r\n
 pub func:row_end = int64(Rope->:r, int64:row) never fails {

@@ -1,0 +1,101 @@
+mod:drawing_text;
+
+// Text in a drawing, as the outline that npksvg asks for: the same fonts, and the same shaping, as all other text has. Glyphs that are pictures of several colours have no outline, and only their room is there.
+use "../../../npksvg/src/api/npksvg_api.npk".{SvgTextRun, SvgRunSize, NO_RUN, FontStyle, PathCmd, PathVerb, move_to, line_to, close_at};
+use "../../../npksvg/src/geom/fixed_math.npk".{mul_div_round};
+use "../../../npkrender-scene/src/contracts/scene.npk".{OUT_MOVE, OUT_LINE, OUT_QUAD, OUT_CUBIC};
+use "../../../npkrender-scene/src/glyph/glyph_outline.npk".{GlyphLines, glyph_lines, read_outline, units_of_font, embolden};
+use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
+use "../fonts/fonts.npk".*;
+use "../fonts/font_facts.npk".{SLOPE_UPRIGHT, SLOPE_ITALIC, SLOPE_OBLIQUE};
+use "./text_styles.npk".*;
+use "./paragraph.npk".*;
+use "./text_lines.npk".*;
+
+pub struct:DrawingText = { Paragraph:p; List<PlacedGlyph>:places; GlyphLines:lines; int64:least_styles; };
+pub func:drawing_text = DrawingText(TextEngine->:e) never fails { pass DrawingText{ p: raw new_paragraph(), places: raw list_init::<PlacedGlyph>(64i64), lines: raw glyph_lines(), least_styles: e.styles.rows.count + e.fonts.stacks.count }; };
+
+// A drawing may be hostile. Styles and families are kept as long as the program lives, so one drawing adds no more than this, and its text makes no more than so many lines and curves
+fixed int64:MOST_STYLES = 1024i64;
+fixed int64:MOST_LINES = 1048576i64;
+
+func:within = int64(int64:v, int64:least, int64:most) pure never fails { pass (is (v < least) : least : (is (v > most) : most : v)); };
+// How `v` of `of` comes out in a text that is `size` large
+func:share_of = int64(int64:v, int64:size, int64:of) never fails { pass (raw mul_div_round(v, size, of)); };
+
+// The outline of a run in the units of the drawing, with 24 fractional bits, from (0, 0) on to the right and with y going down
+pub func:outline_text = SvgRunSize(TextEngine->:e, ShapeSession->:s, DrawingText->:d, SvgTextRun:run, fixed uint8[]:text, fixed uint8[]:family, List<PathCmd>->:out) never fails {
+    if ((run.font_size <= 0i64) || (out.count > MOST_LINES) || (e.styles.rows.count + e.fonts.stacks.count > d.least_styles + MOST_STYLES)) { pass NO_RUN; }
+    // It is laid out as large as the drawing says, as if its units were pixels, and then made as large as it has to be
+    int64:size = raw within(run.font_size >> 18i64, 64i64, 1048576i64);
+    string:families = is (family.len == 0i64) : "sans-serif" : string_from_bytes(family.ptr, family.len);
+    SpanStyle:y = raw plain_style(raw font_families_in(e, families), size, 4278190080u32);
+    y.weight = run.font_weight;
+    y.width = raw within(run.font_stretch, 10i64, 1000i64) * 10i64;
+    y.slope = is (run.font_style == FontStyle.Normal) : SLOPE_UPRIGHT : (is (run.font_style == FontStyle.Italic) : SLOPE_ITALIC : SLOPE_OBLIQUE);
+    if (run.small_caps) { y.features = raw text_features(e, "smcp"); }
+    y.letter_gap = raw share_of(run.letter_spacing, size, run.font_size);
+    y.word_gap = raw share_of(run.word_spacing, size, run.font_size);
+    StyleSpan[1]:spans = [StyleSpan{ from: 0i64, style: raw text_style(e, y) }];
+    ParagraphStyle:how = raw paragraph_style();
+    how.direction = is (run.right_to_left) : TextDirection.RightToLeft : TextDirection.LeftToRight;
+    how.wrap = TextWrap.None;
+    drop set_text(@d.p, text, spans[0i64...1i64], how);
+    drop lay_out(e, s, @d.p, ANY_WIDTH);
+    if (d.p.lines.count == 0i64) { pass NO_RUN; }
+    // A text with ends of lines in it is one line all the same
+    int64:x = 0i64;
+    int64:i = 0i64;
+    while (i < d.p.lines.count) decreases (d.p.lines.count - i) {
+        TextLine:l = d.p.lines[i];
+        i = i + 1i64;
+        int64:k = 0i64;
+        while (k < l.runs) decreases (l.runs - k) {
+            TextRun:r = d.p.runs[l.first_run + k];
+            k = k + 1i64;
+            if (r.kind == ItemKind.Text) {
+                drop list_clear(@d.places);
+                drop run_glyphs(e, @d.p, @l, @r, @d.places);
+                int64:font = e.fonts.instances[r.font].font.i;
+                int64:units = raw units_of_font(s, font);
+                int64:g = 0i64;
+                while ((g < d.places.count) && (units > 0i64)) decreases (d.places.count - g) {
+                    PlacedGlyph:q = d.places[g];
+                    g = g + 1i64;
+                    if (!(raw read_outline(s, font, q.glyph, @d.lines))) { continue; }
+                    if (e.fonts.instances[r.font].bold) { drop embolden(@d.lines, (64i64 * units) / 24i64); }
+                    drop put_glyph(@d.lines, run.font_size, 64i64 * units, raw share_of(x + q.x, run.font_size, size << 10i64), raw share_of(q.y, run.font_size, size << 10i64), e.fonts.instances[r.font].slanted, out);
+                }
+            }
+            x = x + r.width;
+        }
+    }
+    TextLine:first = d.p.lines[0i64];
+    pass SvgRunSize{ ok: true, advance: raw share_of(x, run.font_size, size << 10i64), ascent: raw share_of(first.baseline - first.top, run.font_size, size), descent: raw share_of(first.top + first.height - first.baseline, run.font_size, size) };
+};
+// A glyph whose em is `em` large, at (x, y), with an em of `size`
+func:put_glyph = NIL(GlyphLines->:g, int64:size, int64:em, int64:x, int64:y, bool:slanted, List<PathCmd>->:out) never fails {
+    int64:begun_x = x;
+    int64:begun_y = y;
+    int64:i = 0i64;
+    while (i < g.words.count) decreases (g.words.count - i) {
+        int32:op = g.words[i];
+        int64:points = is ((op == OUT_MOVE) || (op == OUT_LINE)) : 1i64 : (is (op == OUT_QUAD) : 2i64 : (is (op == OUT_CUBIC) : 3i64 : 0i64));
+        int64[6]:at = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+        int64:k = 0i64;
+        while ((k < points) && (i + 2i64 + (2i64 * k) < g.words.count)) decreases (points - k) {
+            int64:gy = g.words[i + 2i64 + (2i64 * k)] => int64;
+            int64:gx = (g.words[i + 1i64 + (2i64 * k)] => int64) - (is (slanted) : (gy * 13930i64) >> 16i64 : 0i64);
+            at[2i64 * k] = x + (raw mul_div_round(gx, size, em));
+            at[(2i64 * k) + 1i64] = y + (raw mul_div_round(gy, size, em));
+            k = k + 1i64;
+        }
+        if (op == OUT_MOVE) { begun_x = at[0i64]; begun_y = at[1i64]; drop list_push(out, raw move_to(begun_x, begun_y)); }
+        else if (op == OUT_LINE) { drop list_push(out, raw line_to(at[0i64], at[1i64])); }
+        else if (op == OUT_QUAD) { drop list_push(out, PathCmd{ verb: PathVerb.Quad, x1: at[0i64], y1: at[1i64], x2: at[0i64], y2: at[1i64], x: at[2i64], y: at[3i64] }); }
+        else if (op == OUT_CUBIC) { drop list_push(out, PathCmd{ verb: PathVerb.Cubic, x1: at[0i64], y1: at[1i64], x2: at[2i64], y2: at[3i64], x: at[4i64], y: at[5i64] }); }
+        else { drop list_push(out, raw close_at(begun_x, begun_y)); }
+        i = i + 1i64 + (2i64 * points);
+    }
+    pass NIL;
+};

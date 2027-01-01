@@ -48,27 +48,28 @@ fixed int64:A_TEXT = 26i64;
 fixed int64:A_PLAIN_UTF8 = 27i64;
 fixed int64:A_PLAIN = 28i64;
 fixed int64:A_URIS = 29i64;
-fixed int64:A_OURS = 30i64;                     // four of them, for what is asked for
-fixed int64:A_XDND_AWARE = 34i64;
-fixed int64:A_XDND_ENTER = 35i64;
-fixed int64:A_XDND_POSITION = 36i64;
-fixed int64:A_XDND_STATUS = 37i64;
-fixed int64:A_XDND_LEAVE = 38i64;
-fixed int64:A_XDND_DROP = 39i64;
-fixed int64:A_XDND_FINISHED = 40i64;
-fixed int64:A_XDND_SELECTION = 41i64;
-fixed int64:A_XDND_TYPES = 42i64;
-fixed int64:A_XDND_COPY = 43i64;
-fixed int64:A_CHANGE_STATE = 44i64;
-fixed int64:A_WINDOW_MENU = 45i64;
-fixed int64:A_SETTINGS_OWNER = 46i64;
-fixed int64:A_SETTINGS = 47i64;
-fixed int64:A_MANAGER = 48i64;
-fixed int64:A_USER_TIME = 49i64;
-fixed int64:A_PNG = 50i64;
-fixed int64:ATOMS = 51i64;
+fixed int64:A_XDND_AWARE = 30i64;
+fixed int64:A_XDND_ENTER = 31i64;
+fixed int64:A_XDND_POSITION = 32i64;
+fixed int64:A_XDND_STATUS = 33i64;
+fixed int64:A_XDND_LEAVE = 34i64;
+fixed int64:A_XDND_DROP = 35i64;
+fixed int64:A_XDND_FINISHED = 36i64;
+fixed int64:A_XDND_SELECTION = 37i64;
+fixed int64:A_XDND_TYPES = 38i64;
+fixed int64:A_XDND_COPY = 39i64;
+fixed int64:A_CHANGE_STATE = 40i64;
+fixed int64:A_WINDOW_MENU = 41i64;
+fixed int64:A_SETTINGS_OWNER = 42i64;
+fixed int64:A_SETTINGS = 43i64;
+fixed int64:A_MANAGER = 44i64;
+fixed int64:A_USER_TIME = 45i64;
+fixed int64:A_PNG = 46i64;
+fixed int64:A_OURS = 47i64;                     // sixteen of them, for what is asked for
+fixed int64:OURS = 16i64;
+fixed int64:ATOMS = 63i64;
 func:atom_names = string() pure never fails {
-    pass "WM_PROTOCOLS WM_DELETE_WINDOW _NET_WM_PING _NET_WM_SYNC_REQUEST _NET_WM_SYNC_REQUEST_COUNTER _NET_WM_NAME _NET_WM_PID _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_TYPE_NORMAL _NET_WM_WINDOW_TYPE_POPUP_MENU _NET_WM_STATE _NET_WM_STATE_MAXIMIZED_VERT _NET_WM_STATE_MAXIMIZED_HORZ _NET_WM_STATE_FULLSCREEN _NET_WM_STATE_HIDDEN _NET_WM_MOVERESIZE _NET_ACTIVE_WINDOW _NET_STARTUP_ID _NET_STARTUP_INFO_BEGIN _NET_STARTUP_INFO _MOTIF_WM_HINTS UTF8_STRING CLIPBOARD TARGETS TIMESTAMP INCR TEXT text/plain;charset=utf-8 text/plain text/uri-list NPKGUI_0 NPKGUI_1 NPKGUI_2 NPKGUI_3 XdndAware XdndEnter XdndPosition XdndStatus XdndLeave XdndDrop XdndFinished XdndSelection XdndTypeList XdndActionCopy WM_CHANGE_STATE _GTK_SHOW_WINDOW_MENU _XSETTINGS_S0 _XSETTINGS_SETTINGS MANAGER _NET_WM_USER_TIME image/png ";
+    pass "WM_PROTOCOLS WM_DELETE_WINDOW _NET_WM_PING _NET_WM_SYNC_REQUEST _NET_WM_SYNC_REQUEST_COUNTER _NET_WM_NAME _NET_WM_PID _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_TYPE_NORMAL _NET_WM_WINDOW_TYPE_POPUP_MENU _NET_WM_STATE _NET_WM_STATE_MAXIMIZED_VERT _NET_WM_STATE_MAXIMIZED_HORZ _NET_WM_STATE_FULLSCREEN _NET_WM_STATE_HIDDEN _NET_WM_MOVERESIZE _NET_ACTIVE_WINDOW _NET_STARTUP_ID _NET_STARTUP_INFO_BEGIN _NET_STARTUP_INFO _MOTIF_WM_HINTS UTF8_STRING CLIPBOARD TARGETS TIMESTAMP INCR TEXT text/plain;charset=utf-8 text/plain text/uri-list XdndAware XdndEnter XdndPosition XdndStatus XdndLeave XdndDrop XdndFinished XdndSelection XdndTypeList XdndActionCopy WM_CHANGE_STATE _GTK_SHOW_WINDOW_MENU _XSETTINGS_S0 _XSETTINGS_SETTINGS MANAGER _NET_WM_USER_TIME image/png NPKGUI_0 NPKGUI_1 NPKGUI_2 NPKGUI_3 NPKGUI_4 NPKGUI_5 NPKGUI_6 NPKGUI_7 NPKGUI_8 NPKGUI_9 NPKGUI_10 NPKGUI_11 NPKGUI_12 NPKGUI_13 NPKGUI_14 NPKGUI_15 ";
 };
 // The server's own, which everybody knows
 fixed int64:PRIMARY = 1i64;
@@ -120,6 +121,7 @@ struct:XExtension = { bool:there; int64:major; int64:event; int64:mistake; };
 struct:XSegment = { int64:window; int64:slot; int64:turn; int64:id; int64:pending; bool:stale; };        // shared memory that the server has, too
 #[derive(Copy)]
 struct:XWheel = { int64:device; int64:source; int64:number; bool:across; int64:step; int64:last; bool:known; };        // an axis that scrolls: what one step is, and where it was, in 1/65536
+struct:XPaste = { int64:step; int64:selection; int64:window; int64:kind; int64:until; bool:drops; bool:pictures; int64:slot; List<uint8>:bytes; };     // one that comes. `step`: 0 none any more, 1 asked for the kinds, 2 for the text, 3 pieces come
 struct:XGiving = { bool:there; int64:window; int64:property; int64:kind; List<uint8>:bytes; int64:at; int64:until; };        // something long that goes to somebody in pieces, as it was when they asked
 #[derive(Copy)]
 struct:XKey = { int64:window; int64:code; bool:down; int64:mods; int64:time; };         // one that waits for the keymap that gives it its meaning
@@ -136,7 +138,7 @@ pub struct:X11Host = {
     bool:ok; string:trouble; XWire:wire; bool:told; bool:begins;
     int64:base; int64:mask; int64:next_id; List<int64>:free_ids;
     int64:root; int64:visual; int64:depth; int64:screen_w; int64:screen_h; int64:gc; int64:colormap;
-    int64[51]:atoms; XExtension[9]:ext; bool:shm_works; int64:mistakes;
+    int64[63]:atoms; XExtension[9]:ext; bool:shm_works; int64:mistakes;
     List<XWindow>:windows; List<XSegment>:segments;
     int64:scale_120; int64:settings; int64:dpi; int64:window_scale; int64:xft_dpi;
     List<XWheel>:wheels; int64:time; OtherClock:clock;
@@ -144,7 +146,7 @@ pub struct:X11Host = {
     Keyboard:keyboard; int64:maps_asked; List<XKey>:early_keys;
     List<int64>:cursors; int64:argb; string:theme; int64:cursor_size;
     List<uint8>:clip_text; List<uint8>:chosen_text; bool:clip_picture; int64:clip_window; int64:chosen_window; int64:clip_time; int64:chosen_time;
-    int64:paste; int64:paste_selection; int64:paste_window; int64:paste_kind; int64:paste_until; bool:paste_drops; bool:paste_pictures; int64:paste_slot; List<uint8>:paste_bytes;         // `paste`: 0 nothing, 1 asked for the kinds, 2 for the text, 3 pieces come
+    List<XPaste>:pastes; int64:paste_slot;
     List<XGiving>:givings;
     int64:drag_from; int64:drag_window; int64:drag_kind; int64:drag_version; int64:drag_time; int64:drag_x; int64:drag_y;
     List<PixelBox>:monitors; int64:grabbed;
@@ -168,7 +170,7 @@ func:empty_x = X11Host(int32:socket) never fails {
         pointer_window: -1i64, pointer_x: 0i64, pointer_y: 0i64, root_x: 0i64, root_y: 0i64, keyboard: raw keyboard(), maps_asked: 0i64, early_keys: raw list_init::<XKey>(4i64),
         cursors: raw list_init::<int64>(14i64), argb: 0i64, theme: "", cursor_size: 24i64,
         clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64), clip_picture: false, clip_window: -1i64, chosen_window: -1i64, clip_time: 0i64, chosen_time: 0i64,
-        paste: 0i64, paste_selection: 0i64, paste_window: -1i64, paste_kind: 0i64, paste_until: -1i64, paste_drops: false, paste_pictures: false, paste_slot: 0i64, paste_bytes: raw list_init::<uint8>(64i64), givings: raw list_init::<XGiving>(2i64),
+        pastes: raw list_init::<XPaste>(2i64), paste_slot: 0i64, givings: raw list_init::<XGiving>(2i64),
         drag_from: 0i64, drag_window: -1i64, drag_kind: 0i64, drag_version: 0i64, drag_time: 0i64, drag_x: 0i64, drag_y: 0i64, monitors: raw list_init::<PixelBox>(2i64), grabbed: -1i64, slow_window: -1i64, slow_slot: 0i64, slow_turn: 0i64,
         part: raw list_init::<uint8>(64i64), startup: "" };
 };
@@ -526,62 +528,83 @@ func:x_own = NIL(X11Host->:h, int64:window, bool:chosen, bool:picture, fixed uin
     drop x3(@h.wire, 22i64, 0i64, h.windows[window].id, is (chosen) : PRIMARY : h.atoms[A_CLIPBOARD], h.time);
     pass NIL;
 };
-func:x_ask = NIL(X11Host->:h, int64:window, int64:selection, int64:target, int64:time) never fails {
-    // Each question has a property of its own for a while: an answer that comes too late isn't taken for the next one's
-    h.paste_slot = (h.paste_slot + 1i64) & 3i64;
+func:x_ask = NIL(X11Host->:h, int64:k, int64:target, int64:time, int64:now) never fails {
+    // Each question has a property of its own for a while: an answer that comes too late isn't taken for another one's
+    int64:tries = OURS;
+    while (tries > 0i64) decreases tries {
+        tries = tries - 1i64;
+        h.paste_slot = (h.paste_slot + 1i64) % OURS;
+        bool:is_free = true;
+        int64:i = 0i64;
+        while (i < h.pastes.count) decreases (h.pastes.count - i) { if ((i != k) && (h.pastes[i].step != 0i64) && (h.pastes[i].slot == h.paste_slot)) { is_free = false; } i = i + 1i64; }
+        if (is_free) { break; }
+    }
+    h.pastes[k].slot = h.paste_slot;
+    h.pastes[k].until = now + PATIENCE;
     drop begin_x(@h.wire, 24i64, 0i64);
-    drop put32(@h.wire, h.windows[window].id);
-    drop put32(@h.wire, selection);
+    drop put32(@h.wire, h.windows[h.pastes[k].window].id);
+    drop put32(@h.wire, h.pastes[k].selection);
     drop put32(@h.wire, target);
     drop put32(@h.wire, h.atoms[A_OURS + h.paste_slot]);
     drop put32(@h.wire, time);
     drop end_x(@h.wire);
     pass NIL;
 };
+// The number of a new one. Each has its own, for a clipboard that is slow or silent mustn't take away what is asked for after it. When there are too many, the one goes that hasn't heard anything for the longest time
+fixed int64:MOST_PASTES = 8i64;
+func:x_new_paste = int64(X11Host->:h, int64:window, int64:selection, int64:now, HostEvents->:out) never fails {
+    int64:k = 0i64;
+    int64:oldest = 0i64;
+    while (k < h.pastes.count) decreases (h.pastes.count - k) { if (h.pastes[k].step == 0i64) { break; } if (h.pastes[k].until < h.pastes[oldest].until) { oldest = k; } k = k + 1i64; }
+    if (k >= MOST_PASTES) { k = oldest; drop x_paste_ends(h, k, false, now, out); }
+    XPaste:p = XPaste{ step: 1i64, selection: selection, window: window, kind: 0i64, until: now + PATIENCE, drops: false, pictures: false, slot: 0i64, bytes: raw list_init::<uint8>(64i64) };
+    if (k < h.pastes.count) { h.pastes[k] = move(p); } else { drop list_push(@h.pastes, move(p)); }
+    pass k;
+};
 func:x_paste = NIL(X11Host->:h, int64:window, bool:chosen, bool:pictures, int64:now, HostEvents->:out) never fails {
     if (!(raw x_ok(h, window))) { pass NIL; }
     if (chosen && (h.chosen_window >= 0i64)) { drop put_input(out, window, raw ui_event(UiEventKind.Paste), h.chosen_text[0i64...h.chosen_text.count]); pass NIL; }
     if (!chosen && (h.clip_window >= 0i64)) { drop put_input(out, window, raw ui_event(is (h.clip_picture) : UiEventKind.PastePicture : UiEventKind.Paste), h.clip_text[0i64...h.clip_text.count]); pass NIL; }
-    h.paste = 1i64;
-    h.paste_pictures = pictures;
-    h.paste_selection = is (chosen) : PRIMARY : h.atoms[A_CLIPBOARD];
-    h.paste_window = window;
-    h.paste_drops = false;
-    h.paste_until = now + PATIENCE;
-    drop list_clear(@h.paste_bytes);
-    drop x_ask(h, window, h.paste_selection, h.atoms[A_TARGETS], h.time);
+    int64:k = raw x_new_paste(h, window, is (chosen) : PRIMARY : h.atoms[A_CLIPBOARD], now, out);
+    h.pastes[k].pictures = pictures;
+    drop x_ask(h, k, h.atoms[A_TARGETS], h.time, now);
     pass NIL;
 };
-func:x_paste_ends = NIL(X11Host->:h, bool:well, int64:now, HostEvents->:out) never fails {
-    if (h.paste == 0i64) { pass NIL; }
-    int64:window = h.paste_window;
-    bool:files = h.paste_kind == h.atoms[A_URIS];
+func:x_paste_ends = NIL(X11Host->:h, int64:k, bool:well, int64:now, HostEvents->:out) never fails {
+    if (h.pastes[k].step == 0i64) { pass NIL; }
+    int64:window = h.pastes[k].window;
+    int64:kind = h.pastes[k].kind;
+    bool:drops = h.pastes[k].drops;
+    bool:files = kind == h.atoms[A_URIS];
     if (well && (raw x_ok(h, window))) {
-        bool:picture = h.paste_kind == h.atoms[A_PNG];
-        List<uint8>:t = is (files) : raw paths_of(h.paste_bytes[0i64...h.paste_bytes.count]) : raw own_or_clean(picture, h.paste_bytes[0i64...h.paste_bytes.count], h.paste_kind == STRING);
-        UiEvent:e = raw ui_event(is (h.paste_drops) : UiEventKind.Dropped : (is (picture) : UiEventKind.PastePicture : UiEventKind.Paste));
+        bool:picture = kind == h.atoms[A_PNG];
+        List<uint8>:t = is (files) : raw paths_of(h.pastes[k].bytes[0i64...h.pastes[k].bytes.count]) : raw own_or_clean(picture, h.pastes[k].bytes[0i64...h.pastes[k].bytes.count], kind == STRING);
+        UiEvent:e = raw ui_event(is (drops) : UiEventKind.Dropped : (is (picture) : UiEventKind.PastePicture : UiEventKind.Paste));
         e.time_ns = now;
         e.from = is (files) : 1i64 : 0i64;
         e.x = h.drag_x;
         e.y = h.drag_y;
         drop put_input(out, window, e, t[0i64...t.count]);
     }
-    if (h.paste_drops) {
+    if (drops) {
         if (!well && (raw x_ok(h, window))) { drop put_input(out, window, raw ui_event(UiEventKind.DragLeft), h.part[0i64...0i64]); }
         if ((h.drag_from != 0i64) && (raw x_ok(h, window))) { drop tell_five(@h.wire, h.drag_from, 0i64, h.drag_from, h.atoms[A_XDND_FINISHED], h.windows[window].id, is (well) : 1i64 : 0i64, is (well) : h.atoms[A_XDND_COPY] : 0i64, 0i64, 0i64); }
         h.drag_from = 0i64;
         h.drag_window = -1i64;
     }
-    h.paste = 0i64;
-    h.paste_until = -1i64;
-    List<uint8>:none = raw list_init::<uint8>(64i64);
-    h.paste_bytes = move(none);
+    drop x_forget_paste(h, k);
     pass NIL;
 };
+func:x_forget_paste = NIL(X11Host->:h, int64:k) never fails { h.pastes[k].step = 0i64; List<uint8>:none = raw list_init::<uint8>(64i64); h.pastes[k].bytes = move(none); pass NIL; };
+func:x_is_dropping = bool(X11Host->:h) never fails {
+    int64:k = 0i64;
+    while (k < h.pastes.count) decreases (h.pastes.count - k) { if ((h.pastes[k].step != 0i64) && h.pastes[k].drops) { pass true; } k = k + 1i64; }
+    pass false;
+};
 // The best of some kinds of text, or 0. Files only when something is dropped, and pictures only when it isn't
-func:x_best = int64(X11Host->:h, fixed int64[]:kinds, bool:files) never fails {
+func:x_best = int64(X11Host->:h, fixed int64[]:kinds, bool:files, bool:pictures) never fails {
     int64:png = is (files) : 0i64 : h.atoms[A_PNG];
-    int64[8]:want = [is (files) : h.atoms[A_URIS] : 0i64, is (h.paste_pictures) : png : 0i64, h.atoms[A_UTF8], h.atoms[A_PLAIN_UTF8], h.atoms[A_PLAIN], STRING, h.atoms[A_TEXT], png];
+    int64[8]:want = [is (files) : h.atoms[A_URIS] : 0i64, is (pictures) : png : 0i64, h.atoms[A_UTF8], h.atoms[A_PLAIN_UTF8], h.atoms[A_PLAIN], STRING, h.atoms[A_TEXT], png];
     int64:k = 0i64;
     while (k < 8i64) decreases (8i64 - k) { int64:i = 0i64; while (i < kinds.len) decreases (kinds.len - i) { if ((want[k] != 0i64) && (kinds[i] == want[k])) { pass want[k]; } i = i + 1i64; } k = k + 1i64; }
     pass 0i64;
@@ -597,38 +620,44 @@ func:x_numbers = List<int64>(X11Host->:h, XMessage:m) never fails {
 func:x_answered = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) never fails {
     int64:property = raw g32(@h.wire, m, 20i64);
     int64:asked = raw g32(@h.wire, m, 16i64);
-    if ((h.paste == 0i64) || (h.paste == 3i64) || ((raw g32(@h.wire, m, 12i64)) != h.paste_selection)) { pass NIL; }
-    if (property == 0i64) {
-        // Some know no TARGETS, and have a text all the same
-        if ((h.paste == 1i64) && (asked == h.atoms[A_TARGETS])) { h.paste = 2i64; h.paste_kind = h.atoms[A_UTF8]; h.paste_until = now + PATIENCE; drop x_ask(h, h.paste_window, h.paste_selection, h.paste_kind, h.time); }
-        else if ((h.paste == 2i64) && (asked == h.atoms[A_UTF8])) { h.paste_kind = STRING; h.paste_until = now + PATIENCE; drop x_ask(h, h.paste_window, h.paste_selection, STRING, h.time); }
-        else if ((h.paste == 2i64) && (asked == h.paste_kind)) { drop x_paste_ends(h, false, now, out); }
-        pass NIL;
+    int64:selection = raw g32(@h.wire, m, 12i64);
+    int64:k = 0i64;
+    while (k < h.pastes.count) decreases (h.pastes.count - k) {
+        int64:step = h.pastes[k].step;
+        if (((step == 1i64) || (step == 2i64)) && (h.pastes[k].selection == selection) && (asked == (is (step == 1i64) : h.atoms[A_TARGETS] : h.pastes[k].kind)) && ((property == 0i64) || (property == h.atoms[A_OURS + h.pastes[k].slot]))) { break; }
+        k = k + 1i64;
     }
-    if (property != h.atoms[A_OURS + h.paste_slot]) { pass NIL; }
-    drop get_property(@h.wire, raw g32(@h.wire, m, 8i64), property, true, 67108864i64, Q_PASTED, h.paste, h.paste_slot);
+    if (k >= h.pastes.count) { pass NIL; }
+    if (property != 0i64) { drop get_property(@h.wire, raw g32(@h.wire, m, 8i64), property, true, 67108864i64, Q_PASTED, (k * 4i64) + h.pastes[k].step, h.pastes[k].slot); pass NIL; }
+    // Some know no TARGETS, and have a text all the same
+    if (h.pastes[k].step == 1i64) { h.pastes[k].step = 2i64; h.pastes[k].kind = h.atoms[A_UTF8]; }
+    else if (asked == h.atoms[A_UTF8]) { h.pastes[k].kind = STRING; }
+    else { drop x_paste_ends(h, k, false, now, out); pass NIL; }
+    drop x_ask(h, k, h.pastes[k].kind, h.time, now);
     pass NIL;
 };
 // And here it is
 func:x_pasted = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) never fails {
-    if ((h.paste == 0i64) || (m.more != h.paste_slot) || (m.about != h.paste)) { pass NIL; }
+    int64:k = m.about / 4i64;
+    int64:step = m.about & 3i64;
+    if ((k < 0i64) || (k >= h.pastes.count)) { pass NIL; }
+    if ((h.pastes[k].step != step) || (h.pastes[k].slot != m.more)) { pass NIL; }
     int64:kind = raw g32(@h.wire, m, 8i64);
-    if (h.paste == 1i64) {
+    if (step == 1i64) {
         List<int64>:kinds = raw x_numbers(h, m);
-        int64:best = raw x_best(h, kinds[0i64...kinds.count], false);
-        if (best == 0i64) { drop x_paste_ends(h, false, now, out); pass NIL; }
-        h.paste = 2i64;
-        h.paste_kind = best;
-        h.paste_until = now + PATIENCE;
-        drop x_ask(h, h.paste_window, h.paste_selection, best, h.time);
+        int64:best = raw x_best(h, kinds[0i64...kinds.count], false, h.pastes[k].pictures);
+        if (best == 0i64) { drop x_paste_ends(h, k, false, now, out); pass NIL; }
+        h.pastes[k].step = 2i64;
+        h.pastes[k].kind = best;
+        drop x_ask(h, k, best, h.time, now);
         pass NIL;
     }
-    if ((h.paste == 2i64) && (kind == h.atoms[A_INCR])) { h.paste = 3i64; h.paste_until = now + PATIENCE; pass NIL; }
+    h.pastes[k].until = now + PATIENCE;
+    if ((step == 2i64) && (kind == h.atoms[A_INCR])) { h.pastes[k].step = 3i64; pass NIL; }
     int64:n = raw property_bytes(@h.wire, m);
-    if (h.paste_bytes.count + n > MOST_MOVED) { drop x_paste_ends(h, false, now, out); pass NIL; }
-    drop bytes_of(@h.wire, m, 32i64, n, @h.paste_bytes);
-    if ((h.paste == 2i64) || (n == 0i64)) { drop x_paste_ends(h, kind != 0i64, now, out); }
-    else { h.paste_until = now + PATIENCE; }
+    if (h.pastes[k].bytes.count + n > MOST_MOVED) { drop x_paste_ends(h, k, false, now, out); pass NIL; }
+    drop bytes_of(@h.wire, m, 32i64, n, @h.pastes[k].bytes);
+    if ((step == 2i64) || (n == 0i64)) { drop x_paste_ends(h, k, kind != 0i64, now, out); }
     pass NIL;
 };
 // One kind of our text into somebody's property. False when we don't have it in that way
@@ -894,22 +923,19 @@ func:on_client = NIL(X11Host->:h, int64:w, XMessage:m, int64:now, HostEvents->:o
         h.drag_version = second >> 24i64;
         h.drag_window = w;
         int64[3]:kinds = [raw g32(@h.wire, m, 20i64), raw g32(@h.wire, m, 24i64), raw g32(@h.wire, m, 28i64)];
-        h.drag_kind = raw x_best(h, kinds[0i64...3i64], true);
+        h.drag_kind = raw x_best(h, kinds[0i64...3i64], true, false);
         if ((second & 1i64) != 0i64) { drop get_property(@h.wire, first, h.atoms[A_XDND_TYPES], false, 1024i64, Q_TYPES, first, 0i64); }
     }
     else if (kind == h.atoms[A_XDND_POSITION]) { drop x_drag_position(h, w, m, out); }
-    else if (kind == h.atoms[A_XDND_LEAVE]) { if ((first == h.drag_from) && !h.paste_drops) { if (h.drag_kind != 0i64) { drop x_dragging(h, UiEventKind.DragLeft, out); } h.drag_from = 0i64; h.drag_window = -1i64; } }
+    else if (kind == h.atoms[A_XDND_LEAVE]) { if ((first == h.drag_from) && !(raw x_is_dropping(h))) { if (h.drag_kind != 0i64) { drop x_dragging(h, UiEventKind.DragLeft, out); } h.drag_from = 0i64; h.drag_window = -1i64; } }
     else if (kind == h.atoms[A_XDND_DROP]) {
         if (first != h.drag_from) { pass NIL; }
         if (h.drag_kind == 0i64) { drop tell_five(@h.wire, first, 0i64, first, h.atoms[A_XDND_FINISHED], h.windows[w].id, 0i64, 0i64, 0i64, 0i64); h.drag_from = 0i64; h.drag_window = -1i64; pass NIL; }
-        h.paste = 2i64;
-        h.paste_selection = h.atoms[A_XDND_SELECTION];
-        h.paste_window = w;
-        h.paste_drops = true;
-        h.paste_kind = h.drag_kind;
-        h.paste_until = now + PATIENCE;
-        drop list_clear(@h.paste_bytes);
-        drop x_ask(h, w, h.paste_selection, h.drag_kind, raw g32(@h.wire, m, 20i64));
+        int64:k = raw x_new_paste(h, w, h.atoms[A_XDND_SELECTION], now, out);
+        h.pastes[k].step = 2i64;
+        h.pastes[k].kind = h.drag_kind;
+        h.pastes[k].drops = true;
+        drop x_ask(h, k, h.drag_kind, raw g32(@h.wire, m, 20i64), now);
     }
     pass NIL;
 };
@@ -1034,8 +1060,9 @@ func:on_x_property = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) n
     int64:w = raw x_window_of(h, window);
     if (gone) { drop x_next_piece(h, window, atom, now); }
     if (w >= 0i64) {
-        if ((h.paste == 3i64) && !gone && (atom == h.atoms[A_OURS + h.paste_slot]) && (w == h.paste_window)) { drop get_property(@h.wire, window, atom, true, 67108864i64, Q_PASTED, 3i64, h.paste_slot); }
-        else if (atom == h.atoms[A_STATE]) { drop get_property(@h.wire, window, atom, false, 64i64, Q_STATE, w, window); }
+        int64:k = 0i64;
+        while (k < h.pastes.count) decreases (h.pastes.count - k) { if ((h.pastes[k].step == 3i64) && !gone && (atom == h.atoms[A_OURS + h.pastes[k].slot]) && (w == h.pastes[k].window)) { drop get_property(@h.wire, window, atom, true, 67108864i64, Q_PASTED, (k * 4i64) + 3i64, h.pastes[k].slot); } k = k + 1i64; }
+        if (atom == h.atoms[A_STATE]) { drop get_property(@h.wire, window, atom, false, 64i64, Q_STATE, w, window); }
     }
     else if ((window == h.root) && (atom == RESOURCE_MANAGER)) { drop get_property(@h.wire, h.root, RESOURCE_MANAGER, false, 262144i64, Q_RESOURCES, 0i64, 0i64); }
     else if ((window == h.settings) && (atom == h.atoms[A_SETTINGS]) && !gone) { drop get_property(@h.wire, window, atom, false, 262144i64, Q_SETTINGS, 0i64, 0i64); }
@@ -1123,7 +1150,7 @@ func:on_answer = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) never
             }
         },
         (Q_PASTED) { drop x_pasted(h, m, now, out); },
-        (Q_TYPES) { if (m.about == h.drag_from) { List<int64>:l = raw x_numbers(h, m); h.drag_kind = raw x_best(h, l[0i64...l.count], true); } },
+        (Q_TYPES) { if (m.about == h.drag_from) { List<int64>:l = raw x_numbers(h, m); h.drag_kind = raw x_best(h, l[0i64...l.count], true, false); } },
         (Q_BIG) { int64:n = (raw g32(@h.wire, m, 8i64)) * 4i64; if (n > h.wire.longest) { h.wire.longest = n; } },
         (Q_SHM) { h.shm_works = ((raw g16(@h.wire, m, 8i64)) > 1i64) || (((raw g16(@h.wire, m, 8i64)) == 1i64) && ((raw g16(@h.wire, m, 10i64)) >= 2i64)); },
         (*) { }
@@ -1387,8 +1414,10 @@ impl:X11Host:Host = {
     func:files_of = NIL(Self->:self, List<WaitFile>->:out) never fails { if (!self.wire.line.gone) { drop list_push(out, WaitFile{ file: self.wire.line.socket => int64, reads: true, writes: self.wire.line.out.count > 0i64 }); } pass NIL; };
     func:next_moment = int64(Self->:self) never fails {
         if (self.slow_window >= 0i64) { pass 0i64; }
-        int64:t = self.paste_until;
+        int64:t = -1i64;
         int64:k = 0i64;
+        while (k < self.pastes.count) decreases (self.pastes.count - k) { if (self.pastes[k].step != 0i64) { if ((t < 0i64) || (self.pastes[k].until < t)) { t = self.pastes[k].until; } } k = k + 1i64; }
+        k = 0i64;
         while (k < self.givings.count) decreases (self.givings.count - k) { if (self.givings[k].there) { if ((t < 0i64) || (self.givings[k].until < t)) { t = self.givings[k].until; } } k = k + 1i64; }
         k = 0i64;
         while (k < self.windows.count) decreases (self.windows.count - k) { if (self.windows[k].there && self.windows[k].waits && (self.windows[k].due >= 0i64)) { if ((t < 0i64) || (self.windows[k].due < t)) { t = self.windows[k].due; } } k = k + 1i64; }
@@ -1397,9 +1426,10 @@ impl:X11Host:Host = {
     func:take_in = NIL(Self->:self, int64:now, HostEvents->:out) never fails {
         bool:was = self.wire.line.gone;
         drop x_take(self, now, out);
-        if ((self.paste != 0i64) && (now >= self.paste_until)) { drop x_paste_ends(self, false, now, out); }
         if (self.slow_window >= 0i64) { HostEvent:r = raw host_event(HostEventKind.Released, self.slow_window); r.a = self.slow_slot; r.b = self.slow_turn; self.slow_window = -1i64; if (raw x_ok(self, r.window)) { drop put_host(out, r, self.part[0i64...0i64]); } }
         int64:k = 0i64;
+        while (k < self.pastes.count) decreases (self.pastes.count - k) { if ((self.pastes[k].step != 0i64) && (now >= self.pastes[k].until)) { drop x_paste_ends(self, k, false, now, out); } k = k + 1i64; }
+        k = 0i64;
         while (k < self.givings.count) decreases (self.givings.count - k) { if (self.givings[k].there && (now >= self.givings[k].until)) { drop x_given(self, k); } k = k + 1i64; }
         k = 0i64;
         while (k < self.windows.count) decreases (self.windows.count - k) { if (self.windows[k].there && self.windows[k].waits && (self.windows[k].due >= 0i64) && (now >= self.windows[k].due)) { drop x_shown(self, k, out); } k = k + 1i64; }
@@ -1482,7 +1512,8 @@ impl:X11Host:Host = {
         if (self.keyboard.window == window) { self.keyboard.window = -1i64; self.keyboard.held = -1i64; }
         if (self.clip_window == window) { self.clip_window = -1i64; }
         if (self.chosen_window == window) { self.chosen_window = -1i64; }
-        if (self.paste_window == window) { self.paste = 0i64; self.paste_until = -1i64; }
+        k = 0i64;
+        while (k < self.pastes.count) decreases (self.pastes.count - k) { if (self.pastes[k].window == window) { drop x_forget_paste(self, k); } k = k + 1i64; }
         if (self.drag_window == window) { self.drag_window = -1i64; self.drag_from = 0i64; }
         pass NIL;
     };
@@ -1562,6 +1593,7 @@ impl:X11Host:Host = {
         }
         if (self.windows[window].popup) { pass NIL; }
         pick (wish.kind) {
+            (WishKind.PlainKeys) { self.keyboard.unwoven = wish.n == 1i64; },
             (WishKind.Title) { drop x_title(self, self.windows[window].id, bytes); },
             (WishKind.Minimize) { drop x_to_root(self, window, self.atoms[A_CHANGE_STATE], 3i64, 0i64, 0i64, 0i64, 0i64); },
             (WishKind.Maximize) { drop x_to_root(self, window, self.atoms[A_STATE], 2i64, self.atoms[A_MAX_VERT], self.atoms[A_MAX_HORZ], 1i64, 0i64); },
@@ -1591,6 +1623,12 @@ impl:X11Host:Host = {
     };
     // Input methods of an X server's time are not spoken: those of today are reached by the message bus
     func:set_typing = NIL(Self->:_~self, int64:_~window, TypingState:_~t, fixed uint8[]:_~around) never fails { pass NIL; };
+    func:on_screen = PixelBox(Self->:self, int64:window, BoxQ6:at) never fails {
+        if (!(raw x_ok(self, window))) { pass PixelBox{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }; }
+        int64:x = self.windows[window].root_x;
+        int64:y = self.windows[window].root_y;
+        pass PixelBox{ x0: x + (raw scaled(at.x0 >> 6i64, self.scale_120)), y0: y + (raw scaled(at.y0 >> 6i64, self.scale_120)), x1: x + (raw scaled((at.x1 + 63i64) >> 6i64, self.scale_120)), y1: y + (raw scaled((at.y1 + 63i64) >> 6i64, self.scale_120)) };
+    };
     func:end_host = NIL(Self->:self) never fails {
         int64:k = 0i64;
         while (k < self.windows.count) decreases (self.windows.count - k) { drop self.close_window(k); k = k + 1i64; }

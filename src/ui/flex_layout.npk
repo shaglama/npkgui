@@ -47,8 +47,8 @@ pub func:add_node = int64(LayoutTree->:t, int64:parent, BoxStyle:style, int64:co
 func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
 func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
 // The width to a height, and the height to a width, for so much width by height with 16 fractional bits
-func:by_aspect = int64(int64:h, int64:aspect) pure never fails { int128:w = ((h => int128) * (aspect => int128)) >> 16i128; pass (is (w > (LONGEST => int128)) : LONGEST : w =>! int64); };
-func:under_aspect = int64(int64:w, int64:aspect) pure never fails { int128:h = ((w => int128) << 16i128) / (aspect => int128); pass (is (h > (LONGEST => int128)) : LONGEST : h =>! int64); };
+func:by_aspect = int64(int64:h, int64:aspect) pure never fails { if ((raw is_short(h)) && (raw is_short(aspect))) { int64:q = (h * aspect) >> 16i64; pass (is (q > LONGEST) : LONGEST : q); } int128:w = ((h => int128) * (aspect => int128)) >> 16i128; pass (is (w > (LONGEST => int128)) : LONGEST : w =>! int64); };
+func:under_aspect = int64(int64:w, int64:aspect) pure never fails { if ((w >= 0i64) && (w <= 140737488355327i64)) { int64:q = (w << 16i64) / aspect; pass (is (q > LONGEST) : LONGEST : q); } int128:h = ((w => int128) << 16i128) / (aspect => int128); pass (is (h > (LONGEST => int128)) : LONGEST : h =>! int64); };
 func:across_sides = int64(Sides:s) pure never fails { pass s.left + s.right; };
 func:down_sides = int64(Sides:s) pure never fails { pass s.top + s.bottom; };
 func:frame_x = int64(BoxStyle->:s) never fails { pass (raw across_sides(s.padding)) + (raw across_sides(s.border)); };
@@ -452,7 +452,9 @@ func:share_out = NIL(LayoutTree->:t, int64:from, int64:to, int64:room) never fai
     }
     pass NIL;
 };
-func:part_of = int64(int64:v, int64:a, int64:b) pure never fails { pass ((((v => int128) * (a => int128)) / (b => int128)) =>! int64); };
+// In 64 bits where that is enough, for a division of 128 bits takes long
+func:is_short = bool(int64:v) pure never fails { pass (v <= 2147483648i64) && (v >= -2147483648i64); };
+func:part_of = int64(int64:v, int64:a, int64:b) pure never fails { if ((raw is_short(v)) && (raw is_short(a))) { pass ((v * a) / b); } pass ((((v => int128) * (a => int128)) / (b => int128)) =>! int64); };
 func:place_of_item = Place(BoxStyle->:s, LayoutTree->:t, int64:node) never fails {
     Place:p = t.nodes[node].style.own;
     if (p == Place.Auto) { p = s.across; }

@@ -7,7 +7,7 @@ use "../src/ui/theme.npk".*;
 use "../src/ui/motion.npk".*;
 use "../src/ui/events.npk".*;
 use "../src/ui/row_heights.npk".*;
-use "../src/ui/views.npk".{match_score};
+use "../src/ui/views.npk".{match_score, rank_lines, Ranked};
 use "../src/contracts/ui_errors.npk".*;
 use "../src/contracts/render_errors.npk".*;
 
@@ -65,6 +65,13 @@ func:main = int32(cstring[]:argv) {
         }
         else if (c.n[0i64] == 5i64) { KeyChords:k = raw key_chords(b); drop put64(@o, k.first.key); drop put64(@o, k.first.mods); drop put64(@o, k.second.key); drop put64(@o, k.second.mods); drop put64(@o, is (k.ok) : 1i64 : 0i64); }
         else if (c.n[0i64] == 6i64) { drop put64(@o, raw match_score(b[0i64...c.n[1i64]], b[c.n[1i64]...b.len])); }
+        else if (c.n[0i64] == 7i64) {
+            int64:began = mono_now();
+            List<Ranked>:r = raw rank_lines(b[0i64...c.n[1i64]], b[c.n[1i64]...b.len], c.n[2i64]);
+            took = mono_now() - began;
+            int64:i = 0i64;
+            while (i < r.count) decreases (r.count - i) { drop put64(@o, r[i].line); drop put64(@o, r[i].score); drop put64(@o, r[i].from); drop put64(@o, r[i].to); i = i + 1i64; }
+        }
         drop answer(took, changed, 0i64, 0i64, o.bytes[0i64...o.n]);
     }
     exit 0i32;

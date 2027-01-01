@@ -50,11 +50,21 @@ else
 fi
 step "WP-TK-13, 15, 18..21, 38 the gallery is used (AT-TK-15, 17, 20, 21, 28)" python3 -B tests/tk19_use.py
 step "WP-TK-03, 04, 14, 16, 31 windows of Wayland (AT-TK-04..06, 14, 16, 31)" python3 -B tests/tk03_wayland.py
+step "WP-TK-03, 04, 14 compositors that others have written, where there are some (AT-TK-04, 06, 14, 28, 31)" python3 -B tests/tk03_compositors.py
 step "WP-TK-05, 14, 16 windows of X (AT-TK-07, 14, 16)" python3 -B tests/tk05_x11.py
 step "WP-TK-06 devices of the console (AT-TK-08)" python3 -B tests/tk06_console.py
 step "WP-TK-06 the console of a real kernel, where there is one to be had (AT-TK-08)" python3 -B tests/vm_console.py
+step "WP-F1I-09..11 the gallery on a desktop (AT-F1I-12..15)" python3 -B tests/f1_desktop.py
+step "WP-F1I-12, 13 the console by logind (AT-F1I-16)" python3 -B tests/f1_seat.py
+step "WP-F1I-13 the same with the real systemd, where there is one to be had (AT-F1I-16)" python3 -B tests/vm_logind.py
+step "WP-F1I-04, 05 what shaders draw, and a GPU that goes (AT-F1I-06, 07)" python3 -B tests/f1_shaders.py
+step "WP-F1I-06..08 drawings and icons (AT-F1I-08..11)" python3 -B tests/f1_vectors.py
+step "WP-F1I-14 everything goes wrong at once, and what a key costs (AT-F1I-17, 18)" python3 -B tests/f1_chaos.py
+step "WP-F1I-04 the shaders are what npkshader makes of their sources (AT-F1I-03)" bash scripts/shaders.sh --check
+step "WP-F1I-07 the icons are what npksvg makes of theirs (AT-F1I-03)" bash scripts/icons.sh --check
 step "WP-TK-30 what window systems say isn't trusted (AT-TK-03..07)" python3 -B tests/tk30_packets.py
 step "WP-TK-25, 26, 29 a program in windows, and a GPU that goes (AT-TK-05, 24, 25)" python3 -B tests/tk26_windows.py
+step "WP-TK-29 an hour of somebody's work (AT-TK-24, 25, 26)" python3 -B tests/tk29_dogfood.py
 step "WP-TK-15, 16 what a screen reader hears (AT-TK-17, 18)" python3 -B tests/tk15_access.py
 step "WP-TK-27, 39, 40 what a desktop has beside windows, and the inspector (AT-TK-18, 24, 29)" python3 -B tests/tk39_desk.py
 step "WP-TK-39 texts in other languages (AT-TK-29)" python3 -B tests/tk39_words.py
@@ -68,6 +78,7 @@ step "WP-TK-41 typing next to a model (AT-TK-32)" python3 -B tests/tk41_typing.p
 step "WP-TK-37 keymaps and compose keys next to libxkbcommon (AT-TK-27)" python3 -B tests/tk37_keymap.py
 step "WP-TK-17, 33 colours and motion (AT-TK-19)" python3 -B tests/tk17_theme.py
 step "WP-TK-11 rows (AT-TK-13)" python3 -B tests/tk11_rows.py
+step "WP-TK-32 one pane of eight (AT-TK-10)" python3 -B tests/tk32_panes.py
 step "WP-29 pictures of text (AT-GUI-05, 19, 26)" python3 -B tests/wp29_paint.py
 step "WP-09 lines next to a model with HarfBuzz (AT-GUI-08, 09, 23)" python3 -B tests/wp09_lines.py
 step "WP-26 how lines stand in their box (AT-GUI-08, 23)" python3 -B tests/wp26_style.py

@@ -2,6 +2,7 @@ mod:evdev_player;
 
 // The console host with devices that are pipes: evdev_player FILE. A case: what the device has, its greatest x and y, units in each millimetre, width and height of the screen, and then its events as the kernel writes them. The answer is
 // what the host makes of them: kind, x, y, dx, dy, button, key, mods, whether it is fine or again, and how many bytes of text, each a number of eight bytes, and the text.
+use "../../npkbus/src/contracts/types_errors.npk".{EBusAddress, EBusAddressTooLong, EBusBadUse, EBusDisconnected, EBusNoBus, EBusPortalUnavailable, EBusSendQueueFull, EBusTooManyPending, EBusTooManyRules};
 use "./batch.npk".*;
 use "./words.npk".{Out, out_make, put64};
 use "../src/host/console_host.npk".*;
@@ -72,6 +73,7 @@ func:main = int32(cstring[]:argv) {
 };
 func:failsafe = int32(Error:e) {
     pick (e) {
+        (EBusAddress, EBusAddressTooLong, EBusBadUse, EBusDisconnected, EBusNoBus, EBusPortalUnavailable, EBusSendQueueFull, EBusTooManyPending, EBusTooManyRules) { exit 90i32; },
         (OutOfBounds)       { exit 94i32; },
         (IntOverflow)       { exit 93i32; },
         (DivByZero)         { exit 97i32; },

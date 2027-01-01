@@ -17,6 +17,7 @@ use "./events.npk".*;
 use "./icons.npk".*;
 use "./catalog.npk".{Catalog, no_catalog, said_as};
 use "../../../npkrender-scene/src/assets/pictures.npk".{Pictures};
+use "../../../npkrender-scene/src/assets/shaders.npk".{Shaders};
 
 // --- What a box is
 pub fixed int64:CLICKS = 1i64;                  // can be pressed
@@ -101,6 +102,7 @@ pub struct:Drawn = {
     DrawnKind:kind; int64:node;
     BoxQ6:box; uint32:color; uint32:line; int64:radius;
     int64:text; int64:from; int64:to; uint32:mark;          // of `texts`, and the part that is chosen
+    int64:lines;                                // of a text only so many, or 0 for all
     int64:picture; int64:picture_kind;
 };
 #[derive(Copy)]
@@ -123,19 +125,33 @@ struct:Swipe = { int64:time; int64:dx; int64:dy; };
 pub struct:FrameFigures = { bool:by_gpu; int64:all_ns; int64:look_ns; int64:supply_ns; int64:draw_ns; int64:commands; int64:batches; int64:damage; };
 pub struct:Inspector = { int64:mode; FrameFigures:last; int64[128]:frames; int64:next; int64:count; int64:view_ns; int64:boxes; List<uint8>:under; };
 pub func:no_inspector = Inspector() never fails { pass Inspector{ mode: 0i64, last: FrameFigures{ by_gpu: false, all_ns: 0i64, look_ns: 0i64, supply_ns: 0i64, draw_ns: 0i64, commands: 0i64, batches: 0i64, damage: 0i64 }, frames: [], next: 0i64, count: 0i64, view_ns: 0i64, boxes: 0i64, under: raw list_init::<uint8>(1i64) }; };
+// Where a line of a text begins and where it is, for a screen reader: of the text of `node`, in the box of `of`. `at` counts from the beginning of the whole text, also where only a piece of it is told
+#[derive(Copy)]
+pub struct:SaidLine = { int64:node; int64:of; int64:at; BoxQ6:box; };
+// A shader of the program's as this window knows it: by the hash of its name; `ready`: the GPU can draw with it just now
+#[derive(Copy)]
+pub struct:KnownShader = { int64:name; int64:id; bool:ready; };
+// What a shader is to draw in this view: its parameters are a part of `words`, and its size is in pixels of the screen. Without an `id` it is a picture that the processor has made
+#[derive(Copy)]
+pub struct:ShownShader = { int64:id; int64:picture; int64:from; int64:to; int64:time_us; int64:width; int64:height; };
+// What the processor has drawn instead of the GPU: for a thing of this key, with what went into it
+#[derive(Copy)]
+pub struct:ShadedPicture = { int64:key; int64:hash; int64:picture; int64:width; int64:height; int64:used; };
 pub struct:Ui = {
     UiTools:tools;
     Theme:theme;
     int64:scale_120; int64:width; int64:height;             // of the window, in 1/64 of a logical pixel
     int64:now;                                  // in ns
     int64:window; int64:states; bool:stays;     // which one of the program's windows; the WINDOW_ bits; whether it stays although somebody wants it closed
+    bool:keys_up;                               // somebody wants to know when keys come up
     Inspector:inspector;
     Catalog:own_words; Catalog:stock_words;     // those of the program, and those of this library
     int64:desk;                                 // what the desktop can do besides: the DESK_ bits
     List<uint8>:handle;                         // what other programs know it by, for a portal that puts a dialog in front of it
     // What is shown
     LayoutTree:tree; List<UiNode>:nodes; List<uint8>:words; List<Drawn>:drawn; List<Content>:contents; List<UiLayer>:layers;
-    List<Opened>:open;
+    List<Opened>:open; List<SaidLine>:said_lines;
+    List<KnownShader>:known_shaders; List<ShownShader>:shown_shaders; List<ShadedPicture>:shaded;
     int64:given_key;
     // What is remembered
     int64:view;                                 // how many times the window was described
@@ -145,6 +161,7 @@ pub struct:Ui = {
     UiEvent:event; List<uint8>:event_text;
     int64:pointer_x; int64:pointer_y; bool:pointer_in;
     List<int64>:under;                          // keys of what is under the pointer, from the front to the back
+    bool:title_held;                            // the button went down on the title bar, and hasn't moved yet: then the window does, but a click or two do something else
     int64:pressed; int64:press_button; int64:press_x; int64:press_y; int64:press_time; int64:presses; int64:press_mods;
     int64:went_down; int64:clicked; int64:clicked_button;
     bool:key_there;                             // a key was pressed, and nobody has taken it yet
@@ -154,6 +171,7 @@ pub struct:Ui = {
     int64:shut;                                 // the layer that somebody has pressed outside of, or left by Escape: its key
     int64:bar; bool:bar_across; int64:bar_from;             // a scroll bar that is being moved: of which memo
     bool:again;                                 // something was used: what was described before that may be different now
+    bool:last_try;                              // there won't be another view for that, whatever happens in this one
     // What is to come
     Finger:finger; List<Swipe>:swipes; int64:swiped_x; int64:swiped_y;         // the finger on the screen; how a touchpad or a finger has moved something lately, and the keys of what was moved
     AccessAsk:later;                            // what an entry of a field's menu has asked for: the next view does it
@@ -189,26 +207,28 @@ pub enum:ContentKind = { Text; Fixed; };
 #[derive(Copy)]
 pub struct:Content = { ContentKind:kind; int64:text; int64:width; int64:height; };
 
-// What the windows of a program share: how text is shaped and drawn, and its icons. These are addresses, as numbers: whoever makes a Ui keeps the three where they are as long as it lives. The borrow checker knows nothing of it, for it would let
+// What the windows of a program share: how text is shaped and drawn, its icons, pictures and shaders. These are addresses, as numbers: whoever makes a Ui keeps them where they are as long as it lives. The borrow checker knows nothing of it, for it would let
 // nobody use them in between
 #[derive(Copy)]
-pub struct:UiTools = { int64:engine; int64:session; int64:icons; int64:pictures; };
+pub struct:UiTools = { int64:engine; int64:session; int64:icons; int64:pictures; int64:shaders; };
 struct:HeldEngine = { wild TextEngine->:at; };
 struct:HeldSession = { wild ShapeSession->:at; };
 struct:HeldIcons = { wild Icons->:at; };
 struct:HeldPictures = { wild Pictures->:at; };
+struct:HeldShaders = { wild Shaders->:at; };
 pub func:number_of_engine = int64(TextEngine->:e) never fails { HeldEngine:h = HeldEngine{ at: e =>! wild TextEngine-> }; pass <-((@h) =>! wild int64->); };
 pub func:number_of_session = int64(ShapeSession->:s) never fails { HeldSession:h = HeldSession{ at: s =>! wild ShapeSession-> }; pass <-((@h) =>! wild int64->); };
 pub func:number_of_icons = int64(Icons->:k) never fails { HeldIcons:h = HeldIcons{ at: k =>! wild Icons-> }; pass <-((@h) =>! wild int64->); };
 pub func:number_of_pictures = int64(Pictures->:k) never fails { HeldPictures:h = HeldPictures{ at: k =>! wild Pictures-> }; pass <-((@h) =>! wild int64->); };
+pub func:number_of_shaders = int64(Shaders->:k) never fails { HeldShaders:h = HeldShaders{ at: k =>! wild Shaders-> }; pass <-((@h) =>! wild int64->); };
 pub func:new_ui = Ui(UiTools:tools, Theme:theme) never fails {
     pass Ui{ tools: tools, theme: theme, scale_120: 120i64, width: 51200i64, height: 38400i64, now: 0i64,
         tree: raw layout_tree(), nodes: raw list_init::<UiNode>(64i64), words: raw list_init::<uint8>(256i64), drawn: raw list_init::<Drawn>(16i64), contents: raw list_init::<Content>(32i64), layers: raw list_init::<UiLayer>(4i64),
-        open: raw list_init::<Opened>(16i64), given_key: 0i64, view: 0i64, memos: raw list_init::<Memo>(64i64), memo_index: raw hash_index(), texts: raw list_init::<KeptText>(32i64), text_index: raw hash_index(), free_texts: raw list_init::<int64>(16i64), body_style: 0i64,
+        open: raw list_init::<Opened>(16i64), said_lines: raw list_init::<SaidLine>(1i64), known_shaders: raw list_init::<KnownShader>(1i64), shown_shaders: raw list_init::<ShownShader>(1i64), shaded: raw list_init::<ShadedPicture>(1i64), given_key: 0i64, view: 0i64, memos: raw list_init::<Memo>(64i64), memo_index: raw hash_index(), texts: raw list_init::<KeptText>(32i64), text_index: raw hash_index(), free_texts: raw list_init::<int64>(16i64), body_style: 0i64,
         event: raw ui_event(UiEventKind.None), event_text: raw list_init::<uint8>(16i64), pointer_x: 0i64, pointer_y: 0i64, pointer_in: false, under: raw list_init::<int64>(16i64), pressed: 0i64, press_button: 0i64, press_x: 0i64, press_y: 0i64, press_time: -1000000000000i64,
-        presses: 0i64, press_mods: 0i64, went_down: 0i64, clicked: 0i64, clicked_button: 0i64, key_there: false, chord: KeyChord{ key: 0i64, mods: 0i64 }, next_chord: KeyChord{ key: 0i64, mods: 0i64 }, chord_time: 0i64, focus: 0i64, ring: false, active: true,
-        drag: 0i64, drag_kind: 0i64, dragged: raw list_init::<uint8>(16i64), dropped: false, drag_outside: false, shut: 0i64, bar: -1i64, bar_across: false, bar_from: 0i64, again: false, wake_at: -1i64, caret_since: -1i64, pointer: Pointer.Arrow,
-        wishes: raw list_init::<UiWish>(4i64), wish_bytes: raw list_init::<uint8>(64i64), caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, typing: false, window: 0i64, states: 0i64, stays: false, inspector: raw no_inspector(), own_words: raw no_catalog(), stock_words: raw no_catalog(), desk: 0i64, handle: raw list_init::<uint8>(16i64), around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, secret: false, many_lines: false, finger: Finger{ way: FingerWay.None, id: 0i64, x: 0i64, y: 0i64, last_x: 0i64, last_y: 0i64, began: 0i64 }, swipes: raw list_init::<Swipe>(32i64), swiped_x: 0i64, swiped_y: 0i64, later: AccessAsk{ key: 0i64, deed: AccessDeed.None, number: 0i64, other: 0i64 }, asked: AccessAsk{ key: 0i64, deed: AccessDeed.None, number: 0i64, other: 0i64 }, asked_text: raw list_init::<uint8>(16i64), round: 0i64, can_pop: false, pops: raw list_init::<UiPop>(2i64), focus_before: 0i64, hover_since: 0i64, steps: 0i64, menus: 1i64, menu_step: 0i64, focus_layers: raw list_init::<int64>(4i64), notes: raw list_init::<UiNote>(2i64), histories: raw list_init::<EditHistory>(4i64), shown: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), preedit_from: -1i64, preedit_to: -1i64, stripes: false };
+        title_held: false, presses: 0i64, press_mods: 0i64, went_down: 0i64, clicked: 0i64, clicked_button: 0i64, key_there: false, chord: KeyChord{ key: 0i64, mods: 0i64 }, next_chord: KeyChord{ key: 0i64, mods: 0i64 }, chord_time: 0i64, focus: 0i64, ring: false, active: true,
+        drag: 0i64, drag_kind: 0i64, dragged: raw list_init::<uint8>(16i64), dropped: false, drag_outside: false, shut: 0i64, bar: -1i64, bar_across: false, bar_from: 0i64, again: false, last_try: false, wake_at: -1i64, caret_since: -1i64, pointer: Pointer.Arrow,
+        wishes: raw list_init::<UiWish>(4i64), wish_bytes: raw list_init::<uint8>(64i64), caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, typing: false, window: 0i64, states: 0i64, stays: false, keys_up: false, inspector: raw no_inspector(), own_words: raw no_catalog(), stock_words: raw no_catalog(), desk: 0i64, handle: raw list_init::<uint8>(16i64), around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, secret: false, many_lines: false, finger: Finger{ way: FingerWay.None, id: 0i64, x: 0i64, y: 0i64, last_x: 0i64, last_y: 0i64, began: 0i64 }, swipes: raw list_init::<Swipe>(32i64), swiped_x: 0i64, swiped_y: 0i64, later: AccessAsk{ key: 0i64, deed: AccessDeed.None, number: 0i64, other: 0i64 }, asked: AccessAsk{ key: 0i64, deed: AccessDeed.None, number: 0i64, other: 0i64 }, asked_text: raw list_init::<uint8>(16i64), round: 0i64, can_pop: false, pops: raw list_init::<UiPop>(2i64), focus_before: 0i64, hover_since: 0i64, steps: 0i64, menus: 1i64, menu_step: 0i64, focus_layers: raw list_init::<int64>(4i64), notes: raw list_init::<UiNote>(2i64), histories: raw list_init::<EditHistory>(4i64), shown: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), preedit_from: -1i64, preedit_to: -1i64, stripes: false };
 };
 // The same for a window of a list: what its program remembers is no address of the list, which the borrow checker can't see. Used at once, and never kept
 struct:HeldUi = { wild Ui->:at; };
@@ -216,6 +236,7 @@ pub func:apart = Ui->(Ui->:ui) never fails { HeldUi:h = HeldUi{ at: ui =>! wild 
 pub func:engine_of = TextEngine->(Ui->:ui) never fails { pass ((#wild_ptr<TextEngine>(ui.tools.engine)) =>! TextEngine->); };
 pub func:icons_of = Icons->(Ui->:ui) never fails { pass ((#wild_ptr<Icons>(ui.tools.icons)) =>! Icons->); };
 pub func:pictures_of = Pictures->(Ui->:ui) never fails { pass ((#wild_ptr<Pictures>(ui.tools.pictures)) =>! Pictures->); };
+pub func:shaders_of = Shaders->(Ui->:ui) never fails { pass ((#wild_ptr<Shaders>(ui.tools.shaders)) =>! Shaders->); };
 pub func:session_of = ShapeSession->(Ui->:ui) never fails { pass ((#wild_ptr<ShapeSession>(ui.tools.session)) =>! ShapeSession->); };
 func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
 func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
@@ -245,8 +266,13 @@ pub func:memo_of = int64(Ui->:ui, int64:key) never fails {
 func:tidy = NIL(Ui->:ui) never fails {
     int64:least = ui.view - 600i64;
     List<Memo>:kept = raw list_init::<Memo>(ui.memos.count / 2i64 + 1i64);
+    List<int64>:now_at = raw list_init::<int64>(ui.memos.count + 1i64);
     int64:i = 0i64;
-    while (i < ui.memos.count) decreases (ui.memos.count - i) { if (ui.memos[i].used >= least) { drop list_push(@kept, ui.memos[i]); } i = i + 1i64; }
+    while (i < ui.memos.count) decreases (ui.memos.count - i) { bool:stays = ui.memos[i].used >= least; drop list_push(@now_at, is (stays) : kept.count : -1i64); if (stays) { drop list_push(@kept, ui.memos[i]); } i = i + 1i64; }
+    // Until the next view the boxes of this one are drawn, and somebody may turn a wheel over them or hold a bar
+    i = 0i64;
+    while (i < ui.nodes.count) decreases (ui.nodes.count - i) { int64:m = ui.nodes[i].memo; if (m >= 0i64) { ui.nodes[i].memo = now_at[m]; } i = i + 1i64; }
+    if (ui.bar >= 0i64) { ui.bar = now_at[ui.bar]; }
     drop list_clear(@ui.memos);
     drop forget_all(@ui.memo_index);
     i = 0i64;
@@ -299,6 +325,8 @@ pub func:glide = int64(Ui->:ui, int64:key, int64:which, int64:to, MotionKind:kin
     if (!n.done) { ui.wake_at = ui.now; }
     pass n.value;
 };
+// For who wants to know when keys come up again, in each view: the next one finds the event of such a key. Without this nothing is described for them
+pub func:hear_keys_up = NIL(Ui->:ui) never fails { ui.keys_up = true; pass NIL; };
 pub func:wake_by = NIL(Ui->:ui, int64:at) never fails { if ((ui.wake_at < 0i64) || (at < ui.wake_at)) { ui.wake_at = at; } pass NIL; };
 
 // --- Describing a window
@@ -385,21 +413,34 @@ pub func:value_node = NIL(Ui->:ui, int64:n, fixed uint8[]:value) never fails { u
 // The text of a field, of which a long one gives only what is round the caret: a piece that stays the same while the caret moves a little. `text` begins at the byte `first` of all `count`, where value_first says; the node's `number` is the caret in the piece, `least` the other end of
 // what is chosen, and `most` where the piece begins
 fixed int64:VALUE_BLOCK = 8192i64;
-pub fixed int64:VALUE_PIECE = 24576i64;
-pub func:value_first = int64(int64:count, int64:at) pure never fails { pass (is ((count <= VALUE_PIECE) || (at < 2i64 * VALUE_BLOCK)) : 0i64 : ((at / VALUE_BLOCK) - 1i64) * VALUE_BLOCK); };
+fixed int64:SHORT_BLOCK = 2048i64;              // while nobody listens: every view copies the piece
+func:value_block = int64(Ui->:ui) never fails { pass is (raw lines_are_told(ui)) : VALUE_BLOCK : SHORT_BLOCK; };
+// From where to where, for a text of `count` bytes with the caret at `at`
+pub func:value_first = int64(Ui->:ui, int64:count, int64:at) never fails { int64:b = raw value_block(ui); pass (is ((count <= 3i64 * b) || (at < 2i64 * b)) : 0i64 : ((at / b) - 1i64) * b); };
+pub func:value_last = int64(Ui->:ui, int64:count, int64:at) never fails { pass (raw between((raw value_first(ui, count, at)) + (3i64 * (raw value_block(ui))), 0i64, count)); };
 func:between = int64(int64:v, int64:low, int64:high) pure never fails { pass (is (v < low) : low : (is (v > high) : high : v)); };
-pub func:value_text = NIL(Ui->:ui, int64:n, fixed uint8[]:text, int64:first, int64:count, int64:at, int64:anchor) never fails {
+pub func:value_text = NIL(Ui->:ui, int64:n, fixed uint8[]:text, int64:first, int64:count, int64:at, int64:anchor) never fails { drop value_node(ui, n, text); drop value_is_text(ui, n, first, count, at, anchor); pass NIL; };
+// The same for who has put the piece into `words` himself: value_from and value_to of the node say where
+pub func:value_is_text = NIL(Ui->:ui, int64:n, int64:first, int64:count, int64:at, int64:anchor) never fails {
     // Whole characters
-    int64:from = 0i64;
-    int64:to = text.len;
-    if (first > 0i64) { while (from < to) decreases (to - from) { if ((text[from] & 192u8) != 128u8) { break; } from = from + 1i64; } }
-    if (first + text.len < count) { int64:back = 4i64; while ((back > 0i64) && (to > from)) decreases back { back = back - 1i64; to = to - 1i64; if ((text[to] & 192u8) != 128u8) { break; } } }
-    drop value_node(ui, n, text[from...to]);
-    ui.nodes[n].most = first + from;
-    ui.nodes[n].number = raw between(at - first - from, 0i64, to - from);
-    ui.nodes[n].least = raw between(anchor - first - from, 0i64, to - from);
+    int64:start = ui.nodes[n].value_from;
+    int64:from = start;
+    int64:to = ui.nodes[n].value_to;
+    if (first + (to - from) < count) { int64:back = 4i64; while ((back > 0i64) && (to > from)) decreases back { back = back - 1i64; to = to - 1i64; if ((ui.words[to] & 192u8) != 128u8) { break; } } }
+    if (first > 0i64) { while (from < to) decreases (to - from) { if ((ui.words[from] & 192u8) != 128u8) { break; } from = from + 1i64; } }
+    ui.nodes[n].value_from = from;
+    ui.nodes[n].value_to = to;
+    int64:begins = first + (from - start);
+    ui.nodes[n].most = begins;
+    ui.nodes[n].number = raw between(at - begins, 0i64, to - from);
+    ui.nodes[n].least = raw between(anchor - begins, 0i64, to - from);
     pass NIL;
 };
+// Whether anybody will hear what this view says: when there is another one right after it, only that one counts
+pub func:is_told = bool(Ui->:ui) never fails { pass ui.last_try || !ui.again; };
+// Lines are only noted while somebody wants to hear of them
+pub func:lines_are_told = bool(Ui->:ui) never fails { pass (ui.desk & DESK_READER) != 0i64; };
+pub func:say_line = NIL(Ui->:ui, int64:n, int64:of, int64:at, BoxQ6:box) never fails { drop list_push(@ui.said_lines, SaidLine{ node: n, of: of, at: at, box: box }); pass NIL; };
 
 #[derive(Copy)]
 pub struct:TextLook = {
@@ -511,11 +552,13 @@ func:is_for_text = bool(Ui->:ui, UiEvent->:e) never fails {
 // "Ctrl+S", or "Ctrl+K Ctrl+S": wherever the focus is, unless somebody types there and the keys are for that
 pub func:shortcut = bool(Ui->:ui, string:keys) never fails {
     if (!ui.key_there) { pass false; }
-    KeyChords:c = raw key_chords(string_bytes(keys));
     UiEvent:e = ui.event;
+    // This comes first: a program has many shortcuts, and most keys are letters
+    if ((ui.chord.key == 0i64) && (raw is_for_text(ui, @e))) { pass false; }
+    KeyChords:c = raw key_chords(string_bytes(keys));
     if (!c.ok) { pass false; }
     if (ui.chord.key == 0i64) {
-        if (!(raw is_chord(@e, c.first)) || (raw is_for_text(ui, @e))) { pass false; }
+        if (!(raw is_chord(@e, c.first))) { pass false; }
         ui.again = true;
         if (c.second.key != 0i64) { ui.next_chord = c.first; pass false; }
         ui.key_there = false;
@@ -636,6 +679,16 @@ pub func:scroll_to = NIL(Ui->:ui, int64:key, bool:across, int64:to, int64:time_n
     if (across) { ui.memos[i].scroll_x = next; } else { ui.memos[i].scroll_y = next; }
     pass NIL;
 };
+// What is in a box has become longer above what is seen, by so much: that stays where it is, also while it still glides. `inner` is how long all of it is now, which the box only knows after it was laid out
+pub func:scroll_along = NIL(Ui->:ui, int64:key, int64:by, int64:inner) never fails {
+    int64:i = raw memo_of(ui, key);
+    Motion:m = ui.memos[i].scroll_y;
+    m.from = raw higher(m.from + by, 0i64);
+    m.to = raw higher(m.to + by, 0i64);
+    ui.memos[i].scroll_y = m;
+    ui.memos[i].inner_h = raw higher(inner, ui.memos[i].inner_h);
+    pass NIL;
+};
 // So that a part of what is in it can be seen: from `from` to `to`, measured from its beginning
 pub func:scroll_into_view = NIL(Ui->:ui, int64:key, bool:across, int64:from, int64:to, int64:margin) never fails {
     Placed:p = raw place_of(ui, key);
@@ -748,6 +801,7 @@ func:top_layer = int64(Ui->:ui) never fails {
 };
 func:take_press = NIL(Ui->:ui, UiEvent->:e) never fails {
     bool:near = (raw near_to(e.x, ui.press_x)) && (raw near_to(e.y, ui.press_y));
+    ui.title_held = false;
     ui.presses = is (near && (e.time_ns - ui.press_time < 450000000i64) && (ui.press_button == e.button)) : ui.presses + 1i64 : 1i64;
     ui.press_time = e.time_ns;
     ui.press_x = e.x;
@@ -803,7 +857,8 @@ func:take_press = NIL(Ui->:ui, UiEvent->:e) never fails {
     ui.ring = false;
     if ((n < 0i64) && (e.button == BUTTON_LEFT)) {
         int64:t = raw first_under(ui, TITLE_BAR);
-        if (t >= 0i64) { drop wish(ui, is (ui.presses == 2i64) : WishKind.Maximize : WishKind.Move, ui.words[0i64...0i64], 0i64); }
+        if ((t >= 0i64) && (ui.presses == 2i64)) { drop wish(ui, WishKind.Maximize, ui.words[0i64...0i64], 0i64); }
+        ui.title_held = (t >= 0i64) && (ui.presses != 2i64);
     }
     pass NIL;
 };
@@ -888,6 +943,7 @@ pub func:feed = bool(Ui->:ui, UiEvents->:q, UiEvent:e) never fails {
         (UiEventKind.PointerLeave) { ui.pointer_in = false; drop list_clear(@ui.under); },
         (UiEventKind.ButtonDown) { ui.hover_since = e.time_ns + 86400000000000i64; drop take_press(ui, @e); },
         (UiEventKind.ButtonUp) {
+            ui.title_held = false;
             if (ui.bar >= 0i64) { ui.bar = -1i64; }
             else if (ui.press_button == e.button) {
                 if (ui.drag != 0i64) { ui.dropped = true; }
@@ -916,6 +972,7 @@ pub func:feed = bool(Ui->:ui, UiEvents->:q, UiEvent:e) never fails {
             }
         },
         (UiEventKind.PointerMove) {
+            if (ui.title_held && !((raw near_to(e.x, ui.press_x)) && (raw near_to(e.y, ui.press_y)))) { ui.title_held = false; drop wish(ui, WishKind.Move, ui.words[0i64...0i64], 0i64); }
             if (ui.bar >= 0i64) {
                 int64:n = raw node_of_key(ui, ui.memos[ui.bar].key);
                 if (n >= 0i64) {
@@ -930,7 +987,7 @@ pub func:feed = bool(Ui->:ui, UiEvents->:q, UiEvent:e) never fails {
         (UiEventKind.Preedit) { drop list_clear(@ui.preedit); drop add_all(@ui.preedit, ui.event_text[0i64...ui.event_text.count]); ui.preedit_from = e.from; ui.preedit_to = e.to; },
         (UiEventKind.Text) { drop list_clear(@ui.preedit); },
         (UiEventKind.FocusIn) { ui.active = true; },
-        (UiEventKind.FocusOut) { ui.active = false; drop list_clear(@ui.preedit); ui.pressed = 0i64; ui.bar = -1i64; ui.drag = 0i64; },
+        (UiEventKind.FocusOut) { ui.active = false; drop list_clear(@ui.preedit); ui.pressed = 0i64; ui.bar = -1i64; ui.drag = 0i64; ui.title_held = false; },
         (*) { }
     }
     pass true;
@@ -942,6 +999,8 @@ pub func:begin_view = NIL(Ui->:ui) never fails {
     drop clear_tree(@ui.tree);
     drop list_clear(@ui.nodes);
     drop list_clear(@ui.words);
+    drop list_clear(@ui.said_lines);
+    drop list_clear(@ui.shown_shaders);
     drop list_clear(@ui.drawn);
     drop list_clear(@ui.contents);
     drop list_clear(@ui.layers);
@@ -952,6 +1011,7 @@ pub func:begin_view = NIL(Ui->:ui) never fails {
     ui.caret_since = -1i64;
     ui.typing = false;
     ui.stays = false;
+    ui.keys_up = false;
     ui.pointer = Pointer.Arrow;
     Look:l = raw look(raw column_style(0i64));
     l.back = ui.theme.page;
@@ -1193,7 +1253,7 @@ pub func:access_do = bool(Ui->:ui, int64:key, AccessDeed:deed, int64:number, int
             if (((f & FOCUSES) != 0i64) && ((f & KEEPS_FOCUS) == 0i64)) { ui.focus = key; }
         },
         (AccessDeed.Open) { if (!can || ((ui.nodes[n].state & STATE_CAN_OPEN) == 0i64)) { pass false; } if (role != Role.TreeItem) { pass (raw access_do(ui, key, AccessDeed.Press, 0i64, 0i64, text)); } ui.asked = AccessAsk{ key: key, deed: deed, number: 0i64, other: 0i64 }; },
-        (AccessDeed.Focus) { if (!can || ((f & FOCUSES) == 0i64)) { pass false; } ui.focus = key; ui.ring = true; },
+        (AccessDeed.Focus) { if (!can || ((f & FOCUSES) == 0i64)) { pass false; } ui.focus = key; ui.ring = true; drop show_node(ui, n); },
         (AccessDeed.SetNumber) { if (!can) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: number, other: 0i64 }; },
         (AccessDeed.SetText, AccessDeed.Insert) { if (!writes || ((ui.nodes[n].state & STATE_READ_ONLY) != 0i64)) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: 0i64, other: 0i64 }; drop list_clear(@ui.asked_text); drop add_all(@ui.asked_text, text); },
         (AccessDeed.Cut, AccessDeed.Paste, AccessDeed.Undo, AccessDeed.Redo) { if (!writes || ((ui.nodes[n].state & STATE_READ_ONLY) != 0i64)) { pass false; } ui.asked = AccessAsk{ key: key, deed: deed, number: 0i64, other: 0i64 }; },

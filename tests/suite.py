@@ -126,11 +126,16 @@ class Program:
         assert at == len(out) and (many or len(answers) == len(cases)), f"{what}: {len(answers)} answers to {len(cases)} cases"
         return answers
 
-    def no_floats(self) -> None:
-        """No instruction of the program works with floating point."""
-        body = [line for line in self.ir.read_text().splitlines() if line.startswith("  ")]
-        found = [line for line in body if re.search(r"\b(half|bfloat|float|double|fp128|x86_fp80)\b", line)]
-        assert body and not found, found[:3]
+    def no_floats(self, but: str = "") -> None:
+        """No instruction of the program works with floating point, but for those in modules whose names `but` matches."""
+        body = where = 0
+        for line in self.ir.read_text().splitlines():
+            if line.startswith("define") and (m := re.search(r'@"?npk\.(\w+)\.', line)):
+                where = m[1]
+            if line.startswith("  "):
+                body += 1
+                assert not re.search(r"\b(half|bfloat|float|double|fp128|x86_fp80)\b", line) or re.fullmatch(but, where), f"{where}: {line}"
+        assert body
 
     def prove(self, *entries: str, traps: str | None = None, domains: str = "", models: tuple[str, ...] = ()) -> None:
         """Every check that NIKOS makes on what these functions reach is proven. Without names: nikos_proof_harness.

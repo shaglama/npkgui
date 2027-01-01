@@ -309,7 +309,7 @@ pub func:table_cell = NIL(Ui->:ui, int64:table, int64:column, fixed uint8[]:text
     x.look.role = Role.Cell;
     x.look.box.width = raw px(raw kept(ui, raw width_key(table, column), 0i64));
     x.look.box.margin = Sides{ left: 0i64, top: 0i64, right: -384i64, bottom: 0i64 };
-    x.look.box.padding = Sides{ left: 0i64, top: 0i64, right: 448i64, bottom: 0i64 };
+    x.look.box.padding = Sides{ left: 0i64, top: 0i64, right: 768i64, bottom: 0i64 };      // numbers that end here are apart from what begins in the next column
     x.look.box.shrink = 0i64;
     discard(raw put_text(ui, text, x));
     pass NIL;

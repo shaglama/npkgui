@@ -1,0 +1,39 @@
+mod:bus_files;
+
+// A hub of npkbus in a loop that waits for all of its files at once: for the desktop beside windows, and for the seat of a console.
+use "../../../npkbus/src/api/npkbus_facade.npk".{DesktopBusHub, hub_descriptor, HubDescriptor, HUB_DESCRIPTORS, hub_dispatch_ready, hub_next_deadline_ns, hub_on_tick, NEVER_NS};
+use "../system/os_files.npk".{answer_of};
+use "./host_types.npk".{WaitFile};
+
+// Which of the two a file is ready for
+func:ready_for = int64(int64:file, int64:wanted) never fails {
+    buffer:p = buffer_new(8i64);
+    int64:k = 0i64;
+    while (k < 4i64) decreases (4i64 - k) { p[k] = ((file >> (8i64 * k)) & 255i64) =>! uint8; k = k + 1i64; }
+    p[4i64] = (wanted & 255i64) =>! uint8;
+    p[5i64] = 0u8;
+    p[6i64] = 0u8;
+    p[7i64] = 0u8;
+    if ((raw answer_of(sys(7i64, p[0i64...8i64].ptr, 1i64, 0i64))) <= 0i64) { pass 0i64; }
+    int64:got = p[6i64] => int64;
+    // An end or a fault is found by reading
+    pass got | (is ((got & 24i64) != 0i64) : 1i64 : 0i64);
+};
+pub func:bus_files = NIL(DesktopBusHub->:h, List<WaitFile>->:out) never fails {
+    int64:i = 0i64;
+    while (i < HUB_DESCRIPTORS) decreases (HUB_DESCRIPTORS - i) { HubDescriptor:d = raw hub_descriptor(h, i); if (d.file >= 0i32) { drop list_push(out, WaitFile{ file: d.file => int64, reads: (d.events & 1i32) != 0i32, writes: (d.events & 4i32) != 0i32 }); } i = i + 1i64; }
+    pass NIL;
+};
+// When something is due there without any file, or -1
+pub func:bus_moment = int64(DesktopBusHub->:h) never fails { int64:t = raw hub_next_deadline_ns(h); pass is (t >= NEVER_NS) : -1i64 : t; };
+// What its files are ready for, and what is due. What has come of it is in hub_poll_events
+pub func:bus_goes_on = NIL(DesktopBusHub->:h, int64:now) never fails {
+    int64:i = 0i64;
+    while (i < HUB_DESCRIPTORS) decreases (HUB_DESCRIPTORS - i) {
+        HubDescriptor:d = raw hub_descriptor(h, i);
+        if (d.file >= 0i32) { int64:r = raw ready_for(d.file => int64, d.events => int64); if (r != 0i64) { drop hub_dispatch_ready(h, d.file, (r & 1i64) != 0i64, (r & 4i64) != 0i64, now); } }
+        i = i + 1i64;
+    }
+    if ((raw hub_next_deadline_ns(h)) <= now) { drop hub_on_tick(h, now); }
+    pass NIL;
+};

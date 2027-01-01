@@ -78,7 +78,7 @@ func:empty_host = WaylandHost(int32:socket) never fails {
         clock: OtherClock{ known: false, behind: 0i64 }, keyboard: raw keyboard(),
         offers: raw list_init::<WlOffer>(4i64), clip: 0i64, chosen: 0i64, dragged: 0i64, drag_window: -1i64, drag_serial: 0i64, drop_waits: false, own_clip: 0i64, own_chosen: 0i64, clip_picture: false, clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64),
         transfers: raw list_init::<Transfer>(2i64),
-        typing_window: -1i64, typing_on: false, typing: TypingState{ typing: false, secret: false, many_lines: false, caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, at: 0i64, anchor: 0i64 }, around: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), written: raw list_init::<uint8>(16i64),
+        typing_window: -1i64, typing_on: false, typing: TypingState{ typing: false, secret: false, many_lines: false, caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, on_screen: PixelBox{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, at: 0i64, anchor: 0i64 }, around: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), written: raw list_init::<uint8>(16i64),
         pre_from: -1i64, pre_to: -1i64, cut_before: 0i64, cut_after: 0i64,
         formats: raw list_init::<int64>(16i64), table: raw list_init::<int64>(16i64), device: 0i64, feedback: 0i64, fresh_formats: true,
         part: raw list_init::<uint8>(64i64), cursor_surface: 0i64, cursor_buffers: raw list_init::<int64>(1i64), cursor_scale: 0i64, own_token: "" };

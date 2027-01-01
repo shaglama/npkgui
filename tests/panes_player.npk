@@ -1,0 +1,140 @@
+mod:panes_player;
+
+// A window of eight panes, each with forty rows of text, without a screen: panes_player LETTERS, fifty frames for each letter. In each frame one row of one pane is another one. Prints for each: the pane, the nanoseconds of the view with its layout, those of the drawing, the box of pixels that were drawn, how often a box was
+// measured and how many boxes there are.
+use "./batch.npk".*;
+use "../src/app/program.npk".*;
+use "../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS, Scene, new_scene, end_scene, SurfaceId, SurfaceKind, surface_desc, open_surface, draw_scene, end_renderer, FrameResult};
+use "../src/fonts/fonts.npk".{FontPolicy};
+use "../src/text/paragraph.npk".{TextEngine, text_engine};
+use "../src/system/os_files.npk".{add_all};
+use "../src/ui/box_style.npk".*;
+use "../src/ui/controls.npk".*;
+use "../src/ui/icons.npk".*;
+use "../src/ui/theme.npk".*;
+use "../src/ui/ui.npk".*;
+use "../src/ui/ui_paint.npk".{paint_ui};
+use "../src/contracts/app_errors.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+fixed int64:PANES = 8i64;
+fixed int64:ROWS = 40i64;
+struct:Panes = { List<int64>:values; };
+impl:Panes:Program = {
+    func:view = NIL(Panes->:self, Ui->:ui) never fails {
+        int64:p = 0i64;
+        int64:line = 0i64;
+        while (line < 2i64) decreases (2i64 - line) {
+            drop fill_row(ui, 0i64);
+            int64:k = 0i64;
+            while (k < 4i64) decreases (4i64 - k) {
+                discard(raw scroll_area(ui, 2i64, 8i64));
+                    drop heading(ui, `Pane &{p}`, 2i64);
+                    int64:i = 0i64;
+                    while (i < ROWS) decreases (ROWS - i) {
+                        drop row(ui, 8i64);
+                            drop icon(ui, "file", 16i64, ui.theme.soft);
+                            drop short_label(ui, `Row &{i} holds &{self.values[(p * ROWS) + i]}`, ui.theme.text);
+                            drop spring(ui);
+                            drop hint(ui, "saved");
+                        drop close_box(ui);
+                        i = i + 1i64;
+                    }
+                drop close_box(ui);
+                p = p + 1i64;
+                k = k + 1i64;
+            }
+            drop close_box(ui);
+            line = line + 1i64;
+        }
+        pass NIL;
+    };
+};
+async func:play = NIL(int64:frames) {
+    SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
+    TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
+    Icons:icons = raw new_icons();
+    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures), shaders: raw number_of_shaders(@r.assets.shaders) }, raw dark_theme());
+    Scene:s = raw new_scene();
+    Panes:g = Panes{ values: raw list_init::<int64>(PANES * ROWS) };
+    int64:i = 0i64;
+    while (i < PANES * ROWS) decreases ((PANES * ROWS) - i) { drop list_push(@g.values, i); i = i + 1i64; }
+    ui.width = 1920i64 << 6i64;
+    ui.height = 1080i64 << 6i64;
+    ui.now = 1000000000i64;
+    SurfaceId:window = relay (await open_surface(@r, raw surface_desc(SurfaceKind.Memory, 1920i64, 1080i64)));
+    List<uint8>:o = raw list_init::<uint8>(65536i64);
+    i = 0i64;
+    while (i < frames) decreases (frames - i) {
+        // Rows that can be seen: the first eighteen of each
+        int64:pane = (i * 5i64) % PANES;
+        int64:at = (pane * ROWS) + ((i * 7i64) % 18i64);
+        g.values[at] = g.values[at] + 1000i64;
+        ui.now = ui.now + 16000000i64;
+        int64:began = mono_now();
+        discard(raw describe(@g, @ui));
+        int64:seen = mono_now();
+        drop paint_ui(@ui, @s, 1920i64, 1080i64);
+        discard(raw end_scene(@s));
+        FrameResult:f = relay (await draw_scene(@r, window, @s, ui.now));
+        int64:drawn = mono_now();
+        int64:x0 = 100000i64;
+        int64:y0 = 100000i64;
+        int64:x1 = 0i64;
+        int64:y1 = 0i64;
+        int64:k = 0i64;
+        while (k < r.damage.count) decreases (r.damage.count - k) {
+            if (r.damage[k].x0 < x0) { x0 = r.damage[k].x0; }
+            if (r.damage[k].y0 < y0) { y0 = r.damage[k].y0; }
+            if (r.damage[k].x1 > x1) { x1 = r.damage[k].x1; }
+            if (r.damage[k].y1 > y1) { y1 = r.damage[k].y1; }
+            k = k + 1i64;
+        }
+        string:l = `&{pane} &{seen - began} &{drawn - seen} &{x0} &{y0} &{x1} &{y1} &{ui.steps} &{ui.nodes.count}`;
+        drop add_all(@o, string_bytes(l));
+        drop list_push(@o, 10u8);
+        i = i + 1i64;
+    }
+    relay (await end_renderer(@r));
+    discard(raw write_full(STDOUT, o[0i64...o.count]));
+    pass NIL;
+};
+async func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    // Fifty for each letter
+    Result<NIL>:r = await play(argv[1i64].len * 50i64);
+    exit (is (r.is_error) : 2i32 : 0i32);
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 104i32; },
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

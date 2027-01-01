@@ -8,12 +8,12 @@ pub fixed int64:LONG_PRESS = 500000000i64;
 fixed int64:STILL = 576i64;                     // nobody holds a finger quieter than this: nine pixels
 func:as_pointer = UiEvent(UiEventKind:kind, int64:x, int64:y, int64:button, int64:time) pure never fails { UiEvent:e = raw ui_event(kind); e.x = x; e.y = y; e.button = button; e.time_ns = time; pass e; };
 func:put = NIL(UiEvents->:q, UiEventKind:kind, int64:x, int64:y, int64:button, int64:time) never fails { List<uint8>:none = raw list_init::<uint8>(1i64); drop put_event(q, raw as_pointer(kind, x, y, button, time), none[0i64...0i64]); pass NIL; };
-// Something that is there to be pulled. Text is, too, with a pointer, but a finger on it scrolls
+// Something that is there to be pulled, a window by its title bar too. Text is, with a pointer, but a finger on it scrolls
 func:can_be_dragged = bool(Ui->:ui) never fails {
     int64:i = 0i64;
     while (i < ui.under.count) decreases (ui.under.count - i) {
         int64:n = raw node_of_key(ui, ui.under[i]);
-        if (n >= 0i64) { int64:f = ui.nodes[n].flags; if (((f & DRAGS) != 0i64) && ((f & (TAKES_TEXT | SCROLLS)) == 0i64)) { pass true; } if ((f & SCROLLS) != 0i64) { pass false; } }
+        if (n >= 0i64) { int64:f = ui.nodes[n].flags; if ((((f & DRAGS) != 0i64) && ((f & (TAKES_TEXT | SCROLLS)) == 0i64)) || ((f & TITLE_BAR) != 0i64)) { pass true; } if ((f & SCROLLS) != 0i64) { pass false; } }
         i = i + 1i64;
     }
     pass false;

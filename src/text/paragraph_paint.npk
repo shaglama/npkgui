@@ -18,8 +18,9 @@ pub struct:TextPaint = {
     int64:chosen_from; int64:chosen_to;         // bytes that are chosen; the same for none
     uint32:chosen_back; uint32:chosen_color;    // what is behind these, and their colour; 0 for that of the text
     uint32:color;                               // for everything, instead of what its styles say: a text that can't be used is grey. 0 for no other
+    int64:lines;                                // only the first ones, or 0 for all
 };
-pub func:text_paint = TextPaint() never fails { pass TextPaint{ stripes: false, chosen_from: 0i64, chosen_to: 0i64, chosen_back: 0u32, chosen_color: 0u32, color: 0u32 }; };
+pub func:text_paint = TextPaint() never fails { pass TextPaint{ stripes: false, chosen_from: 0i64, chosen_to: 0i64, chosen_back: 0u32, chosen_color: 0u32, color: 0u32, lines: 0i64 }; };
 
 // Which lines are seen between two heights, in 1/64 of a logical pixel from the top of the paragraph: from `first` to before `last`
 #[derive(Copy)]
@@ -41,7 +42,7 @@ pub func:paint_lines = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, Scen
     while (i < to) decreases (to - i) { drop paint_line(e, s, p, g, at, i, how); i = i + 1i64; }
     pass NIL;
 };
-pub func:paint_paragraph = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, Scene->:g, PointQ6:at, TextPaint:how) never fails { drop paint_lines(e, s, p, g, at, 0i64, p.lines.count, how); pass NIL; };
+pub func:paint_paragraph = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, Scene->:g, PointQ6:at, TextPaint:how) never fails { drop paint_lines(e, s, p, g, at, 0i64, is (how.lines > 0i64) : how.lines : p.lines.count, how); pass NIL; };
 
 // A box behind some text, as high as its line
 func:paint_boxes = NIL(TextEngine->:e, Paragraph->:p, Scene->:g, PointQ6:at, int64:line, int64:from, int64:to, uint32:color) never fails {
@@ -82,39 +83,106 @@ func:color_of = uint32(TextEngine->:e, Paragraph->:p, int64:at, TextPaint:how) n
     pass e.styles.rows[p.spans[raw span_of(p, at)].style].color;
 };
 
+// Where the glyphs are and which colours they have is found out once for all lines, and kept: most of what is painted was there before
+func:place_glyphs = NIL(TextEngine->:e, Paragraph->:p) never fails {
+    drop list_clear(@p.pieces);
+    drop list_clear(@p.placed);
+    List<PlacedGlyph>:places = raw list_init::<PlacedGlyph>(64i64);
+    int64:line = 0i64;
+    while (line < p.lines.count) decreases (p.lines.count - line) {
+        TextLine:l = p.lines[line];
+        int64:k = 0i64;
+        while (k < l.runs) decreases (l.runs - k) {
+            TextRun:r = p.runs[l.first_run + k];
+            k = k + 1i64;
+            if (r.kind != ItemKind.Text) { continue; }
+            drop list_clear(@places);
+            drop run_glyphs(e, p, @l, @r, @places);
+            // Colours change inside of a run, which was shaped as one
+            GlyphPiece:c = GlyphPiece{ line: line, font: r.font, size: r.size, style: -1i64, x: l.x + (raw to_q6(r.x)), from: p.placed.count, to: p.placed.count };
+            int64:least = 1i64;                         // the bytes that have the style of the last glyph: none yet
+            int64:most = 0i64;
+            int64:i = 0i64;
+            while (i < places.count) decreases (places.count - i) {
+                PlacedGlyph:q = places[i];
+                if ((q.cluster < least) || (q.cluster >= most)) {
+                    int64:n = raw span_of(p, q.cluster);
+                    least = is (n == 0i64) : 0i64 : p.spans[n].from;
+                    most = is (n + 1i64 < p.spans.count) : p.spans[n + 1i64].from : 9223372036854775807i64;
+                    int64:style = p.spans[n].style;
+                    bool:same = c.style >= 0i64;
+                    if (same) { same = e.styles.rows[style].color == e.styles.rows[c.style].color; }
+                    if (!same) {
+                        c.to = p.placed.count;
+                        if (c.to > c.from) { drop list_push(@p.pieces, c); }
+                        c.from = c.to;
+                        c.style = style;
+                    }
+                }
+                drop list_push(@p.placed, RunGlyph{ glyph: q.glyph, x: raw to_q6(q.x), y: raw to_q6(q.y) });
+                i = i + 1i64;
+            }
+            c.to = p.placed.count;
+            if (c.to > c.from) { drop list_push(@p.pieces, c); }
+        }
+        line = line + 1i64;
+    }
+    p.painted = true;
+    pass NIL;
+};
+// The first piece that isn't on a line before this one
+func:first_piece = int64(Paragraph->:p, int64:line) never fails {
+    int64:low = 0i64;
+    int64:high = p.pieces.count;
+    while (low < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if (p.pieces[mid].line < line) { low = mid + 1i64; } else { high = mid; } }
+    pass low;
+};
 func:paint_line = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, Scene->:g, PointQ6:at, int64:line, TextPaint:how) never fails {
     TextLine:l = p.lines[line];
-    List<PlacedGlyph>:places = raw list_init::<PlacedGlyph>(64i64);
-    List<RunGlyph>:some = raw list_init::<RunGlyph>(64i64);
+    // What is chosen may have a colour of its own, which begins and ends anywhere
+    bool:as_kept = (how.chosen_color == 0u32) || (how.chosen_from >= how.chosen_to);
+    if (as_kept) {
+        if (!p.painted) { drop place_glyphs(e, p); }
+        int64:i = raw first_piece(p, line);
+        while (i < p.pieces.count) decreases (p.pieces.count - i) {
+            GlyphPiece:c = p.pieces[i];
+            if (c.line != line) { break; }
+            TextStyle:look = TextStyle{ color: is (how.color != 0u32) : how.color : e.styles.rows[c.style].color, stripes: how.stripes, bold: e.fonts.instances[c.font].bold, slanted: e.fonts.instances[c.font].slanted };
+            drop draw_glyphs(g, e.fonts.instances[c.font].font.i, c.size, PointQ6{ x: at.x + c.x, y: at.y + l.baseline }, p.placed[c.from...c.to], 2i64 * c.size, look);
+            i = i + 1i64;
+        }
+    }
     int64:k = 0i64;
     while (k < l.runs) decreases (l.runs - k) {
         TextRun:r = p.runs[l.first_run + k];
         PointQ6:o = PointQ6{ x: at.x + l.x + (raw to_q6(r.x)), y: at.y + l.baseline };
-        if (r.kind == ItemKind.Text) {
-            drop list_clear(@places);
-            drop run_glyphs(e, p, @l, @r, @places);
-            TextStyle:look = TextStyle{ color: 0u32, stripes: how.stripes, bold: e.fonts.instances[r.font].bold, slanted: e.fonts.instances[r.font].slanted };
-            // Colours change inside of a run, which was shaped as one
-            int64:i = 0i64;
-            while (i < places.count) decreases (places.count - i) {
-                uint32:color = raw color_of(e, p, places[i].cluster, how);
-                drop list_clear(@some);
-                int64:j = i;
-                while (j < places.count) decreases (places.count - j) {
-                    PlacedGlyph:q = places[j];
-                    if (j > i) { if ((raw color_of(e, p, q.cluster, how)) != color) { break; } }
-                    drop list_push(@some, RunGlyph{ glyph: q.glyph, x: raw to_q6(q.x), y: raw to_q6(q.y) });
-                    j = j + 1i64;
-                }
-                look.color = color;
-                drop draw_glyphs(g, e.fonts.instances[r.font].font.i, r.size, o, some[0i64...some.count], 2i64 * r.size, look);
-                i = j;
-            }
-        }
+        if ((r.kind == ItemKind.Text) && !as_kept) { drop paint_chosen(e, p, g, @l, @r, o, how); }
         else if (r.kind == ItemKind.Missing) { drop paint_missing(e, p, g, @l, @r, o, how); }
         k = k + 1i64;
     }
     drop paint_strokes(e, s, p, g, at, line, how);
+    pass NIL;
+};
+func:paint_chosen = NIL(TextEngine->:e, Paragraph->:p, Scene->:g, TextLine->:l, TextRun->:r, PointQ6:o, TextPaint:how) never fails {
+    List<PlacedGlyph>:places = raw list_init::<PlacedGlyph>(64i64);
+    List<RunGlyph>:some = raw list_init::<RunGlyph>(64i64);
+    drop run_glyphs(e, p, l, r, @places);
+    TextStyle:look = TextStyle{ color: 0u32, stripes: how.stripes, bold: e.fonts.instances[r.font].bold, slanted: e.fonts.instances[r.font].slanted };
+    int64:i = 0i64;
+    while (i < places.count) decreases (places.count - i) {
+        uint32:color = raw color_of(e, p, places[i].cluster, how);
+        drop list_clear(@some);
+        int64:j = i;
+        while (j < places.count) decreases (places.count - j) {
+            PlacedGlyph:q = places[j];
+            if (j > i) { if ((raw color_of(e, p, q.cluster, how)) != color) { break; } }
+            drop list_push(@some, RunGlyph{ glyph: q.glyph, x: raw to_q6(q.x), y: raw to_q6(q.y) });
+            j = j + 1i64;
+        }
+        look.color = color;
+        drop draw_glyphs(g, e.fonts.instances[r.font].font.i, r.size, o, some[0i64...some.count], 2i64 * r.size, look);
+        i = j;
+    }
     pass NIL;
 };
 

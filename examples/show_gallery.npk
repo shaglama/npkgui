@@ -1,0 +1,28 @@
+mod:show_gallery;
+
+// Every control of the toolkit on a few pages, in a window of its own. F12 shows what a frame costs, and then every box. Build it with `scripts/build.sh -o build examples/show_gallery.npk`.
+use "../src/api/npkgui_api.npk".*;
+use "../src/app/gallery.npk".{new_gallery, Gallery};
+
+async func:main = int32(cstring[]:_~argv) {
+    AppDesc:d = raw app_desc("npkgui gallery", "npkgui.gallery");
+    d.inspector = true;
+    Gallery:g = raw new_gallery();
+    Result<AppEnd>:e = await run_app(@g, @d);
+    if (e.is_error) { exit 1i32; }
+    if (string_bytes(e.value.trouble).len > 0i64) { drop tell_trouble("gallery", e.value.trouble); exit 2i32; }
+    exit 0i32;
+};
+// What nobody has expected ends the program. On the console the terminal has to be given back
+func:failsafe = int32(Error:e) {
+    drop restore_terminal();
+    pick (e) {
+        (EShdKernelSpan, CastRange) { exit 89i32; },
+        (OutOfBounds, IntOverflow, DivByZero, DivOverflow, ShiftRange, LimitViolated, DecreasesViolated, HeapOom, HeapBadRequest, StackExhausted, MachineFault, Unreachable, WildLeak, DriverLeak) { exit 90i32; },
+        (ShapeStaleHandle, ShapeBadRange, ShapeNoSlot, ShapeBadFont, ShapeTooLarge, BidiParaTooLong, BidiNoSlot, BidiStaleHandle, BidiBadRange) { exit 91i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 92i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 93i32; },
+        (EBusAddress, EBusAddressTooLong, EBusBadUse, EBusDisconnected, EBusNoBus, EBusPortalUnavailable, EBusSendQueueFull, EBusTooManyPending, EBusTooManyRules, EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 94i32; },
+        (*) { exit 99i32; }
+    }
+};

@@ -1,0 +1,204 @@
+mod:vectors_player;
+
+// Drawings without a window: vectors_player play DRIVER CASES and vectors_player themes FILE. Each case (batch.npk) is what to do, a width and a height in logical pixels, a scale in 120ths, and two numbers more; its bytes are an SVG file:
+//     0  load it and draw it: whether that went well, how large it wants to be, and how many nanoseconds the loading took    1  the same without the time, and the pixels
+//     2  which part of it is at a place, in 64ths of a logical pixel: its id    3  all icons of this library, 24 pixels large: the pixels. The fifth number is 1 for the light theme, and the sixth 1 for the GPU
+//     4  takes the bytes as a pack of icons: how many are in it, how many icons there are afterwards, and how long that took
+// With `themes` a window shows all icons, a drawing and some text, and its theme changes two hundred times: how long it took until there was another scene, in nanoseconds, and how many bytes of text were shaped for it.
+use "./batch.npk".*;
+use "../src/app/program.npk".*;
+use "../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS, Scene, new_scene, end_scene, SurfaceId, SurfaceKind, surface_desc, open_surface, close_surface, read_surface, draw_scene, end_renderer, FrameResult, RendererKind, use_gpu, gpu_setup, work_ahead};
+use "../../npksvg/src/api/npksvg_api.npk".{SvgPack, open_svg_pack, pack_name};
+use "../src/fonts/fonts.npk".{FontPolicy};
+use "../src/text/paragraph.npk".{TextEngine, text_engine};
+use "../src/system/os_files.npk".{add_all, same_text};
+use "../src/ui/box_style.npk".*;
+use "../src/ui/controls.npk".*;
+use "../src/ui/drawings.npk".*;
+use "../src/ui/events.npk".*;
+use "../src/ui/pictures.npk".{PictureSize};
+use "../src/ui/icon_pack.npk".{SVG_PACK};
+use "../src/ui/icons.npk".*;
+use "../src/ui/theme.npk".*;
+use "../src/ui/ui.npk".*;
+use "../src/ui/ui_paint.npk".{paint_ui};
+use "../src/contracts/app_errors.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+struct:Shown = { bool:icons; bool:words; DrawingId:d; int64:width; int64:height; DiagramUse:used; };
+impl:Shown:Program = {
+    func:view = NIL(Shown->:self, Ui->:ui) never fails {
+        if (self.icons) { drop all_icons(ui); }
+        if (self.words) { int64:i = 0i64; while (i < 12i64) decreases (12i64 - i) { drop label(ui, `Line &{i} of some text that is as long as such lines are`); i = i + 1i64; } }
+        if (self.d.id != NO_DRAWING.id) { self.used = raw diagram(ui, "A drawing", self.d, self.width, self.height); }
+        pass NIL;
+    };
+};
+func:all_icons = NIL(Ui->:ui) never fails {
+    SvgPack:p = raw open_svg_pack(SVG_PACK[0i64...SVG_PACK.len], false);
+    Look:l = raw look(raw column_style(8i64));
+    l.box.padding = raw all_sides(8i64);
+    discard(raw open_box(ui, l));
+    int64:i = 0i64;
+    while (i < p.count) decreases (p.count - i) {
+        if ((i % 13i64) == 0i64) { drop row(ui, 8i64); }
+        uint8[64]:name = [];
+        int64:len = raw pack_name(SVG_PACK[0i64...SVG_PACK.len], p, i, false, name[0i64...64i64]);
+        discard(raw put_icon(ui, name[0i64...len], 24i64, ui.theme.text));
+        i = i + 1i64;
+        if (((i % 13i64) == 0i64) || (i == p.count)) { drop close_box(ui); }
+    }
+    drop close_box(ui);
+    pass NIL;
+};
+fixed int64:BEGAN = 1000000000i64;
+func:size_ui = NIL(Ui->:ui, int64:width, int64:height, int64:scale) never fails { ui.width = width << 6i64; ui.height = height << 6i64; ui.scale_120 = scale; ui.now = ui.now + 16000000i64; pass NIL; };
+
+async func:play = NIL(string:driver, fixed uint8[]:file) {
+    bool:gpu = string_bytes(driver).len > 1i64;
+    SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
+    SceneRenderer:g = raw scene_renderer(RendererPolicy.OnlyGpu, DEFAULT_ASSET_LIMITS);
+    if (gpu) { drop use_gpu(@g, raw gpu_setup(driver)); int64:steps = 10000i64; while (steps > 0i64) decreases steps { steps = steps - 1i64; if (!(relay (await work_ahead(@g, mono_now())))) { break; } } }
+    TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
+    TextEngine:other = raw text_engine(FontPolicy.BundledOnly);
+    Icons:icons = raw new_icons();
+    Icons:others = raw new_icons();
+    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures), shaders: raw number_of_shaders(@r.assets.shaders) }, raw dark_theme());
+    Ui:by_gpu = raw new_ui(UiTools{ engine: raw number_of_engine(@other), session: raw number_of_session(@g.assets.fonts), icons: raw number_of_icons(@others), pictures: raw number_of_pictures(@g.assets.pictures), shaders: raw number_of_shaders(@g.assets.shaders) }, raw dark_theme());
+    int64:at = 0i64;
+    while (at < file.len) decreases (file.len - at) {
+        Case:c = raw case_at(file, at);
+        at = c.to;
+        if (c.n[5i64] == 1i64) { relay (await one_case(@by_gpu, @g, c, file)); } else { relay (await one_case(@ui, @r, c, file)); }
+    }
+    relay (await end_renderer(@r));
+    relay (await end_renderer(@g));
+    pass NIL;
+};
+async func:one_case = NIL(Ui->:ui, SceneRenderer->:r, Case:c, fixed uint8[]:file) {
+    int64:what = c.n[0i64];
+    drop size_ui(ui, c.n[1i64], c.n[2i64], c.n[3i64]);
+    if (what == 4i64) {
+        List<uint32>:words = raw list_init::<uint32>(1024i64);
+        int64:i = c.from;
+        while (i + 4i64 <= c.to) decreases (c.to - i) { drop list_push(@words, (file[i] => uint32) | ((file[i + 1i64] => uint32) << 8u32) | ((file[i + 2i64] => uint32) << 16u32) | ((file[i + 3i64] => uint32) << 24u32)); i = i + 4i64; }
+        int64:start = mono_now();
+        int64:n = raw add_icon_pack(raw icons_of(ui), words[0i64...words.count]);
+        drop answer(n, (raw icons_of(ui)).list.count, 0i64, mono_now() - start, string_bytes(""));
+        pass NIL;
+    }
+    ui.theme = is ((what != 2i64) && (c.n[4i64] == 1i64)) : raw light_theme() : raw dark_theme();
+    Shown:p = Shown{ icons: what == 3i64, words: false, d: NO_DRAWING, width: c.n[1i64], height: c.n[2i64], used: DiagramUse{ over: NO_PART, clicked: NO_PART } };
+    int64:began = mono_now();
+    if (what != 3i64) { p.d = raw load_drawing(ui, file[c.from...c.to]); }
+    int64:took = is (what == 0i64) : mono_now() - began : 0i64;
+    PictureSize:own = raw drawing_size(ui, p.d);
+    int64:good = is (p.icons || (p.d.id != NO_DRAWING.id)) : 1i64 : 0i64;
+    if (what == 2i64) {
+        ui.pointer_in = true;
+        discard(raw describe(@p, ui));
+        UiEvents:q = raw ui_events();
+        UiEvent:e = raw ui_event(UiEventKind.PointerMove);
+        e.x = c.n[4i64];
+        e.y = c.n[5i64];
+        e.time_ns = ui.now + 16000000i64;
+        drop put_event(@q, e, string_bytes(""));
+        drop take_events(@p, ui, @q);
+        string:n = raw part_name(ui, p.used.over);
+        drop forget_drawing(ui, p.d);
+        drop answer(good, own.width, own.height, took, string_bytes(n));
+        pass NIL;
+    }
+    discard(raw describe(@p, ui));
+    int64:w = ((c.n[1i64] * c.n[3i64]) + 119i64) / 120i64;
+    int64:h = ((c.n[2i64] * c.n[3i64]) + 119i64) / 120i64;
+    Scene:s = raw new_scene();
+    SurfaceId:window = relay (await open_surface(r, raw surface_desc(SurfaceKind.Memory, w, h)));
+    bool:by_gpu = (what == 3i64) && (c.n[5i64] == 1i64);
+    int64:tries = 200i64;
+    while (tries > 0i64) decreases tries {
+        tries = tries - 1i64;
+        drop paint_ui(ui, @s, w, h);
+        discard(raw end_scene(@s));
+        FrameResult:f = relay (await draw_scene(r, window, @s, ui.now));
+        if (!by_gpu || (f.drawn_by == RendererKind.Gpu)) { break; }
+        discard(relay (await work_ahead(r, mono_now())));
+    }
+    if (by_gpu && (tries == 0i64)) { good = 0i64; }
+    buffer:px = buffer_new(4i64 * w * h);
+    if (!(relay (await read_surface(r, window, px[0i64...px.len])))) { good = 0i64; }
+    relay (await close_surface(r, window));
+    drop forget_drawing(ui, p.d);
+    drop answer(good, own.width, own.height, took, px[0i64...(is (what == 0i64) : 0i64 : px.len)]);
+    pass NIL;
+};
+
+func:themes = NIL(fixed uint8[]:file) never fails {
+    SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
+    TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
+    Icons:icons = raw new_icons();
+    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures), shaders: raw number_of_shaders(@r.assets.shaders) }, raw dark_theme());
+    Scene:s = raw new_scene();
+    drop size_ui(@ui, 900i64, 900i64, 120i64);
+    Shown:p = Shown{ icons: true, words: true, d: raw load_drawing(@ui, file), width: 660i64, height: 0i64, used: DiagramUse{ over: NO_PART, clicked: NO_PART } };
+    discard(raw describe(@p, @ui));
+    drop paint_ui(@ui, @s, 900i64, 900i64);
+    discard(raw end_scene(@s));
+    List<uint8>:out = raw list_init::<uint8>(8192i64);
+    int64:i = 0i64;
+    while (i < 200i64) decreases (200i64 - i) {
+        int64:shaped = engine.shaped;
+        ui.now = ui.now + 16000000i64;
+        int64:began = mono_now();
+        ui.theme = is ((i % 2i64) == 0i64) : raw light_theme() : raw dark_theme();
+        discard(raw describe(@p, @ui));
+        drop paint_ui(@ui, @s, 900i64, 900i64);
+        discard(raw end_scene(@s));
+        string:l = `&{mono_now() - began} &{engine.shaped - shaped} &{icons.list.count}`;
+        drop add_all(@out, string_bytes(l));
+        drop list_push(@out, 10u8);
+        i = i + 1i64;
+    }
+    discard(raw write_full(STDOUT, out[0i64...out.count]));
+    pass NIL;
+};
+async func:main = int32(cstring[]:argv) {
+    if (argv.len < 3i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[argv.len - 1i64].ptr, argv[argv.len - 1i64].len));
+    if (argv.len == 3i64) { drop themes(file.bytes[0i64...file.bytes.len]); exit 0i32; }
+    Result<NIL>:r = await play(string_from_bytes(argv[2i64].ptr, argv[2i64].len), file.bytes[0i64...file.bytes.len]);
+    exit (is (r.is_error) : 2i32 : 0i32);
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 104i32; },
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

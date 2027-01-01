@@ -1,0 +1,410 @@
+mod:instruments;
+
+// What is best drawn by a shader: a colour picker, a ring that fills, a line of measurements, bars in place of what is still loading, and a canvas with a grid that pans and zooms. The shaders are those of npkshader's library, and src/ui/shaders has what
+// scripts/shaders.sh makes of them. They are the only things here that count with floating point, for that is what a GPU wants; no place, size or text depends on it.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6};
+use "../../../npkshader/src/rt/q16_rt.npk".{q16_atan2, q16_cos, q16_sin, q16_length2, q16_pow};
+use "./shaders/color_picker_spv.npk".{COLOR_PICKER_SPV};
+use "./shaders/color_picker_refl.npk".{ColorPickerParams, COLOR_PICKER_PARAMS_BYTES, color_picker_params_to_q16};
+use "./shaders/color_picker_cpu_fb.npk".{eval_color_picker_tile_q16};
+use "./shaders/gauge_spv.npk".{GAUGE_SPV};
+use "./shaders/gauge_refl.npk".{GaugeParams, GAUGE_PARAMS_BYTES, gauge_params_to_q16};
+use "./shaders/gauge_cpu_fb.npk".{eval_gauge_tile_q16};
+use "./shaders/sparkline_spv.npk".{SPARKLINE_SPV};
+use "./shaders/sparkline_refl.npk".{SparklineParams, SPARKLINE_PARAMS_BYTES, sparkline_params_to_q16};
+use "./shaders/sparkline_cpu_fb.npk".{eval_sparkline_tile_q16};
+use "./shaders/shimmer_spv.npk".{SHIMMER_SPV};
+use "./shaders/shimmer_refl.npk".{ShimmerParams, SHIMMER_PARAMS_BYTES, shimmer_params_to_q16};
+use "./shaders/shimmer_cpu_fb.npk".{eval_shimmer_tile_q16};
+use "./shaders/canvas_grid_spv.npk".{CANVAS_GRID_SPV};
+use "./shaders/canvas_grid_refl.npk".{CanvasGridParams, CANVAS_GRID_PARAMS_BYTES, canvas_grid_params_to_q16};
+use "./shaders/canvas_grid_cpu_fb.npk".{eval_canvas_grid_tile_q16};
+use "../system/os_files.npk".{add_all};
+use "./box_style.npk".*;
+use "./theme.npk".*;
+use "./motion.npk".*;
+use "./events.npk".*;
+use "./ui.npk".*;
+use "./controls.npk".{draw_in, drawn_quad};
+use "./shader_box.npk".*;
+
+fixed int64:ONE = 65536i64;                     // whole numbers with 16 fractional bits
+func:between16 = int64(int64:v, int64:least, int64:most) pure never fails { pass is (v < least) : least : (is (v > most) : most : v); };
+func:f = flt32(int64:q16) pure never fails { pass (q16 =>! flt32) / 65536.0f32; };
+func:inks = flt32[4](uint32:c) pure never fails {
+    pass [(((c >> 16u32) & 255u32) =>! flt32) / 255.0f32, (((c >> 8u32) & 255u32) =>! flt32) / 255.0f32, ((c & 255u32) =>! flt32) / 255.0f32, ((c >> 24u32) =>! flt32) / 255.0f32];
+};
+// So many logical pixels on this screen
+func:dots = flt32(ShaderRoom:r, int64:logical) pure never fails { pass raw f((logical * r.scale_120 * ONE) / 120i64); };
+func:words_of = NIL(fixed uint32[]:from, List<uint32>->:out) never fails { int64:i = 0i64; while (i < from.len) decreases (from.len - i) { drop list_push(out, from[i]); i = i + 1i64; } pass NIL; };
+func:drawn_well = bool(Result<NIL>:r) never fails { pass !r.is_error; };
+func:clock = int32(int64:time_q16) pure never fails { pass ((time_q16 % (4096i64 * ONE)) =>! int32); };
+
+// --- A ring that fills
+struct:GaugeShader = { GaugeParams:p; int64:wide; };
+func:gauge_params_in = GaugeParams(GaugeShader->:s, ShaderRoom:r) never fails { GaugeParams:p = s.p; p.width_px = raw dots(r, s.wide); pass p; };
+impl:GaugeShader:UiShader = {
+    func:shader_name = string(Self->:_~self) never fails { pass "npkgui gauge"; };
+    func:shader_words = NIL(Self->:_~self, List<uint32>->:out) never fails { drop words_of(GAUGE_SPV[0i64...GAUGE_SPV.len], out); pass NIL; };
+    func:shader_params = NIL(Self->:self, ShaderRoom:r, List<uint8>->:out) never fails { GaugeParams:p = raw gauge_params_in(self, r); string:b = string_from_bytes((@p) =>! wild uint8->, GAUGE_PARAMS_BYTES); drop add_all(out, string_bytes(b)); pass NIL; };
+    func:shade = bool(Self->:self, ShaderRoom:r, int64:time_q16, uint8[]:to, int64:stride) never fails {
+        int32:w = r.width =>! int32;
+        int32:h = r.height =>! int32;
+        pass (raw drawn_well(eval_gauge_tile_q16(to, stride, 0i32, 0i32, w, h, w, h, raw clock(time_q16), raw gauge_params_to_q16(raw gauge_params_in(self, r)))));
+    };
+};
+// How far something has come, of `all`, as a ring of this many pixels that is open at the bottom; with `all` 0 nobody knows, and a part of it goes round
+pub func:gauge = NIL(Ui->:ui, string:name, int64:done, int64:all, int64:side) never fails {
+    drop known_as(ui, name);
+    int64:key = raw coming_key(ui);
+    Theme:t = ui.theme;
+    Look:l = raw look(raw box_style());
+    l.role = Role.ProgressBar;
+    l.box.shrink = 0i64;
+    l.box.own = Place.Start;
+    discard(raw memo_of(ui, key));
+    int64:n = raw put_fixed(ui, l, side << 6i64, side << 6i64);
+    drop name_node(ui, n, string_bytes(name));
+    ui.nodes[n].number = done;
+    ui.nodes[n].most = all;
+    bool:known = all > 0i64;
+    int64:part = is (known) : raw glide(ui, key, 0i64, ((raw between16(done, 0i64, all)) * ONE) / all, MotionKind.Ease, 300i64) : ONE / 4i64;
+    if (!known) { ui.nodes[n].state = STATE_BUSY; }
+    uint32:back = raw mix(t.line, t.line_strong, 64i64);
+    GaugeShader:s = GaugeShader{ wide: (side / 10i64) + 1i64, p: GaugeParams{ track_color: raw inks(back), low_color: raw inks(t.accent), high_color: raw inks(t.accent), value: raw f(part), start_deg: is (known) : -135.0f32 : 0.0f32, sweep_deg: is (known) : 270.0f32 : 360.0f32,
+        width_px: 1.0f32, turns_per_min: is (known) : 0i32 : 45i32 } };
+    drop shade_node(ui, @s, n, side << 6i64, side << 6i64, !known);
+    pass NIL;
+};
+
+// --- A line of measurements
+struct:SparklineShader = { SparklineParams:p; };
+func:sparkline_params_in = SparklineParams(SparklineShader->:s, ShaderRoom:r) never fails { SparklineParams:p = s.p; p.line_px = raw f((ONE * 3i64 * r.scale_120) / 240i64); pass p; };
+impl:SparklineShader:UiShader = {
+    func:shader_name = string(Self->:_~self) never fails { pass "npkgui sparkline"; };
+    func:shader_words = NIL(Self->:_~self, List<uint32>->:out) never fails { drop words_of(SPARKLINE_SPV[0i64...SPARKLINE_SPV.len], out); pass NIL; };
+    func:shader_params = NIL(Self->:self, ShaderRoom:r, List<uint8>->:out) never fails { SparklineParams:p = raw sparkline_params_in(self, r); string:b = string_from_bytes((@p) =>! wild uint8->, SPARKLINE_PARAMS_BYTES); drop add_all(out, string_bytes(b)); pass NIL; };
+    func:shade = bool(Self->:self, ShaderRoom:r, int64:time_q16, uint8[]:to, int64:stride) never fails {
+        int32:w = r.width =>! int32;
+        int32:h = r.height =>! int32;
+        pass (raw drawn_well(eval_sparkline_tile_q16(to, stride, 0i32, 0i32, w, h, w, h, raw clock(time_q16), raw sparkline_params_to_q16(raw sparkline_params_in(self, r)))));
+    };
+};
+// The last 64 of these values, from 0 at the bottom to `top`, the newest one at the right; what is above `allowed` is red, unless that is 0. This many logical pixels wide and high
+pub func:sparkline = NIL(Ui->:ui, string:name, fixed int64[]:values, int64:top, int64:allowed, int64:width, int64:height) never fails {
+    drop known_as(ui, name);
+    Theme:t = ui.theme;
+    Look:l = raw look(raw box_style());
+    l.role = Role.Meter;
+    l.back = t.sunken;
+    l.radius = t.radius;
+    l.flags = CUTS;
+    l.box.shrink = 0i64;
+    l.box.own = Place.Start;
+    int64:n = raw put_fixed(ui, l, width << 6i64, height << 6i64);
+    drop name_node(ui, n, string_bytes(name));
+    int64:full = is (top < 1i64) : 1i64 : top;
+    ui.nodes[n].most = full;
+    if (values.len > 0i64) { ui.nodes[n].number = values[values.len - 1i64]; }
+    flt32[64]:v = [];
+    int64:count = is (values.len > 64i64) : 64i64 : values.len;
+    int64:i = 0i64;
+    // Where there are fewer than three, the first one has been there all the time
+    int64:shown = is (count < 3i64) : 3i64 : count;
+    while ((i < shown) && (i < 64i64)) decreases (shown - i) {
+        int64:at = values.len - shown + i;
+        int64:x = is (values.len == 0i64) : 0i64 : values[raw between16(at, 0i64, values.len - 1i64)];
+        v[i] = raw f(((raw between16(x, 0i64, full)) * ONE) / full);
+        i = i + 1i64;
+    }
+    SparklineShader:s = SparklineShader{ p: SparklineParams{ samples: v, line_color: raw inks(t.accent), fill_color: raw inks(raw see_through(t.accent, 90i64)), hot_color: raw inks(t.bad), limit_: is (allowed < 1i64) : 2.0f32 : raw f(((raw between16(allowed, 0i64, full)) * ONE) / full),
+        fade: 0.8f32, scroll: 1.0f32, line_px: 1.5f32, count: shown =>! int32, head: 0i32 } };
+    drop shade_node(ui, @s, n, width << 6i64, height << 6i64, false);
+    pass NIL;
+};
+
+// --- In place of what is still loading
+struct:ShimmerShader = { ShimmerParams:p; int64:row; int64:gap; };
+func:shimmer_params_in = ShimmerParams(ShimmerShader->:s, ShaderRoom:r) never fails { ShimmerParams:p = s.p; p.row_px = raw dots(r, s.row); p.gap_px = raw dots(r, s.gap); p.radius_px = raw dots(r, 4i64); pass p; };
+impl:ShimmerShader:UiShader = {
+    func:shader_name = string(Self->:_~self) never fails { pass "npkgui shimmer"; };
+    func:shader_words = NIL(Self->:_~self, List<uint32>->:out) never fails { drop words_of(SHIMMER_SPV[0i64...SHIMMER_SPV.len], out); pass NIL; };
+    func:shader_params = NIL(Self->:self, ShaderRoom:r, List<uint8>->:out) never fails { ShimmerParams:p = raw shimmer_params_in(self, r); string:b = string_from_bytes((@p) =>! wild uint8->, SHIMMER_PARAMS_BYTES); drop add_all(out, string_bytes(b)); pass NIL; };
+    func:shade = bool(Self->:self, ShaderRoom:r, int64:time_q16, uint8[]:to, int64:stride) never fails {
+        int32:w = r.width =>! int32;
+        int32:h = r.height =>! int32;
+        pass (raw drawn_well(eval_shimmer_tile_q16(to, stride, 0i32, 0i32, w, h, w, h, raw clock(time_q16), raw shimmer_params_to_q16(raw shimmer_params_in(self, r)))));
+    };
+};
+// So many bars, each as high as a line of text, over which a light goes: what comes will look like this. With `rows` 0 it is one block of this size, for a picture. `name` is what somebody hears who can't see it
+pub func:placeholder = NIL(Ui->:ui, string:name, int64:rows, int64:width, int64:height) never fails {
+    drop known_as(ui, name);
+    Theme:t = ui.theme;
+    int64:row = t.text_size;
+    int64:gap = (t.text_size * 2i64) / 3i64;
+    int64:high = is (rows < 1i64) : height : (rows * (row + gap)) - gap;
+    Look:l = raw look(raw box_style());
+    l.role = Role.Status;
+    l.state = STATE_BUSY;
+    l.box.shrink = 0i64;
+    l.box.own = Place.Start;
+    int64:n = raw put_fixed(ui, l, width << 6i64, high << 6i64);
+    drop name_node(ui, n, string_bytes(name));
+    ShimmerShader:s = ShimmerShader{ row: is (rows < 1i64) : 0i64 : row, gap: gap, p: ShimmerParams{ base_color: raw inks(t.hover), band_color: raw inks(raw mix(t.press, t.line, 128i64)), row_px: 0.0f32, gap_px: 2.0f32, radius_px: 4.0f32, last_row: 0.6f32, band: 0.3f32,
+        sweeps_per_min: 45i32, rows: (raw between16(rows, 1i64, 64i64)) =>! int32 } };
+    drop shade_node(ui, @s, n, width << 6i64, high << 6i64, true);
+    pass NIL;
+};
+
+// --- A colour
+// `hue` in degrees, and a place in the square, from its lower left corner to the right and upwards, all with 16 fractional bits. In the square is how much colour there is, and how bright it is. `even`: as the eye sees it (OKLCH), so that
+// another hue is as bright; else the usual circle (HSV), in which every place has a colour
+#[derive(Copy)]
+pub struct:PickedColor = { int64:hue; int64:across; int64:up; bool:even; };
+// Of six pieces of the circle, each with 16 fractional bits
+func:hue_part = int64(int64:sixths, int64:behind) pure never fails {
+    int64:v = ((sixths + (behind * ONE)) % (6i64 * ONE)) - (3i64 * ONE);
+    pass raw between16((is (v < 0i64) : -v : v) - ONE, 0i64, ONE);
+};
+func:times = int64(int64:a, int64:b) pure never fails { pass ((a * b) + 32768i64) >> 16i64; };
+// From light to what is in a file, for 0 to 1
+func:to_srgb = int64(int64:light) pure never fails {
+    int64:v = raw between16(light, 0i64, ONE);
+    if (v <= 205i64) { pass raw times(v, 846725i64); }
+    pass (raw times((raw q16_pow(v =>! int32, 27307i32)) => int64, 69140i64)) - 3604i64;
+};
+#[derive(Copy)]
+struct:Lights = { int64:r; int64:g; int64:b; };
+// OKLCH to linear sRGB, as the shader has it
+func:lights_of = Lights(PickedColor:c) pure never fails {
+    int64:share = raw between16((c.across * 21299i64) / (is (c.up < 1i64) : 1i64 : c.up), 0i64, ONE);
+    int32:angle = ((c.hue * 1144i64) / ONE) =>! int32;
+    int64:a = raw times(share, (raw q16_cos(angle)) => int64);
+    int64:b = raw times(share, (raw q16_sin(angle)) => int64);
+    int64:l = ONE + (raw times(25974i64, a)) + (raw times(14143i64, b));
+    int64:m = ONE - (raw times(6918i64, a)) - (raw times(4185i64, b));
+    int64:s = ONE - (raw times(5864i64, a)) - (raw times(84639i64, b));
+    l = raw times(raw times(l, l), l);
+    m = raw times(raw times(m, m), m);
+    s = raw times(raw times(s, s), s);
+    int64:up = raw times(raw times(c.up, c.up), c.up);
+    pass Lights{ r: raw times((raw times(267172i64, l)) - (raw times(216774i64, m)) + (raw times(15137i64, s)), up), g: raw times((raw times(171033i64, m)) - (raw times(83128i64, l)) - (raw times(22369i64, s)), up),
+                 b: raw times((raw times(111910i64, s)) - (raw times(275i64, l)) - (raw times(46099i64, m)), up) };
+};
+func:eighth = uint32(int64:v) pure never fails { pass ((((raw between16(v, 0i64, ONE)) * 255i64) + 32768i64) >> 16i64) =>! uint32; };
+// Opaque, as all colours of a theme are written
+pub func:color_of = uint32(PickedColor:c) pure never fails {
+    int64:r = 0i64;
+    int64:g = 0i64;
+    int64:b = 0i64;
+    if (c.even) {
+        Lights:x = raw lights_of(c);
+        r = raw to_srgb(x.r);
+        g = raw to_srgb(x.g);
+        b = raw to_srgb(x.b);
+    }
+    else {
+        int64:sixths = c.hue / 60i64;
+        r = raw times(ONE - (raw times(c.across, ONE - (raw hue_part(sixths, 6i64)))), c.up);
+        g = raw times(ONE - (raw times(c.across, ONE - (raw hue_part(sixths, 10i64)))), c.up);
+        b = raw times(ONE - (raw times(c.across, ONE - (raw hue_part(sixths, 8i64)))), c.up);
+    }
+    pass 4278190080u32 | ((raw eighth(r)) << 16u32) | ((raw eighth(g)) << 8u32) | (raw eighth(b));
+};
+// Whether a screen of sRGB has this colour: in the even square some places have none, and color_of gives the nearest
+pub func:is_a_color = bool(PickedColor:c) pure never fails {
+    if (!c.even) { pass true; }
+    Lights:x = raw lights_of(c);
+    pass (x.r >= -200i64) && (x.g >= -200i64) && (x.b >= -200i64) && (x.r <= 65800i64) && (x.g <= 65800i64) && (x.b <= 65800i64);
+};
+// The place of a colour in the usual circle. A grey one has every hue: it keeps the one of `was`
+pub func:picked = PickedColor(uint32:color, PickedColor:was) pure never fails {
+    int64:r = ((color >> 16u32) & 255u32) => int64;
+    int64:g = ((color >> 8u32) & 255u32) => int64;
+    int64:b = (color & 255u32) => int64;
+    int64:most = is ((r >= g) && (r >= b)) : r : (is (g >= b) : g : b);
+    int64:least = is ((r <= g) && (r <= b)) : r : (is (g <= b) : g : b);
+    PickedColor:c = PickedColor{ hue: was.hue, across: 0i64, up: ((most * ONE) + 127i64) / 255i64, even: false };
+    int64:span = most - least;
+    if (span == 0i64) { pass c; }
+    c.across = ((span * ONE) + (most / 2i64)) / most;
+    int64:sixth = is (most == r) : ((g - b) * ONE) / span : (is (most == g) : (2i64 * ONE) + (((b - r) * ONE) / span) : (4i64 * ONE) + (((r - g) * ONE) / span));
+    c.hue = ((sixth + (6i64 * ONE)) % (6i64 * ONE)) * 60i64;
+    pass c;
+};
+struct:PickerShader = { ColorPickerParams:p; int64:ring; int64:gap; };
+func:picker_params_in = ColorPickerParams(PickerShader->:s, ShaderRoom:r) never fails { ColorPickerParams:p = s.p; p.ring_px = raw dots(r, s.ring); p.gap_px = raw dots(r, s.gap); p.cursor_px = raw dots(r, 14i64); pass p; };
+impl:PickerShader:UiShader = {
+    func:shader_name = string(Self->:_~self) never fails { pass "npkgui color picker"; };
+    func:shader_words = NIL(Self->:_~self, List<uint32>->:out) never fails { drop words_of(COLOR_PICKER_SPV[0i64...COLOR_PICKER_SPV.len], out); pass NIL; };
+    func:shader_params = NIL(Self->:self, ShaderRoom:r, List<uint8>->:out) never fails { ColorPickerParams:p = raw picker_params_in(self, r); string:b = string_from_bytes((@p) =>! wild uint8->, COLOR_PICKER_PARAMS_BYTES); drop add_all(out, string_bytes(b)); pass NIL; };
+    func:shade = bool(Self->:self, ShaderRoom:r, int64:time_q16, uint8[]:to, int64:stride) never fails {
+        int32:w = r.width =>! int32;
+        int32:h = r.height =>! int32;
+        pass (raw drawn_well(eval_color_picker_tile_q16(to, stride, 0i32, 0i32, w, h, w, h, raw clock(time_q16), raw color_picker_params_to_q16(raw picker_params_in(self, r)))));
+    };
+};
+func:add_hex = NIL(List<uint8>->:o, uint32:color) never fails {
+    drop list_push(o, 35u8);
+    uint32:k = 24u32;
+    while (k > 0u32) decreases (k => int64) { k = k - 4u32; uint32:d = (color >> k) & 15u32; drop list_push(o, (is (d < 10u32) : d + 48u32 : d + 87u32) =>! uint8); }
+    pass NIL;
+};
+// A ring of hues around a square of the chosen one, this many pixels wide and high. True when somebody has chosen another colour. The arrow keys move in the square, and with Shift or by Page Up and Page Down the hue changes
+pub func:color_picker = bool(Ui->:ui, string:name, PickedColor->:c, int64:side) never fails {
+    drop known_as(ui, name);
+    int64:key = raw coming_key(ui);
+    Placed:p = raw place_of(ui, key);
+    PickedColor:was = <-c;
+    int64:ring = raw between16(side / 9i64, 8i64, 40i64);
+    int64:gap = 6i64;
+    // All in 64ths of a logical pixel, as the shader has it in pixels
+    int64:outer = (side << 5i64) - 64i64;
+    int64:inner = outer - (ring << 6i64);
+    int64:half = raw between16(((inner * 46341i64) >> 16i64) - (gap << 6i64), 64i64, outer);
+    if ((raw is_held(ui, key)) && (p.width > 0i64) && (ui.press_button == BUTTON_LEFT)) {
+        int64:mx = p.x + (p.width / 2i64);
+        int64:my = p.y + (p.height / 2i64);
+        // Where it was pressed says which of the two it is, until the button is up again
+        int64:down_x = ui.press_x - mx;
+        int64:down_y = my - ui.press_y;
+        int64:x = ui.pointer_x - mx;
+        int64:y = my - ui.pointer_y;
+        if (((raw q16_length2(down_x =>! int32, down_y =>! int32)) => int64) > inner - 64i64) {
+            if ((x != 0i64) || (y != 0i64)) { int64:turn = (raw q16_atan2(raw near16(y), raw near16(x))) => int64; int64:d = (turn * 360i64 * ONE) / 411775i64; c.hue = is (d < 0i64) : d + (360i64 * ONE) : d; }
+        }
+        else { c.across = raw between16(((x + half) * ONE) / (2i64 * half), 0i64, ONE); c.up = raw between16(((y + half) * ONE) / (2i64 * half), 0i64, ONE); }
+    }
+    int64:step = ONE / 100i64;
+    if (raw key_pressed(ui, key, KEY_LEFT, 0i64)) { c.across = raw between16(c.across - step, 0i64, ONE); }
+    if (raw key_pressed(ui, key, KEY_RIGHT, 0i64)) { c.across = raw between16(c.across + step, 0i64, ONE); }
+    if (raw key_pressed(ui, key, KEY_DOWN, 0i64)) { c.up = raw between16(c.up - step, 0i64, ONE); }
+    if (raw key_pressed(ui, key, KEY_UP, 0i64)) { c.up = raw between16(c.up + step, 0i64, ONE); }
+    int64:turned = 0i64;
+    if ((raw key_pressed(ui, key, KEY_LEFT, MOD_SHIFT)) || (raw key_pressed(ui, key, KEY_DOWN, MOD_SHIFT))) { turned = -1i64; }
+    if ((raw key_pressed(ui, key, KEY_RIGHT, MOD_SHIFT)) || (raw key_pressed(ui, key, KEY_UP, MOD_SHIFT))) { turned = 1i64; }
+    if (raw key_pressed(ui, key, KEY_PAGE_DOWN, 0i64)) { turned = -15i64; }
+    if (raw key_pressed(ui, key, KEY_PAGE_UP, 0i64)) { turned = 15i64; }
+    if (turned != 0i64) { c.hue = (c.hue + ((360i64 + turned) * ONE)) % (360i64 * ONE); }
+    if ((ui.asked.key == key) && (ui.asked.deed == AccessDeed.SetNumber)) { c.hue = (raw between16(ui.asked.number, 0i64, 359i64)) * ONE; }
+    PickedColor:now = <-c;
+    Look:l = raw look(raw box_style());
+    l.flags = CLICKS | DRAGS | FOCUSES | RING | BLOCKS | TAKES_ENTER | WATCHES_SIZE;
+    l.role = Role.Slider;
+    l.radius = 6i64;
+    l.box.shrink = 0i64;
+    l.box.own = Place.Start;
+    discard(raw memo_of(ui, key));
+    int64:n = raw put_fixed(ui, l, side << 6i64, side << 6i64);
+    drop name_node(ui, n, string_bytes(name));
+    List<uint8>:said = raw list_init::<uint8>(8i64);
+    drop add_hex(@said, raw color_of(now));
+    drop value_node(ui, n, said[0i64...said.count]);
+    ui.nodes[n].number = (now.hue + (ONE / 2i64)) / ONE;
+    ui.nodes[n].most = 360i64;
+    PickerShader:s = PickerShader{ ring: ring, gap: gap, p: ColorPickerParams{ hue_deg: raw f(now.hue), space: is (now.even) : 1u32 : 0u32, pick_: [raw f(now.across), raw f(now.up)], ring_px: 2.0f32, gap_px: 2.0f32, cursor_px: 4.0f32 } };
+    drop shade_node(ui, @s, n, side << 6i64, side << 6i64, false);
+    pass (now.hue != was.hue) || (now.across != was.across) || (now.up != was.up);
+};
+// 64ths of a pixel as a number with 16 fractional bits that the kernels take
+func:near16 = int32(int64:v) pure never fails { pass ((raw between16(v, -32000i64, 32000i64)) * 1024i64) =>! int32; };
+
+// --- A canvas
+// Which place of the canvas is in the upper left corner, in 64ths of a pixel, and how large everything is: 1024 for as large as it is
+#[derive(Copy)]
+pub struct:CanvasView = { int64:x; int64:y; int64:zoom; };
+pub func:canvas_view = CanvasView() pure never fails { pass CanvasView{ x: 0i64, y: 0i64, zoom: 1024i64 }; };
+fixed int64:LEAST_ZOOM = 102i64;
+fixed int64:MOST_ZOOM = 8192i64;
+// So that the place under (x, y), which is in the canvas's box, stays where it is
+func:zoom_to = NIL(CanvasView->:v, int64:zoom, int64:x, int64:y) never fails {
+    int64:z = raw between16(zoom, LEAST_ZOOM, MOST_ZOOM);
+    v.x = v.x + ((x * 1024i64) / v.zoom) - ((x * 1024i64) / z);
+    v.y = v.y + ((y * 1024i64) / v.zoom) - ((y * 1024i64) / z);
+    v.zoom = z;
+    pass NIL;
+};
+struct:GridShader = { CanvasGridParams:p; int64:x; int64:y; int64:zoom; };
+fixed int64:PITCH = 24i64;                      // between two lines of the grid; every fifth is stronger
+func:grid_params_in = CanvasGridParams(GridShader->:s, ShaderRoom:r) never fails {
+    CanvasGridParams:p = s.p;
+    // Where the lines would be too near each other there are fewer
+    int64:pitch = PITCH * 64i64;
+    while ((pitch * s.zoom) < 786432i64) decreases (786432i64 - (pitch * s.zoom)) { if (pitch > 1000000i64) { break; } pitch = pitch * 5i64; }
+    int64:all = pitch * 5i64;
+    int64:off_x = -((((s.x % all) + all) % all));
+    int64:off_y = -((((s.y % all) + all) % all));
+    p.pitch_px = raw f((((pitch * s.zoom) / 1024i64) * r.scale_120 * 1024i64) / 120i64);
+    p.origin_px = [raw f((((off_x * s.zoom) / 1024i64) * r.scale_120 * 1024i64) / 120i64), raw f((((off_y * s.zoom) / 1024i64) * r.scale_120 * 1024i64) / 120i64)];
+    p.line_px = raw dots(r, 1i64);
+    pass p;
+};
+impl:GridShader:UiShader = {
+    func:shader_name = string(Self->:_~self) never fails { pass "npkgui canvas grid"; };
+    func:shader_words = NIL(Self->:_~self, List<uint32>->:out) never fails { drop words_of(CANVAS_GRID_SPV[0i64...CANVAS_GRID_SPV.len], out); pass NIL; };
+    func:shader_params = NIL(Self->:self, ShaderRoom:r, List<uint8>->:out) never fails { CanvasGridParams:p = raw grid_params_in(self, r); string:b = string_from_bytes((@p) =>! wild uint8->, CANVAS_GRID_PARAMS_BYTES); drop add_all(out, string_bytes(b)); pass NIL; };
+    func:shade = bool(Self->:self, ShaderRoom:r, int64:time_q16, uint8[]:to, int64:stride) never fails {
+        int32:w = r.width =>! int32;
+        int32:h = r.height =>! int32;
+        pass (raw drawn_well(eval_canvas_grid_tile_q16(to, stride, 0i32, 0i32, w, h, w, h, raw clock(time_q16), raw canvas_grid_params_to_q16(raw grid_params_in(self, r)))));
+    };
+};
+// A part of a canvas without ends, in a box that takes what is left. It is moved by pulling its ground or by the arrow keys, and made larger by the wheel with Ctrl, or by + and -; 0 shows it as it was. What lies on it is put there between this and
+// close_box, each thing after open_on_canvas. The answer is its key
+pub func:open_canvas = int64(Ui->:ui, string:name, CanvasView->:v) never fails {
+    drop known_as(ui, name);
+    int64:key = raw coming_key(ui);
+    Placed:p = raw place_of(ui, key);
+    if (v.zoom < LEAST_ZOOM) { v.zoom = LEAST_ZOOM; }
+    if (raw went_down_on(ui, key)) { drop keep(ui, key, 0i64, v.x); drop keep(ui, key, 1i64, v.y); }
+    if ((raw is_held(ui, key)) && (ui.press_button == BUTTON_LEFT)) { v.x = (raw kept(ui, key, 0i64)) - (((ui.pointer_x - ui.press_x) * 1024i64) / v.zoom); v.y = (raw kept(ui, key, 1i64)) - (((ui.pointer_y - ui.press_y) * 1024i64) / v.zoom); ui.pointer = Pointer.Move; }
+    if ((ui.event.kind == UiEventKind.Wheel) && ((ui.event.mods & MOD_CTRL) != 0i64) && (raw is_under(ui, key))) {
+        drop zoom_to(v, is (ui.event.dy < 0i64) : (v.zoom * 9i64) / 8i64 : (v.zoom * 8i64) / 9i64, ui.pointer_x - p.x, ui.pointer_y - p.y);
+        ui.event.kind = UiEventKind.None;
+        ui.again = true;
+    }
+    int64:step = (48i64 * 65536i64) / v.zoom;
+    if (raw key_pressed(ui, key, KEY_LEFT, 0i64)) { v.x = v.x - step; }
+    if (raw key_pressed(ui, key, KEY_RIGHT, 0i64)) { v.x = v.x + step; }
+    if (raw key_pressed(ui, key, KEY_UP, 0i64)) { v.y = v.y - step; }
+    if (raw key_pressed(ui, key, KEY_DOWN, 0i64)) { v.y = v.y + step; }
+    if ((raw key_pressed(ui, key, 43i64, 0i64)) || (raw key_pressed(ui, key, 43i64, MOD_SHIFT))) { drop zoom_to(v, (v.zoom * 5i64) / 4i64, p.width / 2i64, p.height / 2i64); }
+    if (raw key_pressed(ui, key, 45i64, 0i64)) { drop zoom_to(v, (v.zoom * 4i64) / 5i64, p.width / 2i64, p.height / 2i64); }
+    if (raw key_pressed(ui, key, 48i64, 0i64)) { <-v = raw canvas_view(); }
+    Theme:t = ui.theme;
+    Look:l = raw look(raw box_style());
+    l.box.grow = 65536i64;
+    l.box.basis = raw px(0i64);
+    l.box.own = Place.Stretch;
+    l.box.least_w = raw px(0i64);
+    l.box.least_h = raw px(0i64);
+    l.flags = CLICKS | DRAGS | FOCUSES | RING | BLOCKS | CUTS | TAKES_ENTER | WATCHES_SIZE;
+    l.role = Role.Canvas;
+    l.line = t.line;
+    discard(raw memo_of(ui, key));
+    discard(raw open_box(ui, l));
+    drop name_node(ui, ui.nodes.count - 1i64, string_bytes(name));
+    // Within the line around it
+    if ((p.width > 128i64) && (p.height > 128i64)) {
+        Look:g = raw look(raw box_style());
+        g.box.floats = true;
+        g.box.has_inset = Sides{ left: 1i64, top: 1i64, right: 0i64, bottom: 0i64 };
+        g.box.inset = Sides{ left: 64i64, top: 64i64, right: 0i64, bottom: 0i64 };
+        g.flags = NO_HITS;
+        int64:back = raw put_fixed(ui, g, p.width - 128i64, p.height - 128i64);
+        GridShader:s = GridShader{ x: v.x + (65536i64 / v.zoom), y: v.y + (65536i64 / v.zoom), zoom: v.zoom, p: CanvasGridParams{ background: raw inks(t.sunken), minor_color: raw inks(raw see_through(t.line, 130i64)), major_color: raw inks(t.line), origin_px: [0.0f32, 0.0f32], pitch_px: 16.0f32, line_px: 1.0f32, major_every: 5i32, dots: 0u32 } };
+        drop shade_node(ui, @s, back, p.width - 128i64, p.height - 128i64, false);
+    }
+    pass key;
+};
+// A box at this place of the canvas and of this size, in pixels of the canvas; close_box ends it
+pub func:open_on_canvas = int64(Ui->:ui, CanvasView->:v, Look:l, int64:x, int64:y, int64:width, int64:height) never fails {
+    Look:o = l;
+    o.box.floats = true;
+    o.box.has_inset = Sides{ left: 1i64, top: 1i64, right: 0i64, bottom: 0i64 };
+    o.box.inset = Sides{ left: (((x << 6i64) - v.x) * v.zoom) / 1024i64, top: (((y << 6i64) - v.y) * v.zoom) / 1024i64, right: 0i64, bottom: 0i64 };
+    o.box.width = raw q6((width * 64i64 * v.zoom) / 1024i64);
+    o.box.height = raw q6((height * 64i64 * v.zoom) / 1024i64);
+    o.flags = o.flags | BLOCKS;
+    pass (raw open_box(ui, o));
+};

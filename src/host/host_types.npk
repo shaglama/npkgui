@@ -54,9 +54,9 @@ pub struct:WindowWish = { string:title; string:name; int64:width; int64:height; 
 pub struct:PopupWish = { int64:x; int64:y; int64:w; int64:h; int64:width; int64:height; bool:beside; bool:grabs; };
 #[derive(Copy)]
 pub struct:WaitFile = { int64:file; bool:reads; bool:writes; };
-// Where somebody types, for an input method: whether at all, the caret in the window in 1/64 of a pixel, the text around it with the places of caret and other end of what is chosen, and whether it is secret
+// Where somebody types, for an input method: whether at all, the caret in the window in 1/64 of a pixel and, where one can know that, in pixels of the whole screen, the text around it with the places of caret and other end of what is chosen, and whether it is secret
 #[derive(Copy)]
-pub struct:TypingState = { bool:typing; bool:secret; bool:many_lines; BoxQ6:caret; int64:at; int64:anchor; };
+pub struct:TypingState = { bool:typing; bool:secret; bool:many_lines; BoxQ6:caret; PixelBox:on_screen; int64:at; int64:anchor; };
 // The clock of a window system counts milliseconds from some time on, in 32 bits. What it says happened at the earliest time of ours that fits
 pub struct:OtherClock = { bool:known; int64:behind; };
 pub func:our_time = int64(OtherClock->:c, int64:ms, int64:now) never fails {
@@ -83,5 +83,7 @@ pub trait:Host = {
     func:do_wish = NIL(Self->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, int64:now, HostEvents->:out) never fails;
     func:set_pointer = NIL(Self->:self, int64:window, Pointer:p) never fails;
     func:set_typing = NIL(Self->:self, int64:window, TypingState:t, fixed uint8[]:around) never fails;
+    // In pixels of the whole screen, for who doesn't know the window. Empty where nobody can know that
+    func:on_screen = PixelBox(Self->:self, int64:window, BoxQ6:at) never fails { pass PixelBox{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }; };
     func:end_host = NIL(Self->:self) never fails;
 };

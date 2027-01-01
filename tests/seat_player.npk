@@ -1,0 +1,86 @@
+mod:seat_player;
+
+// The console host with its seat from logind, step by step: seat_player MS. Lines on the standard input say what it does next: `turn` takes in what has come, `draw` is the end of a round, in which the program has stopped drawing if it had to,
+// `switch N` is Ctrl+Alt+F and that number, and `end` gives everything back. Each is answered by what has happened, and a line with a dot.
+use "./batch.npk".{say, write_full, STDOUT};
+use "../src/host/console_host.npk".*;
+use "../src/host/host_types.npk".*;
+use "../src/host/waiting.npk".{file_bytes, monotonic_ns};
+use "../src/system/os_files.npk".{add_all, answer_of};
+use "../src/ui/events.npk".*;
+use "../../npkrender-scene/src/contracts/renderer_types.npk".{SurfaceDesc};
+use "../src/contracts/app_errors.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+func:text_of = string(fixed uint8[]:b) never fails { pass string_concat(string_from_bytes(b.ptr, b.len), ""); };
+func:tell_all = NIL(ConsoleHost->:h, HostEvents->:q) never fails {
+    while (raw has_host(q)) decreases ((<-q).list.count - (<-q).next) {
+        HostEvent:e = raw take_host(q);
+        if (e.kind == HostEventKind.Resized) { string:s = is ((e.d & WINDOW_ASLEEP) != 0i64) : "asleep" : "awake"; drop say(1i64, s); }
+        if (e.kind == HostEventKind.Lost) { drop say(1i64, "lost"); }
+    }
+    drop say(1i64, ".");
+    pass NIL;
+};
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    ConsoleHost:h = raw console_host();
+    if (!h.ok) { string:s = `no seat: &{h.trouble}`; drop say(1i64, s); exit 0i32; }
+    WindowWish:w = WindowWish{ title: "", name: "", width: 1i64, height: 1i64, least_w: 0i64, least_h: 0i64, full: true, framed: false };
+    discard(raw h.open_window(@w));
+    SurfaceDesc:d = raw h.surface_of(0i64, false);
+    List<uint8>:there = raw file_bytes(d.screen_fd, 0i64, 64i64);
+    string:text = raw text_of(there[0i64...there.count]);
+    string:seen = `screen &{text} path &{string_bytes(d.screen_path).len}`;
+    drop say(1i64, seen);
+    HostEvents:q = raw host_events();
+    discard(raw h.sized(0i64, 800i64, 600i64, @q));
+    drop tell_all(@h, @q);
+    buffer:b = buffer_new(64i64);
+    int64:most = 100000i64;
+    while (most > 0i64) decreases most {
+        most = most - 1i64;
+        int64:n = raw answer_of(sys(0i64, 0i64, b[0i64...64i64].ptr, 64i64));
+        if (n <= 0i64) { break; }
+        if (b[0i64] == 116u8) { drop h.take_in(raw monotonic_ns(), @q); }
+        else if (b[0i64] == 100u8) { drop h.write_out(); }
+        else if (b[0i64] == 115u8) { h.screen.shortcut = (b[7i64] => int64) - 48i64; drop h.take_in(raw monotonic_ns(), @q); }
+        else { drop h.end_host(); }
+        drop tell_all(@h, @q);
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (EBusAddress, EBusAddressTooLong, EBusBadUse, EBusDisconnected, EBusNoBus, EBusPortalUnavailable, EBusSendQueueFull, EBusTooManyPending, EBusTooManyRules) { exit 90i32; },
+        (EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 104i32; },
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

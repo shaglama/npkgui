@@ -1,0 +1,5 @@
+mod:shader_errors;
+
+// What can go wrong in a function that draws like a shader, for the `failsafe` of a program with src/ui/instruments.npk in it, which is all of src/api/npkgui_api.npk: EShdKernelSpan, and CastRange of the language itself. It is a file by itself,
+// because who uses it gets npkshader's numbers with it, floating point and all.
+pub use "../../../npkshader/src/rt/q16_rt.npk".{EShdKernelSpan};

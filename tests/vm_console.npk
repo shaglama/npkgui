@@ -1,7 +1,7 @@
 mod:vm_console;
 
 // The only program of a virtual machine that tests/vm_console.py starts with a real kernel: it mounts what it needs, loads the drivers of the graphics card and the input devices, and is the gallery on the screen, with a terminal of its own,
-// until somebody ends it. What it says goes to the serial line.
+// until somebody ends it. What it says goes to the serial line. `vm_console session` is the same for tests/vm_logind.py, where systemd has started the machine and somebody has logged in: everything is mounted already, and logind has the devices.
 use "../tools/files.npk".*;
 use "../src/app/application.npk".*;
 use "../src/app/gallery.npk".*;
@@ -10,6 +10,7 @@ use "../src/host/console_host.npk".{console_host, ConsoleHost};
 use "../src/system/os_files.npk".{answer_of, close_it};
 use "../src/contracts/app_errors.npk".*;
 use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/shader_errors.npk".*;
 use "../src/contracts/render_errors.npk".*;
 
 fixed int64:HERE = -100i64;
@@ -24,16 +25,19 @@ func:mount_it = NIL(string:kind, string:place) never fails {
 };
 func:end_machine = NIL() never fails { discard(raw answer_of(sys(162i64))); discard(raw answer_of(sys(169i64, 4276215469i64, 672274793i64, 19088743i64, 0i64))); pass NIL; };
 async func:main = int32(cstring[]:argv) {
-    // Anywhere else than as the first program of a machine it does nothing
-    if ((raw answer_of(sys(39i64))) != 1i64) { exit 0i32; }
-    drop mount_it("proc", "/proc");
-    drop mount_it("sysfs", "/sys");
-    drop mount_it("devtmpfs", "/dev");
+    // Anywhere else than in such a machine it does nothing
+    bool:session = argv.len == 2i64;
+    if (!session && ((raw answer_of(sys(39i64))) != 1i64)) { exit 0i32; }
+    if (!session) {
+        drop mount_it("proc", "/proc");
+        drop mount_it("sysfs", "/sys");
+        drop mount_it("devtmpfs", "/dev");
+    }
     int64:line = raw open_it("/dev/ttyS0", 2i64);
     discard(raw answer_of(sys(33i64, line, 1i64)));
     discard(raw answer_of(sys(33i64, line, 2i64)));
     int64:n = 0i64;
-    while (n < 8i64) decreases (8i64 - n) {
+    while (!session && (n < 8i64)) decreases (8i64 - n) {
         int64:f = raw open_it(`/driver&{n}`, 0i64);
         if (f < 0i64) { break; }
         uint8[1]:none = [0u8];
@@ -44,9 +48,11 @@ async func:main = int32(cstring[]:argv) {
         n = n + 1i64;
     }
     // A session with the first terminal, as somebody has who has logged in there
-    discard(raw answer_of(sys(112i64)));
-    int64:tty = raw open_it("/dev/tty1", 2i64);
-    discard(raw answer_of(sys(16i64, tty, 21518i64, 1i64)));
+    if (!session) {
+        discard(raw answer_of(sys(112i64)));
+        int64:tty = raw open_it("/dev/tty1", 2i64);
+        discard(raw answer_of(sys(16i64, tty, 21518i64, 1i64)));
+    }
     AppDesc:d = raw app_desc("npkgui gallery", "npkgui.gallery");
     d.inspector = true;
     d.fonts = FontPolicy.BundledOnly;
@@ -54,6 +60,7 @@ async func:main = int32(cstring[]:argv) {
     ConsoleHost:h = raw console_host();
     string:seen = `devices &{h.devices.count} watch &{h.watch} terminal &{h.terminal}`;
     drop say(1i64, seen);
+    if (session) { string:s = `seat &{is (h.seated) : 1i64 : 0i64} screens &{h.cards.count} user &{raw answer_of(sys(102i64))} &{h.trouble}`; drop say(1i64, s); }
     n = 0i64;
     while (n < h.devices.count) decreases (h.devices.count - n) { string:s = `device &{h.devices[n].number} has &{h.devices[n].has} &{h.devices[n].x.least}..&{h.devices[n].x.most}`; drop say(1i64, s); n = n + 1i64; }
     drop say(1i64, "READY");
@@ -63,11 +70,13 @@ async func:main = int32(cstring[]:argv) {
     // Until somebody has looked at what the terminal is like now
     uint8[1]:b = [0u8];
     discard(raw answer_of(sys(0i64, line, b[0i64...1i64].ptr, 1i64)));
-    drop end_machine();
+    if (!session) { drop end_machine(); }
     exit 0i32;
 };
 func:failsafe = int32(Error:e) {
     pick (e) {
+        (EShdKernelSpan, CastRange) { exit 89i32; },
+        (EBusAddress, EBusAddressTooLong, EBusBadUse, EBusDisconnected, EBusNoBus, EBusPortalUnavailable, EBusSendQueueFull, EBusTooManyPending, EBusTooManyRules) { exit 90i32; },
         (EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 104i32; },
         (OutOfBounds)       { exit 94i32; },
         (IntOverflow)       { exit 93i32; },

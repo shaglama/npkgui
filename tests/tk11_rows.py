@@ -65,4 +65,17 @@ if __name__ == "__main__":
         for (text, asked), (*_, data) in zip(cases, program.batch([], [(6, len(t), t + a) for t, a in cases])):
             rest = iter(text.lower())
             assert (numbers(data)[0] > 0) == all(c in rest for c in asked.lower()), (text, asked, numbers(data))
-    print("WP-TK-20 PASS: keys by their names, and what answers to a few letters")
+    # The best of many commands, in their order, as somebody types
+    words = "open close save all file folder line word find next replace go to toggle split window theme terminal build run test format comment select expand fold unfold rename symbol definition reference".split()
+    commands = [" ".join(rng.choices(words, k=rng.randint(1, 5))).capitalize() for _ in range(10_000)]
+    whole = "\n".join(c + rng.choice(["", "\tCtrl+K", "\tF5"]) for c in commands).encode()
+    slowest = 0
+    for asked in b"t", b"tt", b"gtd", b"save a", b"format", b"qqq", b"":
+        scores = {c: numbers(d)[0] for c, (*_, d) in zip(dict.fromkeys(commands), program.batch([], [(6, len(c), c.encode() + asked) for c in dict.fromkeys(commands)]))}
+        want = sorted((-scores[c], n) for n, c in enumerate(commands) if scores[c] > 0)[:50]
+        runs = [program.batch([], [(7, len(whole), 50, whole + asked)])[0] for _ in range(5)]
+        got = numbers(runs[0][-1])
+        assert [(-s, n) for n, s in zip(got[::4], got[1::4])] == want and all(whole[a:b].decode().split("\t")[0] == commands[n] for n, a, b in zip(got[::4], got[2::4], got[3::4])), (asked, got[:8], want[:2])
+        slowest = max(slowest, min(r[0] for r in runs))
+    assert slowest < 4e6, slowest
+    print(f"WP-TK-20 PASS: keys by their names, and what answers to a few letters: the best 50 of 10,000 commands after {slowest / 1e6:.2f} ms")

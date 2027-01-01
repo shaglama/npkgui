@@ -26,7 +26,7 @@ pub func:amount_of = int64(int64:l) pure never fails { pass l >> 3i64; };
 pub func:resolved = int64(int64:l, int64:whole) pure never fails {
     int64:k = l & 7i64;
     if (k == KIND_PX) { pass l >> 3i64; }
-    if ((k == KIND_PART) && (whole >= 0i64)) { pass ((((((l >> 3i64) => int128) * (whole => int128)) + 32768i128) >> 16i128) =>! int64); }
+    if ((k == KIND_PART) && (whole >= 0i64)) { if ((whole <= 2147483648i64) && ((l >> 3i64) <= 2147483648i64) && ((l >> 3i64) >= -2147483648i64)) { pass ((((l >> 3i64) * whole) + 32768i64) >> 16i64); } pass ((((((l >> 3i64) => int128) * (whole => int128)) + 32768i128) >> 16i128) =>! int64); }
     pass NO_LENGTH;
 };
 

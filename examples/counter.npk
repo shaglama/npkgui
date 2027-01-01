@@ -1,0 +1,42 @@
+mod:counter;
+
+// The smallest program with a window that does something: a number, and two buttons. Build it with `scripts/build.sh -o build examples/counter.npk`.
+use "../src/api/npkgui_api.npk".*;
+
+struct:Counter = { int64:n; };
+impl:Counter:Program = {
+    func:view = NIL(Counter->:self, Ui->:ui) never fails {
+        drop title_bar(ui, "Counter", raw frame_of(ui));
+        discard(raw scroll_area(ui, 16i64, 24i64));
+            drop heading(ui, `&{self.n}`, 1i64);
+            drop row(ui, 8i64);
+                if (raw main_button(ui, "One more")) { self.n = self.n + 1i64; }
+                if (raw button_if(ui, "From the beginning", self.n != 0i64)) { self.n = 0i64; }
+            drop close_box(ui);
+        drop close_box(ui);
+        pass NIL;
+    };
+};
+async func:main = int32(cstring[]:_~argv) {
+    AppDesc:d = raw app_desc("Counter", "org.example.counter");
+    d.width = 360i64;
+    d.height = 200i64;
+    Counter:c = Counter{ n: 0i64 };
+    Result<AppEnd>:e = await run_app(@c, @d);
+    if (e.is_error) { exit 1i32; }
+    if (string_bytes(e.value.trouble).len > 0i64) { drop tell_trouble("counter", e.value.trouble); exit 2i32; }
+    exit 0i32;
+};
+// What nobody has expected ends the program. On the console the terminal has to be given back
+func:failsafe = int32(Error:e) {
+    drop restore_terminal();
+    pick (e) {
+        (EShdKernelSpan, CastRange) { exit 89i32; },
+        (OutOfBounds, IntOverflow, DivByZero, DivOverflow, ShiftRange, LimitViolated, DecreasesViolated, HeapOom, HeapBadRequest, StackExhausted, MachineFault, Unreachable, WildLeak, DriverLeak) { exit 90i32; },
+        (ShapeStaleHandle, ShapeBadRange, ShapeNoSlot, ShapeBadFont, ShapeTooLarge, BidiParaTooLong, BidiNoSlot, BidiStaleHandle, BidiBadRange) { exit 91i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 92i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 93i32; },
+        (EBusAddress, EBusAddressTooLong, EBusBadUse, EBusDisconnected, EBusNoBus, EBusPortalUnavailable, EBusSendQueueFull, EBusTooManyPending, EBusTooManyRules, EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 94i32; },
+        (*) { exit 99i32; }
+    }
+};

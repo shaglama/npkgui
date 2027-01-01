@@ -6,7 +6,7 @@ from pathlib import Path
 import suite
 
 program = suite.Program(suite.ROOT / "tests/access_player.npk")
-FOCUSED, CAN_FOCUS, CAN_PRESS, OFF = (1 << n for n in (20, 21, 22, 23))
+FOCUSED, CAN_FOCUS, CAN_PRESS, OFF, SEEN = (1 << n for n in (20, 21, 22, 23, 25))
 
 
 class Told:
@@ -75,7 +75,9 @@ def deeds():
     assert steps[4].named("Mail")["value"] == "somebody@example.org" and not steps[5].good and not steps[6].good and steps[7].good and not steps[8].good
     y, h = steps[10].named("Font")["box"][1::2]
     assert steps[9].named("Font")["box"][1] > 300 and 66 <= y and y + h <= 300, (steps[9].named("Font"), steps[10].named("Font"))
-    assert steps[10].moved and not steps[10].new, "scrolling says only where everything is now"
+    # Scrolling says where everything is now, and what has come into sight or gone out of it. The places of letters are in the window, too
+    other = [(steps[9].tree[k], steps[10].tree[k]) for k in steps[10].new]
+    assert steps[10].moved and all(a["state"] ^ b["state"] == SEEN or b["role"] in ("text box", "text area") for a, b in other), other
     rows = [n for n in steps[13].tree.values() if n["role"] == "option"]
     assert max(n["place"] for n in rows) == 1_000_000 and len(rows) < 60
     # Everything that can be used has a name or is in something that has one, a place, and can be used with the keyboard
@@ -90,7 +92,8 @@ def deeds():
 def more_deeds():
     """What needs more than a click: menus, trees, and the places of a text"""
     steps = listen(["do File press", "do New press", "do Lists press", "do A_tree press", "do Folder_2 press", "do Folder_2 open", "do Folder_1 open", "do Controls press", "do Name text 0 Grüße_an_alle", "do Name choose 5 3", "do Name insert 0 uu",
-                    "do Code press", "do scales.npk choose 4 0", "do scales.npk insert 0 // MOD", "do scales.npk choose 2000000 2000000", "do Wrap_long_lines open"])
+                    "do Code press", "do scales.npk choose 4 0", "do scales.npk insert 0 // MOD", "do scales.npk choose 2000000 2000000", "do Wrap_long_lines open",
+                    "do scales.npk choose 0 6", "do scales.npk insert 0", "do Controls press", "do Name choose 0 6", "do Name insert 0"])
     assert steps[0].good and steps[0].named("New")["role"] == "menu item" and steps[1].good
     assert all(n["name"] != "New" for n in steps[1].tree.values()), "a menu is gone after its entry was used"
     shown = [next(n for n in s.tree.values() if n["name"] == "Folder 2" and n["place"] == 18) for s in steps[4:7]]
@@ -100,6 +103,8 @@ def more_deeds():
     code = steps[13].named("scales.npk")
     assert code["value"].startswith("// MODscales;||") and code["number"] == 6, (code["value"][:30], code["number"])
     assert steps[14].good and steps[14].named("scales.npk")["number"] == len(code["value"].encode()) and not steps[15].good
+    # Nothing instead of something takes it away
+    assert steps[17].named("scales.npk")["value"].startswith("scales;||") and steps[20].named("Name")["value"] == "e_an_alle", (steps[17].named("scales.npk")["value"][:20], steps[20].named("Name")["value"])
     print("WP-TK-15 menus, trees and places in texts")
 
 
@@ -129,7 +134,15 @@ def follows(seed: int) -> tuple[int, int]:
     return said, every
 
 
+def held() -> None:
+    """Who wants to hear of keys that come up again does, and for everybody else not even a view is made"""
+    downs, ups, views, downs_2, ups_2, views_2 = map(int, program.both("held").split())
+    assert (downs, ups, views) == (5, 5, 10) and (downs_2, ups_2, views_2) == (5, 0, 5), (downs, ups, views, downs_2, ups_2, views_2)
+    print("WP-TK-15 keys that come up again")
+
+
 if __name__ == "__main__":
+    held()
     focus()
     deeds()
     more_deeds()

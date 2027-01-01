@@ -536,6 +536,7 @@ pub func:lay_out = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:wi
     int64:w = raw higher(0i64, raw lower(wide, ANY_WIDTH));
     if (p.wanted == w) { pass NIL; }
     p.wanted = w;
+    p.painted = false;
     drop list_clear(@p.lines);
     drop list_clear(@p.runs);
     drop list_clear(@p.more);

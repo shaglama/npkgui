@@ -8,6 +8,7 @@ use "../src/app/gallery.npk".*;
 use "../src/ui/shell.npk".*;
 use "../src/contracts/app_errors.npk".*;
 use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/shader_errors.npk".*;
 use "../src/contracts/render_errors.npk".*;
 
 async func:main = int32(cstring[]:argv) {
@@ -22,6 +23,7 @@ async func:main = int32(cstring[]:argv) {
 };
 func:failsafe = int32(Error:e) {
     pick (e) {
+        (EShdKernelSpan, CastRange) { exit 89i32; },
         (EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 104i32; },
         (OutOfBounds)       { exit 94i32; },
         (IntOverflow)       { exit 93i32; },

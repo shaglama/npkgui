@@ -1,0 +1,39 @@
+mod:npkgui_api;
+
+// The toolkit, for programs with windows. A program is a struct with a `view` that says what its window shows just now; run_app shows it. The text part alone is npkgui_text_api.
+pub use "../app/program.npk".{Program, WorkerEnds, NO_WORKERS};
+pub use "../app/application.npk".{AppDesc, AppEnd, app_desc, run_on, run_with};
+pub use "../app/run_app.npk".{run_app, tell_trouble};
+pub use "../app/desk.npk".{Desk, NoDesk, PlainDesk, plain_desk};
+pub use "../app/background.npk".{Background, background, worker_ends, background_files, tend_background, end_background, close_background, TaskEnd, TaskFacts, how_far, take_bytes, forget_task, read_soon, write_soon, list_soon, picture_soon, take_picture, run_soon, tell_helper, end_of_words};
+pub use "../app/file_chooser.npk".{FileChooser, FileWish, file_chooser, show_chooser, choose_file};
+pub use "../ui/box_style.npk".*;
+pub use "../ui/events.npk".*;
+pub use "../ui/theme.npk".*;
+pub use "../ui/motion.npk".*;
+pub use "../ui/ui.npk".*;
+pub use "../ui/controls.npk".*;
+pub use "../ui/text_edit.npk".{FieldLook, FieldUsed, field_look, text_input, text_field, text_area, choose_in, put_caret};
+pub use "../ui/menus.npk".*;
+pub use "../ui/views.npk".*;
+pub use "../ui/shell.npk".*;
+pub use "../ui/pictures.npk".*;
+pub use "../ui/icons.npk".{add_icon, add_icon_pack, icon_named};
+pub use "../ui/drawings.npk".{DrawingId, NO_DRAWING, load_drawing, forget_drawing, drawing_size, drawing, DrawingPart, NO_PART, part_name, is_part, DiagramUse, diagram};
+pub use "../ui/shader_box.npk".{ShaderRoom, UiShader, shade_node, pixels_in};
+pub use "../ui/instruments.npk".*;
+pub use "../ui/row_heights.npk".*;
+// Source code
+pub use "../ui/rope.npk".*;
+pub use "../ui/code_buffer.npk".*;
+pub use "../ui/code_editor.npk".*;
+pub use "../ui/find_bar.npk".*;
+// What a program says about itself to the loop that runs it
+pub use "../host/host_types.npk".{WaitFile};
+pub use "../../../npkrender-scene/src/contracts/scene.npk".{PictureId, NO_PICTURE};
+pub use "../host/console_host.npk".{restore_terminal};
+// What can end a program, for its failsafe
+pub use "../contracts/app_errors.npk".*;
+pub use "../contracts/ui_errors.npk".*;
+pub use "../contracts/render_errors.npk".*;
+pub use "../contracts/shader_errors.npk".*;

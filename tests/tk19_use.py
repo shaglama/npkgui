@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""WP-TK-13, WP-TK-15, WP-TK-18..21, WP-TK-38 (AT-TK-15, AT-TK-17, AT-TK-20, AT-TK-21, AT-TK-28): the gallery is used as somebody would, with the pointer and with the keyboard alone, and what a screen reader is told afterwards has to be
+"""WP-TK-07, WP-TK-13, WP-TK-15, WP-TK-18..21, WP-TK-38 (AT-TK-09, AT-TK-15, AT-TK-17, AT-TK-20, AT-TK-21, AT-TK-28): the gallery is used as somebody would, with the pointer and with the keyboard alone, and what a screen reader is told afterwards has to be
 right; its pages are the pictures they were; and then it is used by somebody who presses anything anywhere, which it has to survive, with the same result at -O0 and -O2."""
 
 import hashlib
+import io
 import json
 from pathlib import Path
 import random
 import re
 import sys
 
-import suite
+import suite            # says where numpy and Pillow are
+import numpy as np
+from PIL import Image
 
 program = suite.Program(suite.ROOT / "tests/ui_player.npk")
 GOLDEN = suite.ROOT / "tests/golden_ui.json"
@@ -237,6 +240,31 @@ def frame() -> None:
     assert b.find("dialog")["name"] == "About this gallery" and b.focused() == "About this gallery"
     assert "dialog" in [r["role"] for r in c.rows] and c.focused() in ("Close", "Copy details", "Done")
     assert not d.has("dialog") and "checked" not in d.find("check box", "Wrap long lines")["state"]
+    # Its title: a click is nothing, two make it large, and who pulls moves it, with a finger as well
+    asked = [program.folder / f"frame{i}" for i in range(4)]
+    play(f"""
+        click 400 15
+        wishes {asked[0]}
+        wait 600
+        click 400 15
+        click 400 15
+        wishes {asked[1]}
+        wait 600
+        move 400 15
+        down
+        move 402 17
+        move 420 30
+        move 440 40
+        up
+        move 500 40
+        wishes {asked[2]}
+        wait 600
+        finger 1 400 15
+        finger 1 420 40
+        finger 1 430 50
+        lift 1
+        wishes {asked[3]}""")
+    assert [[int(l.split()[0]) for l in a.read_text().splitlines()] for a in asked] == [[], [8], [10], [10]], [a.read_text() for a in asked]
     print("WP-TK-38 what divides the window, its dialogs and its list of commands")
 
 
@@ -268,6 +296,22 @@ def code() -> None:
     assert any(r["name"] == "4 replaced" for r in a.rows) and a.has("label", "Changed"), [r["name"] for r in a.rows if r["role"] == "label"]
     assert b.has("label", "As it was") and c.has("label", "3 carets") and c.has("label", "Changed")
     print("WP-TK-23 finding, replacing and many carets in the gallery")
+
+
+def long_use() -> None:
+    """Somebody who has seen every page stays on one for a long time. What belonged to the others is forgotten meanwhile, also while a bar is held, and nothing of this page is"""
+    rows = "\n".join(f"move 300 {120 + 37 * k % 480}\nwheel 0 3\nwait 20" for k in range(60))
+    tour = "\n".join(f'click "{p}"\nwait 100' for p in ("Controls", f'Lists"\n{rows}\nclick "A tree"\n{rows}\nclick "A table"\n{rows}\nclick "A table', "Colours", "Pictures", "Instruments", "Code"))
+    begin = f"{tour}\nclick 500 300\nmove 993 110\ndown\n"
+    end = "move 993 300\nmove 993 330\nup\ntype x\nwait 400\ntree"
+    (want,), _ = play(begin + end)
+    for more in range(620, 920, 60):
+        (got,), _ = play(begin + "\n".join(f"move 993 {150 + k % 90}" for k in range(more)) + "\n" + end)
+        assert got.rows == want.rows, next((a, b) for a, b in zip(got.rows, want.rows) if a != b)
+    typed = "type a\nkey Backspace\n"
+    (was, now), _ = play(tour + "\nclick 500 300\ntype b\nkey Backspace\ntree\n" + typed * 700 + "tree")
+    assert now.rows == was.rows, next((a, b) for a, b in zip(now.rows, was.rows) if a != b)
+    print("WP-TK-07 what is there stays what it is when the rest is forgotten")
 
 
 def fingers() -> None:
@@ -323,12 +367,13 @@ def fingers() -> None:
 
 
 def pictures() -> None:
-    """Seven pages at two scales, byte for byte as they were looked at"""
+    """The pages at two scales, byte for byte as they were looked at"""
     wanted = json.loads(GOLDEN.read_text())
     found = {}
     for name, theme, scale, script in [("gallery dark", "dark", 120, ""), ("gallery light", "light", 180, "click \"Name\"\nkey Ctrl+A\n"), ("gallery contrast", "contrast", 120, "key Tab\nkey Tab\nkey Tab\nkey Tab\nkey Tab\nkey Tab\nkey Tab\n"),
                                        ("gallery menu", "dark", 180, "click \"File\"\nkey Down\nkey Down\nkey Down\nkey Right\n"), ("gallery table", "light", 120, "click \"Lists\"\nclick \"A table\"\n"), ("gallery dialog", "dark", 120, "key F1\n"),
-                                       ("gallery code", "dark", 180, "click \"Code\"\nclick 700 250\nmove 240 90\nclick 242 288\nkey Ctrl+F\ntype gram\n")]:
+                                       ("gallery code", "dark", 180, "click \"Code\"\nclick 700 250\nmove 240 90\nclick 242 288\nkey Ctrl+F\ntype gram\n"),
+                                       ("gallery colours", "light", 120, "click \"Colours\"\n"), ("gallery pictures", "dark", 120, "click \"Pictures\"\n"), ("gallery instruments", "light", 120, "click \"Instruments\"\n")]:
         for level in "O0", "O2":
             _, (png,) = play(f"theme {theme}\n{script}wait 400\nshot", level, scale)
             digest = hashlib.sha256(png).hexdigest()[:16]
@@ -375,16 +420,74 @@ def one(seed: int) -> int:
     return len(Tree(trees[1].split(b"\x89PNG")[0].decode(errors="replace")).rows)
 
 
+def stays() -> None:
+    """What somebody reads in wrapped lines stays where it is while rows come above it that nobody has seen yet, and when the window gets another width; and what was folded stays folded"""
+    rng = random.Random(23)
+    file = program.folder / "long.npk"
+    file.write_text("".join("// " + " ".join("".join(rng.choices("abcdefgh", k=rng.randint(2, 9))) for _ in range(rng.choice((1, 4, 9, 30)))) + "\n" for _ in range(600)))
+    steps = [rng.randint(5, 90) for _ in range(40)]
+    _, shots = play(f"desk 1\nclick \"Code\"\nkey ctrl+o\nanswer 0 {file}\nuntil long.npk\nwait 500\nclick 400 300\nkey Ctrl+End\nwait 900\nwheel 0 400\nwait 900\nshot\n" + "".join(f"wheel 0 {d}\nwait 900\nshot\n" for d in steps)
+                    + "".join(f"size {w} 420 120\nwait 50\nsize 700 420 120\nwait 50\nshot\n" for w in (560, 900, 480)), size="700 420")
+    parts = [np.asarray(Image.open(io.BytesIO(s)).convert("RGB"))[68:394, 203:690].astype(int) for s in shots]
+    for k, (a, b, d) in enumerate(zip(parts, parts[1:], steps)):
+        assert (a[:-d] == b[d:]).all(), f"step {k}: {d} pixels up, and the text has moved by something else"
+    last = parts[len(steps)]
+    for k, after in enumerate(parts[len(steps) + 1:]):
+        # The first row may be another part of itself
+        assert any((last[max(s, 0):len(last) + min(s, 0)] == after[max(-s, 0):len(last) + min(-s, 0)]).all() for s in range(-200, 201)), f"width {k}: another row is at the top"
+    _, (a, b, c, d) = play("""
+        click "Code"
+        shot
+        click 242 288
+        move 500 500
+        shot
+        size 820 640
+        wait 50
+        size 1000 640
+        wait 50
+        shot
+        theme light
+        wait 50
+        theme dark
+        wait 50
+        shot""")
+    assert a != b and b == c == d
+    print("WP-TK-22 the text stays in its place, and folded, with new rows above it, another width and other colours")
+
+
+def editing(seed: int) -> int:
+    """Somebody writes, and much of the editor is what it was for the last picture. With other colours for a moment everything is made anew, and then the picture has to be the same"""
+    rng = random.Random(f"editing {seed}")
+    (theme, other), folder = rng.choice([("dark", "light"), ("light", "dark")]), program.folder / f"editing{seed}"
+    folder.mkdir()
+    lines = [f"size {rng.choice(['1000 640', '700 420'])} {rng.choice([120, 120, 150, 180])}", f"theme {theme}", 'click "Code"', "click 500 300"]
+    for moment in range(6):
+        for _ in range(rng.randint(1, 25)):
+            lines.append(rng.choice([f"type {rng.choice(['a', 'x = 1i64;', '{ }', 'func:f = ', '// 字 é', '(', '    '])}"] * 4 + [f"key {k}" for k in ("Enter", "Enter", "Backspace", "Backspace", "Delete", "Ctrl+Z", "Ctrl+Shift+Z", "Up", "Down", "Left", "Right", "End", "Home",
+                                     "PageDown", "PageUp", "Shift+Down", "Shift+End", "Ctrl+D", "Ctrl+Alt+Down", "Escape", "Tab", "Shift+Tab", "Ctrl+Home", "Ctrl+End", "Alt+Z")]
+                                    + [f"click {rng.randint(300, 600)} {rng.randint(150, 400)}", f"wheel 0 {rng.randint(-200, 200)}", f"click 242 {rng.randint(120, 400)}", "wait 30"]))
+        lines += [f"shot {folder}/{moment}a", f"theme {other}", f"tree {folder}/tree", f"theme {theme}", f"shot {folder}/{moment}b"]
+    (folder / "script").write_text("\n".join(lines) + "\n")
+    program.run("gallery", folder / "script")
+    for moment in range(6):
+        assert (folder / f"{moment}a").read_bytes() == (folder / f"{moment}b").read_bytes(), f"editing {seed}, moment {moment}: what was kept isn't what it would be now"
+    return 6
+
+
 if __name__ == "__main__":
-    program.no_floats()
+    # Shaders count with it, and what is handed to them
+    program.no_floats(r"instruments|\w+_refl|\w+_cpu_fb|q16_rt")
     controls()
     menus()
     text_menus()
     lists()
     frame()
     code()
+    long_use()
     fingers()
+    stays()
     pictures()
+    print(f"WP-TK-22 {sum(suite.spread(editing, list(range(suite.count(150)))))} moments while somebody writes: what was kept for the next picture is what it would be if it were made anew")
     people = suite.count(120)
     rows = suite.spread(one, list(range(people)))
     print(f"WP-TK-13 PASS: {people} people who press anything, {250 * people} times, have done no harm")

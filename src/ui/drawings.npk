@@ -1,0 +1,125 @@
+mod:drawings;
+
+// SVG drawings of a program: sharp at every size, in the colours of the theme where they name these (icons.npk says how), with text in the program's fonts and with the pictures that are in the file. Of a diagram the program hears which part is under the pointer.
+// A drawing is compiled once, when it is loaded. After that it is drawn in any size and with any theme, and the file isn't looked at again.
+use "../../../npksvg/src/api/npksvg_api.npk".*;
+use "../../../npkrender-scene/src/assets/pictures.npk".{Pictures, read_svg_pictures, drop_picture};
+use "../../../npkrender-scene/src/contracts/scene.npk".{PictureId};
+use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
+use "../text/paragraph.npk".{TextEngine};
+use "../text/drawing_text.npk".*;
+use "../system/os_files.npk".{same_text};
+use "./box_style.npk".*;
+use "./events.npk".*;
+use "./icons.npk".*;
+use "./ui.npk".*;
+use "./ui_paint.npk".{PICTURE_ICON};
+use "./pictures.npk".{PictureSize};
+use "./shader_box.npk".{pixels_in};
+
+// What npksvg asks for: text is outlined with the fonts of the program. A file that the drawing names is never opened, wherever it is; pictures have to be in it
+struct:DrawingHooks = { UiTools:tools; int64:text; };       // the last is an address, like those in UiTools: the compiler of drawings takes nothing with a pointer in it
+struct:HeldText = { wild DrawingText->:at; };
+func:number_of_text = int64(DrawingText->:t) never fails { HeldText:h = HeldText{ at: t =>! wild DrawingText-> }; pass <-((@h) =>! wild int64->); };
+impl:DrawingHooks:SvgHooks = {
+    func:text_outline = SvgRunSize(DrawingHooks->:self, SvgTextRun:run, fixed uint8[]:text, fixed uint8[]:family, List<PathCmd>->:out) never fails {
+        pass (raw outline_text((#wild_ptr<TextEngine>(self.tools.engine)) =>! TextEngine->, (#wild_ptr<ShapeSession>(self.tools.session)) =>! ShapeSession->, (#wild_ptr<DrawingText>(self.text)) =>! DrawingText->, run, text, family, out));
+    };
+    func:resolve_href = bool(DrawingHooks->:_~self, fixed uint8[]:_~href, List<uint8>->:_~out) never fails { pass false; };
+};
+
+// --- To have one
+#[derive(Copy)]
+pub struct:DrawingId = { int64:id; };
+pub fixed DrawingId:NO_DRAWING = DrawingId{ id: -1i64 };
+// From an SVG file, packed or not. NO_DRAWING when it can't be read, or when it is made to take all memory or time
+pub func:load_drawing = DrawingId(Ui->:ui, fixed uint8[]:file) never fails {
+    SvgCompileOptions:o = raw svg_options();
+    o.keep_ids = true;
+    DrawingText:text = raw drawing_text(raw engine_of(ui));
+    DrawingHooks:h = DrawingHooks{ tools: ui.tools, text: raw number_of_text(@text) };
+    CompiledSvg:c = raw compile_svg_bytes(file, @o, @h);
+    if ((c.status.code != SvgError.None) || (c.words.count == 0i64)) { pass NO_DRAWING; }
+    List<PictureId>:pictures = raw list_init::<PictureId>(1i64);
+    drop read_svg_pictures(raw pictures_of(ui), c.words[0i64...c.words.count], @pictures);
+    pass DrawingId{ id: raw keep_drawing(raw icons_of(ui), move(c.words), move(pictures)) };
+};
+pub func:forget_drawing = NIL(Ui->:ui, DrawingId:d) never fails {
+    Icons->:k = raw icons_of(ui);
+    if (!(raw is_drawing(k, d.id))) { pass NIL; }
+    Pictures->:p = raw pictures_of(ui);
+    int64:i = 0i64;
+    while (i < k.list[d.id].pictures.count) decreases (k.list[d.id].pictures.count - i) { drop drop_picture(p, k.list[d.id].pictures[i]); i = i + 1i64; }
+    drop forget_icon(k, d.id);
+    pass NIL;
+};
+// How large it wants to be, in 64ths of a logical pixel; 0 when it isn't there
+pub func:drawing_size = PictureSize(Ui->:ui, DrawingId:d) never fails {
+    Icons->:k = raw icons_of(ui);
+    if (!(raw is_drawing(k, d.id))) { pass PictureSize{ width: 0i64, height: 0i64 }; }
+    SvgInfo:q = raw info_of(k, d.id);
+    pass PictureSize{ width: raw between(q.width >> 18i64, 1i64, LARGEST), height: raw between(q.height >> 18i64, 1i64, LARGEST) };
+};
+fixed int64:LARGEST = 1048576i64;               // 16,384 pixels
+
+// --- To show it
+// So many logical pixels wide and high, as large as fits in there; 0 for one of them is whatever the other one makes of it, and for both it is as large as the file says
+func:put_drawing = int64(Ui->:ui, Look:l, string:name, DrawingId:d, int64:width, int64:height) never fails {
+    PictureSize:s = raw drawing_size(ui, d);
+    if (s.width < 1i64) { pass (raw put_fixed(ui, raw look(raw box_style()), 0i64, 0i64)); }
+    int64:w = is (width > 0i64) : width << 6i64 : (is (height > 0i64) : (s.width * (height << 6i64)) / s.height : s.width);
+    int64:h = is (height > 0i64) : height << 6i64 : (is (width > 0i64) : (s.height * (width << 6i64)) / s.width : s.height);
+    int64:n = raw put_fixed(ui, l, raw between(w, 1i64, LARGEST), raw between(h, 1i64, LARGEST));
+    drop name_node(ui, n, string_bytes(name));
+    ui.nodes[n].picture = d.id;
+    ui.nodes[n].picture_kind = PICTURE_ICON;
+    ui.nodes[n].color = ui.theme.text;
+    pass n;
+};
+func:between = int64(int64:v, int64:least, int64:most) pure never fails { pass (is (v < least) : least : (is (v > most) : most : v)); };
+func:drawing_look = Look() never fails { Look:l = raw look(raw box_style()); l.role = Role.Image; l.box.shrink = 0i64; l.box.own = Place.Start; pass l; };
+// `name` is what somebody hears who can't see it
+pub func:drawing = NIL(Ui->:ui, string:name, DrawingId:d, int64:width, int64:height) never fails { discard(raw put_drawing(ui, raw drawing_look(), name, d, width, height)); pass NIL; };
+
+// A part of a diagram: the element with an id in the file that was drawn last at this place, or that this one is in
+#[derive(Copy)]
+pub struct:DrawingPart = { int64:drawing; int64:from; int64:to; };
+pub fixed DrawingPart:NO_PART = DrawingPart{ drawing: -1i64, from: 0i64, to: 0i64 };
+pub func:part_name = string(Ui->:ui, DrawingPart:p) never fails {
+    Icons->:k = raw icons_of(ui);
+    if (!(raw is_drawing(k, p.drawing)) || (p.to <= p.from)) { pass ""; }
+    List<uint8>:b = raw list_init::<uint8>(p.to - p.from + 1i64);
+    int64:i = p.from;
+    while (i < p.to) decreases (p.to - i) { drop list_push(@b, raw byte_of(k, p.drawing, i)); i = i + 1i64; }
+    fixed uint8[]:t = b[0i64...b.count];
+    pass string_concat(string_from_bytes(t.ptr, t.len), "");
+};
+pub func:is_part = bool(Ui->:ui, DrawingPart:p, string:id) never fails { string:n = raw part_name(ui, p); pass (p.to > p.from) && (raw same_text(string_bytes(n), string_bytes(id))); };
+#[derive(Copy)]
+pub struct:DiagramUse = { DrawingPart:over; DrawingPart:clicked; };
+// What is at a place of the window, in 64ths of a logical pixel, when the drawing lies in this box. It is asked of the curves, not of the pixels
+func:part_at = DrawingPart(Ui->:ui, DrawingId:d, Placed:p, int64:x, int64:y) never fails {
+    Icons->:k = raw icons_of(ui);
+    if (!(raw is_drawing(k, d.id)) || (p.width < 1i64)) { pass NO_PART; }
+    // The box goes to whole pixels when it is drawn
+    int64:x0 = raw pixels_in(p.x, ui.scale_120);
+    int64:y0 = raw pixels_in(p.y, ui.scale_120);
+    SvgViewport:v = SvgViewport{ x: x0 << 6i64, y: y0 << 6i64, w: ((raw pixels_in(p.x + p.width, ui.scale_120)) - x0) << 6i64, h: ((raw pixels_in(p.y + p.height, ui.scale_120)) - y0) << 6i64, scale_120: ui.scale_120 };
+    SvgHit:h = raw hit_of(k, d.id, v, (x * ui.scale_120) / 120i64, (y * ui.scale_120) / 120i64);
+    if (!h.hit || (h.id_len < 1i64)) { pass NO_PART; }
+    pass DrawingPart{ drawing: d.id, from: h.id_from, to: h.id_from + h.id_len };
+};
+// The same, and says which part is under the pointer and which one was clicked; NO_PART when it is none that has an id. Who can't use a pointer can't get at the parts, so what they do has to be somewhere else in the window, too
+pub func:diagram = DiagramUse(Ui->:ui, string:name, DrawingId:d, int64:width, int64:height) never fails {
+    drop known_as(ui, name);
+    int64:key = raw coming_key(ui);
+    DiagramUse:u = DiagramUse{ over: NO_PART, clicked: NO_PART };
+    Placed:p = raw place_of(ui, key);
+    if (raw is_hovered(ui, key)) { u.over = raw part_at(ui, d, p, ui.pointer_x, ui.pointer_y); }
+    if (raw was_clicked(ui, key)) { u.clicked = raw part_at(ui, d, p, ui.pointer_x, ui.pointer_y); }
+    Look:l = raw drawing_look();
+    l.flags = CLICKS;
+    if (u.over.to > u.over.from) { l.pointer = Pointer.Hand; }
+    discard(raw put_drawing(ui, l, name, d, width, height));
+    pass u;
+};

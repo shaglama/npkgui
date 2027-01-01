@@ -13,6 +13,10 @@ use "../ui/events.npk".*;
 use "../ui/icons.npk".*;
 use "../ui/ui.npk".*;
 use "../ui/ui_paint.npk".*;
+use "../ui/shader_box.npk".{end_shaders, is_shaded};
+use "../../../npkrender-scene/src/api/scene_renderer.npk".{GpuState};
+use "../../../npkrender-scene/src/assets/shaders.npk".{shader_slot};
+use "../../../npkrender-scene/src/contracts/scene.npk".{ShaderId};
 use "../ui/shell.npk".{edge_under, pointer_of_edge};
 use "../ui/catalog.npk".{read_catalog, read_words};
 use "../ui/inspector.npk".{turn_inspector, note_figures};
@@ -46,12 +50,14 @@ pub struct:Asked = { List<AskedWindow>:list; List<uint8>:titles; };         // w
 struct:AppWindow = {
     Ui:ui; UiEvents:events; Scene:scene; List<AppPop>:pops; bool:unfocused;            // `unfocused`: nobody has the keyboard, but for a menu of ours perhaps
     int64:host; SurfaceId:surface; bool:open; bool:opened;                  // its number at the host; `opened`: it has a size
-    bool:dirty; bool:may_draw; bool:asleep; bool:late; bool:lost_picture;                     // `late`: there was no free picture to draw into
+    bool:dirty; bool:stale;                     // it has to be painted; before that it has to be described, for something is different that no event has told
+    bool:may_draw; bool:asleep; bool:late; bool:lost_picture;                     // `late`: there was no free picture to draw into
     int64:width; int64:height;                  // logical
+    int64:painted_at;                           // the time that its last picture shows: a caret that blinks is there or not
     int64:not_before;                           // for what moves without anything being different: no more often than a screen shows it
     bool:inspects;
     bool:shut; List<uint8>:title;
-    AccessPast:told; bool:told_once;            // what a screen reader knows of it
+    AccessPast:told; AccessUpdate:news; bool:told_once;         // what a screen reader knows of it, and room for what it doesn't yet
     bool:screen; bool:turning; bool:paused; int64:turned_by; int64:pixels_w; int64:pixels_h;     // a screen without a window system; a picture is on its way to it, and there by `turned_by`, whether the screen says so or not; it belongs to somebody else just now
 };
 pub struct:AppEnd = { int64:frames; int64:views; bool:lost; string:trouble; };             // `lost`: the window system went away
@@ -61,7 +67,7 @@ fixed int64:BLINK_HALF = 530000000i64;
 fixed int64:BLINK_LASTS = 10000000000i64;
 
 func:app_window = AppWindow(UiTools:tools, Theme:theme, int64:host, int64:number) never fails {
-    AppWindow:w = AppWindow{ ui: raw new_ui(tools, theme), events: raw ui_events(), scene: raw new_scene(), pops: raw list_init::<AppPop>(2i64), unfocused: false, host: host, surface: NO_SURFACE, open: true, opened: false, dirty: true, may_draw: false, asleep: false, late: false, lost_picture: false, width: 0i64, height: 0i64, not_before: 0i64, inspects: false, shut: false, title: raw list_init::<uint8>(32i64), told: raw access_past(), told_once: false, screen: false, turning: false, paused: false, turned_by: 0i64, pixels_w: 0i64, pixels_h: 0i64 };
+    AppWindow:w = AppWindow{ ui: raw new_ui(tools, theme), events: raw ui_events(), scene: raw new_scene(), pops: raw list_init::<AppPop>(2i64), unfocused: false, host: host, surface: NO_SURFACE, open: true, opened: false, dirty: true, stale: true, may_draw: false, asleep: false, late: false, lost_picture: false, width: 0i64, height: 0i64, painted_at: 0i64, not_before: 0i64, inspects: false, shut: false, title: raw list_init::<uint8>(32i64), told: raw access_past(), news: raw access_update(), told_once: false, screen: false, turning: false, paused: false, turned_by: 0i64, pixels_w: 0i64, pixels_h: 0i64 };
     w.ui.window = number;
     w.ui.can_pop = true;
     w.ui.now = mono_now();
@@ -69,7 +75,7 @@ func:app_window = AppWindow(UiTools:tools, Theme:theme, int64:host, int64:number
 };
 func:window_at = int64(List<AppWindow>->:l, int64:host) never fails { int64:i = 0i64; while (i < (<-l).count) decreases ((<-l).count - i) { if ((<-l)[i].open && ((<-l)[i].host == host)) { pass i; } i = i + 1i64; } pass -1i64; };
 func:windows_open = int64(List<AppWindow>->:l) never fails { int64:n = 0i64; int64:i = 0i64; while (i < (<-l).count) decreases ((<-l).count - i) { if ((<-l)[i].open) { n = n + 1i64; } i = i + 1i64; } pass n; };
-// When the caret is seen or not seen next, or -1
+// When the caret is seen or not seen next, after `now`, or -1. At the end it stays
 func:next_blink = int64(Ui->:ui, int64:now) never fails {
     if ((ui.caret_since < 0i64) || !ui.active || ui.theme.still || (now - ui.caret_since >= BLINK_LASTS)) { pass -1i64; }
     pass ui.caret_since + ((((now - ui.caret_since) / BLINK_HALF) + 1i64) * BLINK_HALF);
@@ -104,11 +110,12 @@ func:took = NIL(AppWindow->:w, HostEvent:e, HostEvents->:from) never fails {
             w.asleep = (e.d & WINDOW_ASLEEP) != 0i64;
             w.opened = true;
             w.dirty = true;
+            w.stale = true;
         },
         (HostEventKind.MayDraw) { w.may_draw = true; },
-        (HostEventKind.DrawAll) { w.lost_picture = true; w.dirty = true; },
+        (HostEventKind.DrawAll) { w.lost_picture = true; w.dirty = true; w.stale = true; },
         (HostEventKind.CloseAsked) { UiEvent:c = raw ui_event(UiEventKind.CloseAsked); c.time_ns = w.ui.now; drop put_event(@w.events, c, from.bytes[0i64...0i64]); },
-        (HostEventKind.Deed) { if (raw access_do(@w.ui, e.a, raw deed_of(e.b), e.c, e.d, from.bytes[e.from...e.to])) { UiEvent:c = raw ui_event(UiEventKind.Wake); c.time_ns = w.ui.now; drop put_event(@w.events, c, from.bytes[0i64...0i64]); } },
+        (HostEventKind.Deed) { UiEvent:c = raw ui_event(UiEventKind.Deed); c.time_ns = w.ui.now; c.key = e.a; c.button = e.b; c.from = e.c; c.to = e.d; drop put_event(@w.events, c, from.bytes[e.from...e.to]); },
         (HostEventKind.KnownAs) { drop list_clear(@w.ui.handle); drop add_all(@w.ui.handle, from.bytes[e.from...e.to]); },
         (HostEventKind.Input) { drop put_event(@w.events, e.e, from.bytes[e.from...e.to]); },
         (*) { }
@@ -131,6 +138,7 @@ func:take_all<P: Program, H: Host, D: Desk> = int64(P->:p, H->:h, D->:desktop, A
             if (edge != 0i64) { drop h.do_wish(w.host, UiWish{ kind: WishKind.Resize, from: 0i64, to: 0i64, n: edge, a: 0i64, b: 0i64 }, w.ui.wish_bytes[0i64...0i64], now, out); continue; }
         }
         if (w.inspects && (e.kind == UiEventKind.KeyDown) && (e.key == KEY_F1 + 11i64) && ((e.mods & MOD_ALL) == 0i64)) { drop turn_inspector(@w.ui); w.dirty = true; views = views + (raw describe(p, raw apart(@w.ui))); continue; }
+        if (!(raw is_heard(@w.ui, e))) { continue; }
         views = views + (raw take_one(p, raw apart(@w.ui), @w.events, e));
         w.dirty = true;
         if ((e.kind == UiEventKind.CloseAsked) && !w.ui.stays) { w.shut = true; }
@@ -187,7 +195,7 @@ pub async func:run_step<P: Program, H: Host, D: Desk> = int64(P->:p, H->:h, D->:
             if (u.windows[i].asleep != u.windows[i].paused) {
                 u.windows[i].paused = u.windows[i].asleep;
                 u.windows[i].turning = false;
-                if (u.windows[i].paused) { drop pause_screen(r, u.windows[i].surface); } else { drop resume_screen(r, u.windows[i].surface); u.windows[i].dirty = true; }
+                if (u.windows[i].paused) { drop pause_screen(r, u.windows[i].surface); } else { drop resume_screen(r, u.windows[i].surface); u.windows[i].dirty = true; u.windows[i].stale = true; }
             }
             if (raw is_ready(raw screen_file(r, u.windows[i].surface))) { drop screen_events(r, u.windows[i].surface); u.windows[i].turning = false; u.windows[i].late = false; }
             if ((u.windows[i].turning || u.windows[i].late) && (now >= u.windows[i].turned_by)) { u.windows[i].turning = false; u.windows[i].late = false; }
@@ -199,8 +207,9 @@ pub async func:run_step<P: Program, H: Host, D: Desk> = int64(P->:p, H->:h, D->:
             drop h.close_window(u.windows[i].host);
             drop desktop.desk_closed(u.windows[i].host, now);
             u.windows[i].open = false;
+            drop end_shaders(@u.windows[i].ui);
         }
-        if (u.windows[i].open && u.windows[i].opened) { relay (await draw_due(p, h, desktop, r, u, i, now, gpu)); relay (await tend_pops(h, r, u, i, now, gpu)); int64:t = raw next_of(@u.windows[i], now); if ((t >= 0i64) && ((next < 0i64) || (t < next))) { next = t; } }
+        if (u.windows[i].open && u.windows[i].opened) { if (u.windows[i].ui.known_shaders.count > 0i64) { drop look_at_shaders(r, @u.windows[i]); } relay (await draw_due(p, h, desktop, r, u, i, now, gpu)); relay (await tend_pops(h, r, u, i, now, gpu)); int64:t = raw next_of(@u.windows[i], now); if ((t >= 0i64) && ((next < 0i64) || (t < next))) { next = t; } }
         i = i + 1i64;
     }
     if ((raw windows_open(@u.windows)) == 0i64) { u.ended = true; }
@@ -213,8 +222,10 @@ func:new_abilities = NIL(Running->:u, int64:can) never fails {
     while (i < u.windows.count) decreases (u.windows.count - i) {
         if (u.windows[i].ui.desk != can) {
             if (((u.windows[i].ui.desk ^ can) & DESK_READER) != 0i64) { AccessPast:fresh = raw access_past(); u.windows[i].told = move(fresh); u.windows[i].told_once = false; }
+            if (((u.windows[i].ui.desk ^ can) & DESK_KEYS) != 0i64) { drop wish(@u.windows[i].ui, WishKind.PlainKeys, string_bytes(""), is ((can & DESK_KEYS) != 0i64) : 1i64 : 0i64); }
             u.windows[i].ui.desk = can;
             u.windows[i].dirty = true;
+            u.windows[i].stale = true;
         }
         i = i + 1i64;
     }
@@ -232,9 +243,8 @@ func:take_look = NIL(Running->:u, HostEvent:e) never fails {
     pass NIL;
 };
 func:tell_tree<D: Desk> = NIL(D->:desktop, AppWindow->:w, int64:now) never fails {
-    AccessUpdate:a = raw access_update();
-    drop access_changes(@w.ui, @w.told, @a);
-    if ((a.nodes.count > 0i64) || (a.moved.count > 0i64) || (a.gone.count > 0i64) || a.refocused || !w.told_once) { drop desktop.desk_tree(w.host, w.title[0i64...w.title.count], @a, !w.told_once, now); w.told_once = true; }
+    drop access_changes(@w.ui, @w.told, @w.news);
+    if ((w.news.nodes.count > 0i64) || (w.news.moved.count > 0i64) || (w.news.gone.count > 0i64) || w.news.refocused || !w.told_once) { drop desktop.desk_tree(w.host, w.title[0i64...w.title.count], @w.news, !w.told_once, now); w.told_once = true; }
     pass NIL;
 };
 // --- More windows
@@ -283,11 +293,12 @@ func:took_pop = NIL(AppWindow->:w, int64:k, HostEvent:e, HostEvents->:from) neve
             drop place_pop(@w.ui, w.pops[k].key, BoxQ6{ x0: x, y0: y, x1: x + (e.a << 6i64), y1: y + (e.b << 6i64) });
             w.pops[k].opened = true;
             w.dirty = true;
+            w.stale = true;
         },
         (HostEventKind.MayDraw) { w.pops[k].may_draw = true; },
         (HostEventKind.Released) { w.pops[k].late = false; },
         (HostEventKind.DrawAll) { w.pops[k].dirty = true; },
-        (HostEventKind.CloseAsked) { drop shut_layer(@w.ui, w.pops[k].key); w.dirty = true; },
+        (HostEventKind.CloseAsked) { drop shut_layer(@w.ui, w.pops[k].key); w.dirty = true; w.stale = true; },
         (HostEventKind.Input) {
             // The keyboard only goes round in the family
             if (e.e.kind == UiEventKind.FocusIn) { w.unfocused = false; pass NIL; }
@@ -323,7 +334,7 @@ async func:tend_pops<H: Host> = NIL(H->:h, SceneRenderer->:r, Running->:u, int64
         while (j < u.windows[i].ui.pops.count) decreases (u.windows[i].ui.pops.count - j) { if (u.windows[i].ui.pops[j].key == u.windows[i].pops[k].key) { there = true; } j = j + 1i64; }
         if (!there && (u.windows[i].pops[k].key != 0i64)) { relay (await end_pop(h, r, u, i, k)); }
     }
-    if ((u.windows[i].pops.count == 0i64) && u.windows[i].unfocused) { u.windows[i].unfocused = false; UiEvent:e = raw ui_event(UiEventKind.FocusOut); e.time_ns = now; drop put_event(@u.windows[i].events, e, string_bytes("")); u.windows[i].dirty = true; }
+    if ((u.windows[i].pops.count == 0i64) && u.windows[i].unfocused) { u.windows[i].unfocused = false; UiEvent:e = raw ui_event(UiEventKind.FocusOut); e.time_ns = now; drop put_event(@u.windows[i].events, e, string_bytes("")); u.windows[i].dirty = true; u.windows[i].stale = true; }
     k = 0i64;
     while (k < u.windows[i].ui.pops.count) decreases (u.windows[i].ui.pops.count - k) {
         UiPop:p = u.windows[i].ui.pops[k];
@@ -349,6 +360,7 @@ async func:tend_pops<H: Host> = NIL(H->:h, SceneRenderer->:r, Running->:u, int64
             u.windows[i].ui.can_pop = false;
             drop list_clear(@u.windows[i].ui.pops);
             u.windows[i].dirty = true;
+            u.windows[i].stale = true;
             break;
         }
         drop list_push(@u.windows[i].pops, AppPop{ key: p.key, host: host, surface: NO_SURFACE, scene: raw new_scene(), opened: false, may_draw: false, late: false, dirty: true, width: 0i64, height: 0i64, over_x: ox, over_y: oy });
@@ -390,7 +402,7 @@ func:next_of = int64(AppWindow->:w, int64:now) never fails {
     if (w.screen && (w.turning || w.late) && !w.asleep) { pass w.turned_by; }
     if (!w.may_draw || w.asleep || w.late || w.turning) { pass -1i64; }
     if (w.dirty) { pass now; }
-    int64:t = raw next_blink(@w.ui, now);
+    int64:t = raw next_blink(@w.ui, w.painted_at);
     int64:rests = raw finger_until(@w.ui);
     if ((rests >= 0i64) && ((t < 0i64) || (rests < t))) { t = rests; }
     if ((w.ui.wake_at >= 0i64) && ((t < 0i64) || (w.ui.wake_at < t))) { t = w.ui.wake_at; }
@@ -402,16 +414,37 @@ func:tell_figures = NIL(SceneRenderer->:r, Ui->:ui) never fails {
     drop note_figures(ui, FrameFigures{ by_gpu: r.stats.drawn_by == RendererKind.Gpu, all_ns: r.times.ns[(r.times.next + 127i64) % 128i64], look_ns: r.stats.look_ns, supply_ns: r.stats.supply_ns, draw_ns: r.stats.draw_ns, commands: r.stats.commands, batches: r.stats.batches, damage: r.stats.damage });
     pass NIL;
 };
+// Which of a window's shaders the GPU can draw with in the next frame
+func:look_at_shaders = NIL(SceneRenderer->:r, AppWindow->:w) never fails {
+    bool:here = false;                          // the processor draws this window anyway
+    int64:k = w.surface.id & 4095i64;
+    if ((w.surface.id > 0i64) && (k < r.surfaces.count)) { here = r.surfaces[k].only_here; }
+    int64:i = 0i64;
+    while (i < w.ui.known_shaders.count) decreases (w.ui.known_shaders.count - i) {
+        int64:at = raw shader_slot(@r.assets.shaders, ShaderId{ id: w.ui.known_shaders[i].id });
+        bool:there = (r.state == GpuState.Ready) && !here && !w.screen && (at > 0i64) && (at < r.gpu.drawn_there.count);
+        if (there) { there = r.gpu.drawn_there[at]; }
+        if (there != w.ui.known_shaders[i].ready) { w.ui.known_shaders[i].ready = there; w.dirty = true; w.stale = true; }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
 async func:draw_due<P: Program, H: Host, D: Desk> = NIL(P->:p, H->:h, D->:desktop, SceneRenderer->:r, Running->:u, int64:i, int64:now, bool:gpu) {
     if (!u.windows[i].may_draw || u.windows[i].asleep || u.windows[i].late || u.windows[i].turning) { pass NIL; }
     int64:rested = raw finger_rests(p, raw apart(@u.windows[i].ui), now);
     if (rested > 0i64) { u.views = u.views + rested; u.windows[i].dirty = true; drop do_wishes(h, desktop, @u.windows[i], now, @u.news, @u.asked); }
     bool:moves = (u.windows[i].ui.wake_at >= 0i64) && (u.windows[i].ui.wake_at <= now) && (now >= u.windows[i].not_before);
-    if (moves || u.windows[i].dirty) {
+    int64:blink = raw next_blink(@u.windows[i].ui, u.windows[i].painted_at);
+    bool:blinks = (blink >= 0i64) && (blink <= now) && (now >= u.windows[i].not_before);
+    if (moves || blinks || u.windows[i].dirty) {
         if (now > u.windows[i].ui.now) { u.windows[i].ui.now = now; }
-        // Once more, for what has come of time alone
-        u.views = u.views + (raw describe(p, raw apart(@u.windows[i].ui)));
-        drop do_wishes(h, desktop, @u.windows[i], now, @u.news, @u.asked);
+        u.windows[i].painted_at = u.windows[i].ui.now;
+        // Once more, for what has come of time alone. After an event nothing is different that the event's own view doesn't have
+        if (moves || u.windows[i].stale || u.windows[i].ui.again) {
+            u.views = u.views + (raw describe(p, raw apart(@u.windows[i].ui)));
+            drop do_wishes(h, desktop, @u.windows[i], now, @u.news, @u.asked);
+            u.windows[i].stale = false;
+        }
         if (u.windows[i].screen) { PictureId:mark = raw pointer_picture(r, u, i); drop paint_screen(@u.windows[i], mark); }
         else {
             drop paint_window(@u.windows[i], raw shadow_of(u.windows[i].ui.states));
@@ -437,6 +470,18 @@ async func:draw_due<P: Program, H: Host, D: Desk> = NIL(P->:p, H->:h, D->:deskto
     if (u.windows[i].surface.id == NO_SURFACE.id) { SurfaceId:s = relay (await open_surface(r, move(d))); u.windows[i].surface = s; }
     else { discard(raw resize_surface(r, u.windows[i].surface, d.width, d.height)); }
     FrameResult:q = relay (await draw_scene(r, u.windows[i].surface, @u.windows[i].scene, now));
+    // The GPU has gone in the middle of this frame, and what its shaders were to draw isn't there. It is made anew before anybody sees it
+    if ((q.became == FrameEnd.Shown) && (q.drawn_by == RendererKind.Processor) && (raw is_shaded(@u.windows[i].ui))) {
+        List<PixelBox>:before = raw list_init::<PixelBox>(r.damage.count + 1i64);
+        int64:k = 0i64;
+        while (k < r.damage.count) decreases (r.damage.count - k) { drop list_push(@before, r.damage[k]); k = k + 1i64; }
+        drop look_at_shaders(r, @u.windows[i]);
+        u.views = u.views + (raw describe(p, raw apart(@u.windows[i].ui)));
+        drop paint_window(@u.windows[i], raw shadow_of(u.windows[i].ui.states));
+        q = relay (await draw_scene(r, u.windows[i].surface, @u.windows[i].scene, now));
+        k = 0i64;
+        while (k < before.count) decreases (before.count - k) { drop list_push(@r.damage, before[k]); k = k + 1i64; }
+    }
     u.windows[i].dirty = false;
     u.windows[i].not_before = now + SHORTEST_FRAME;
     if (q.became == FrameEnd.Shown) {
@@ -479,7 +524,7 @@ func:paint_window = NIL(AppWindow->:w, int64:margin) never fails {
     pass NIL;
 };
 func:say_typing<H: Host, D: Desk> = NIL(H->:h, D->:desktop, AppWindow->:w) never fails {
-    TypingState:t = TypingState{ typing: w.ui.typing && w.ui.active, secret: w.ui.secret, many_lines: w.ui.many_lines, caret: w.ui.caret, at: w.ui.around_at, anchor: w.ui.around_anchor };
+    TypingState:t = TypingState{ typing: w.ui.typing && w.ui.active, secret: w.ui.secret, many_lines: w.ui.many_lines, caret: w.ui.caret, on_screen: raw h.on_screen(w.host, w.ui.caret), at: w.ui.around_at, anchor: w.ui.around_anchor };
     if (!t.typing) { t.at = 0i64; t.anchor = 0i64; }
     drop desktop.desk_typing(w.host, t, w.ui.around[0i64...(is (t.typing) : w.ui.around.count : 0i64)]);
     drop h.set_typing(w.host, t, w.ui.around[0i64...(is (t.typing) : w.ui.around.count : 0i64)]);
@@ -530,7 +575,7 @@ async func:run_windows<P: Program, H: Host, D: Desk> = AppEnd(P->:p, H->:h, D->:
     if (gpu) { drop use_gpu(@r, raw gpu_setup(driver)); }
     TextEngine:engine = raw text_engine(d.fonts);
     Icons:icons = raw new_icons();
-    UiTools:tools = UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures) };
+    UiTools:tools = UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures), shaders: raw number_of_shaders(@r.assets.shaders) };
     Running:u = raw running();
     u.name = string_concat(d.name, "");
     u.framed = d.framed;
@@ -557,7 +602,7 @@ async func:run_windows<P: Program, H: Host, D: Desk> = AppEnd(P->:p, H->:h, D->:
         PointQ6:size = raw surface_size(@r, s1);
         bool:more = raw h.sized(host, size.x, size.y, @u.news);
         if (size.x > 0i64) { u.windows[0i64].surface = s1; u.windows[0i64].pixels_w = size.x; u.windows[0i64].pixels_h = size.y; break; }
-        if (!more) { drop h.end_host(); pass AppEnd{ frames: 0i64, views: 0i64, lost: true, trouble: "no screen" }; }
+        if (!more) { drop h.end_host(); relay (await end_renderer(@r)); pass AppEnd{ frames: 0i64, views: 0i64, lost: true, trouble: "no screen" }; }
     }
     List<WaitFile>:files = raw list_init::<WaitFile>(8i64);
     int64:most = 9223372036854775807i64;
@@ -581,6 +626,8 @@ async func:run_windows<P: Program, H: Host, D: Desk> = AppEnd(P->:p, H->:h, D->:
         if (d.waker >= 0i64) { drop list_push(@files, WaitFile{ file: d.waker, reads: true, writes: false }); }
         drop wait_for(files[0i64...files.count], u.next);
     }
+    // A screen gets back what it showed before, as long as it is still ours
+    if (screen && (u.windows.count > 0i64)) { relay (await close_surface(@r, u.windows[0i64].surface)); }
     drop h.end_host();
     relay (await end_renderer(@r));
     pass AppEnd{ frames: u.frames, views: u.views, lost: u.lost, trouble: "" };

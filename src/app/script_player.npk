@@ -21,6 +21,8 @@ mod:script_player;
 //     inspect                 what F12 does where a program allows it: figures, then boxes, then neither
 //     shot out.png            a picture
 //     tree out.txt            what a screen reader would be told
+//     keys 200 out.txt        a letter and BackSpace in turn, each with its picture. Every one gets a line in the file: how many nanoseconds it took to take it, to tell a screen reader of it where there is one (see `desk`), to paint and to
+//                             draw, and how often the window was described for it
 use "../../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS, Scene, new_scene, end_scene, SurfaceId, SurfaceKind, surface_desc, open_surface, close_surface, draw_scene, surface_as_file, end_renderer, PictureFile, FileKind};
 use "../../../npkrender-scene/src/contracts/geometry.npk".{higher_of, lower_of};
 use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
@@ -37,6 +39,7 @@ use "../ui/icons.npk".*;
 use "../ui/ui.npk".*;
 use "../ui/ui_paint.npk".*;
 use "../ui/access_tree.npk".*;
+use "../ui/access_changes.npk".{AccessPast, AccessUpdate, access_past, access_update, access_changes};
 use "../ui/inspector.npk".{turn_inspector};
 use "../ui/catalog.npk".{read_catalog, read_words};
 use "./program.npk".*;
@@ -113,11 +116,47 @@ func:wish_text = List<uint8>(Ui->:ui) never fails {
     }
     pass move(o);
 };
+// What a window does for keys, without anything in between that would wait for somebody
+async func:play_keys<P: Program> = List<uint8>(P->:p, SceneRenderer->:r, Ui->:ui, UiEvents->:q, Scene->:s, int64:turns, int64:wide, int64:high) {
+    List<uint8>:o = raw list_init::<uint8>(4096i64);
+    AccessPast:told = raw access_past();
+    AccessUpdate:news = raw access_update();
+    SurfaceId:window = relay (await open_surface(r, raw surface_desc(SurfaceKind.Memory, wide, high)));
+    fixed uint8[]:letter = string_bytes("a");
+    int64:k = 0i64;
+    while (k < turns) decreases (turns - k) {
+        k = k + 1i64;
+        UiEvent:e = raw ui_event(UiEventKind.KeyDown);
+        bool:back = (k & 1i64) == 0i64;
+        e.key = is (back) : KEY_BACKSPACE : 97i64;
+        e.base_key = e.key;
+        ui.now = ui.now + 30000000i64;
+        e.time_ns = ui.now;
+        int64:views = ui.view;
+        int64:t0 = mono_now();
+        drop put_event(q, e, letter[0i64...(is (back) : 0i64 : 1i64)]);
+        drop take_events(p, ui, q);
+        if (ui.again) { discard(raw describe(p, ui)); }
+        int64:t1 = mono_now();
+        if ((ui.desk & DESK_READER) != 0i64) { drop access_changes(ui, @told, @news); }
+        int64:t2 = mono_now();
+        drop paint_ui(ui, s, wide, high);
+        discard(raw end_scene(s));
+        int64:t3 = mono_now();
+        discard(relay (await draw_scene(r, window, s, ui.now)));
+        int64:t4 = mono_now();
+        string:line = `&{t1 - t0} &{t2 - t1} &{t3 - t2} &{t4 - t3} &{ui.view - views}`;
+        drop add_all(@o, string_bytes(line));
+        drop list_push(@o, 10u8);
+    }
+    relay (await close_surface(r, window));
+    pass move(o);
+};
 async func:play_lines<P: Program> = Played(P->:p, fixed uint8[]:script) {
     SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
     TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
     Icons:icons = raw new_icons();
-    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures) }, raw dark_theme());
+    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures), shaders: raw number_of_shaders(@r.assets.shaders) }, raw dark_theme());
     List<uint8>:stock = raw read_words("");
     ui.stock_words = raw read_catalog(stock[0i64...stock.count]);
     UiEvents:q = raw ui_events();
@@ -235,6 +274,11 @@ async func:play_lines<P: Program> = Played(P->:p, fixed uint8[]:script) {
                 good = raw write_whole(rest, png.bytes[0i64...png.length], false);
                 relay (await close_surface(@r, window));
                 so_far.frames = so_far.frames + 1i64;
+            }
+            else if (raw begins(l, "keys ")) {
+                List<uint8>:lines = relay (await play_keys(p, @r, @ui, @q, @s, raw number_in(l, 1i64), ((wide * ui.scale_120) + 119i64) / 120i64, ((high * ui.scale_120) + 119i64) / 120i64));
+                fixed uint8[]:path = rest[(raw rest_of(rest))...rest.len];
+                good = raw write_whole(path, lines[0i64...lines.count], false);
             }
             else if (raw begins(l, "tree ")) { List<uint8>:t = raw access_text(@ui); good = raw write_whole(rest, t[0i64...t.count], false); }
             else if (!(raw begins(l, "#"))) { good = false; }

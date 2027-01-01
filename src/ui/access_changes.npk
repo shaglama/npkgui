@@ -1,6 +1,7 @@
 mod:access_changes;
 
 // What a screen reader has to hear after a view: only what is different. Everything in the window is known by its key as long as it is there, and a tree that was told once is brought up to date by what has changed, what has moved and what is gone.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6};
 use "../system/hash_index.npk".*;
 use "../system/os_files.npk".{add_all};
 use "./events.npk".*;
@@ -11,9 +12,13 @@ pub fixed int64:ACCESS_FOCUSED = 1048576i64;    // beside the STATE_ bits
 pub fixed int64:ACCESS_CAN_FOCUS = 2097152i64;
 pub fixed int64:ACCESS_CAN_PRESS = 4194304i64;
 pub fixed int64:ACCESS_OFF = 8388608i64;
+pub fixed int64:ACCESS_ACTIVE = 16777216i64;    // of a window: it has the keyboard
+pub fixed int64:ACCESS_SEEN = 33554432i64;      // some of it can be seen; the rest of a list is there, and may have to be scrolled to
 #[derive(Copy)]
 pub struct:AccessFacts = {
     int64:key; int64:parent;                    // the key of what it is in, or 0
+    int64:lines_from; int64:lines_to;           // of a text that somebody can walk through: of the update's `lines`
+    BoxQ6:caret;                                // in whole pixels, or empty
     int64:children_from; int64:children_to;     // the keys of what is in it, in their order, in `children` of the update
     Role:role; int64:state;
     int64:x; int64:y; int64:width; int64:height;            // logical pixels in the window
@@ -22,27 +27,91 @@ pub struct:AccessFacts = {
 };
 #[derive(Copy)]
 pub struct:AccessMove = { int64:key; int64:x; int64:y; int64:width; int64:height; };
-pub struct:AccessUpdate = { List<AccessFacts>:nodes; List<int64>:children; List<AccessMove>:moved; List<int64>:gone; int64:focus; bool:refocused; List<uint8>:text; };       // in `nodes` whatever is in something comes after it
+#[derive(Copy)]
+pub struct:AccessLine = { int64:at; int64:x; int64:y; int64:width; int64:height; };          // the byte of the value where it begins, and where it is in the window
+pub struct:AccessUpdate = { List<AccessLine>:lines; List<AccessFacts>:nodes; List<int64>:children; List<AccessMove>:moved; List<int64>:gone; int64:focus; bool:refocused; List<uint8>:text; };       // in `nodes` whatever is in something comes after it
 #[derive(Copy)]
 struct:AccessKnown = { int64:key; int64:what; int64:spot; int64:seen; };                 // two hashes, and in which update it was seen last
 pub struct:AccessPast = { List<AccessKnown>:known; HashIndex:index; int64:updates; int64:focus; };
 pub func:access_past = AccessPast() never fails { pass AccessPast{ known: raw list_init::<AccessKnown>(64i64), index: raw hash_index(), updates: 0i64, focus: 0i64 }; };
-pub func:access_update = AccessUpdate() never fails { pass AccessUpdate{ nodes: raw list_init::<AccessFacts>(16i64), children: raw list_init::<int64>(32i64), moved: raw list_init::<AccessMove>(16i64), gone: raw list_init::<int64>(8i64), focus: 0i64, refocused: false, text: raw list_init::<uint8>(256i64) }; };
+pub func:access_update = AccessUpdate() never fails { pass AccessUpdate{ lines: raw list_init::<AccessLine>(1i64), nodes: raw list_init::<AccessFacts>(16i64), children: raw list_init::<int64>(32i64), moved: raw list_init::<AccessMove>(16i64), gone: raw list_init::<int64>(8i64), focus: 0i64, refocused: false, text: raw list_init::<uint8>(256i64) }; };
 func:known_at = int64(AccessPast->:p, int64:key) never fails {
     Found:f = raw find_next(@p.index, key, -1i64);
     int64:turns = p.known.count + 4096i64;
     while ((f.value >= 0i64) && (turns > 0i64)) decreases turns { turns = turns - 1i64; if (p.known[f.value].key == key) { pass f.value; } f = raw find_next(@p.index, key, f.at); if (f.at < 0i64) { break; } }
     pass -1i64;
 };
+func:can_be_seen = bool(UiNode->:n) never fails { pass (n.x < n.seen.x1) && (n.x + n.width > n.seen.x0) && (n.y < n.seen.y1) && (n.y + n.height > n.seen.y0) && ((n.flags & HIDES) == 0i64); };
+// What is called nothing and has words in it is called by them: a row of a list, a button with a picture and a label
+func:takes_words = bool(Role:r) pure never fails {
+    pass (r == Role.Option) || (r == Role.TreeItem) || (r == Role.Row) || (r == Role.Cell) || (r == Role.MenuItem) || (r == Role.Button) || (r == Role.Tab) || (r == Role.Link) || (r == Role.ColumnHeader) || (r == Role.ToolTip) || (r == Role.Alert) || (r == Role.Status);
+};
+func:name_by_words = NIL(Ui->:ui, List<AccessNode>->:t) never fails {
+    int64:i = 0i64;
+    while (i < (<-t).count) decreases ((<-t).count - i) {
+        int64:n = (<-t)[i].node;
+        bool:lacks = (raw takes_words(ui.nodes[n].role)) && (ui.nodes[n].name_to == ui.nodes[n].name_from);
+        if (lacks) {
+            // What is in it comes right behind it
+            List<uint8>:o = raw list_init::<uint8>(64i64);
+            int64:k = i + 1i64;
+            while (k < (<-t).count) decreases ((<-t).count - k) {
+                int64:up = (<-t)[k].parent;
+                while (up > i) decreases up { up = (<-t)[up].parent; }
+                if (up != i) { break; }
+                UiNode:w = ui.nodes[(<-t)[k].node];
+                if (((w.role == Role.Label) || (w.role == Role.Image) || (w.role == Role.Heading)) && (w.name_to > w.name_from) && (o.count < 1000i64)) { if (o.count > 0i64) { drop list_push(@o, 32u8); } drop add_all(@o, ui.words[w.name_from...w.name_to]); }
+                k = k + 1i64;
+            }
+            if (o.count > 0i64) { drop name_node(ui, n, o[0i64...o.count]); }
+        }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+// Where the lines of a text are, and its caret. What it says of them begins with the piece that is told of a long text
+func:lines_of = NIL(Ui->:ui, int64:node, AccessUpdate->:out, AccessFacts->:f) never fails {
+    f.lines_to = f.lines_from;
+    UiNode:n = ui.nodes[node];
+    if ((n.role != Role.TextBox) && (n.role != Role.TextArea) && (n.role != Role.SearchBox) && (n.role != Role.Code)) { pass NIL; }
+    int64:of = -1i64;
+    int64:i = 0i64;
+    while (i < ui.said_lines.count) decreases (ui.said_lines.count - i) {
+        SaidLine:q = ui.said_lines[i];
+        i = i + 1i64;
+        if (q.node != node) { continue; }
+        of = q.of;
+        int64:at = q.at - n.most;
+        if (at > n.value_to - n.value_from) { continue; }
+        if (at < 0i64) { at = 0i64; }
+        UiNode:b = ui.nodes[of];
+        AccessLine:l = AccessLine{ at: at, x: (b.x + q.box.x0 + 32i64) >> 6i64, y: (b.y + q.box.y0 + 32i64) >> 6i64, width: (q.box.x1 - q.box.x0 + 32i64) >> 6i64, height: (q.box.y1 - q.box.y0 + 32i64) >> 6i64 };
+        // The piece begins in the last one of those that begin before it
+        bool:same = false;
+        if (f.lines_to > f.lines_from) { same = out.lines[f.lines_to - 1i64].at >= at; }
+        if (same) { out.lines[f.lines_to - 1i64] = l; } else { drop list_push(@out.lines, l); f.lines_to = f.lines_to + 1i64; }
+    }
+    if (of < 0i64) { pass NIL; }
+    UiNode:b = ui.nodes[of];
+    i = b.first_op;
+    while (i < b.first_op + b.ops) decreases (b.first_op + b.ops - i) {
+        Drawn:d = ui.drawn[i];
+        if ((d.kind == DrawnKind.Caret) && (d.from == 0i64)) { f.caret = BoxQ6{ x0: (b.x + d.box.x0 + 32i64) >> 6i64, y0: (b.y + d.box.y0 + 32i64) >> 6i64, x1: (b.x + d.box.x1 + 32i64) >> 6i64, y1: (b.y + d.box.y1 + 32i64) >> 6i64 }; }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
 // Brings `out` what is different since the last time. A screen reader that has just come gets everything with an `access_past` that is new
 pub func:access_changes = NIL(Ui->:ui, AccessPast->:past, AccessUpdate->:out) never fails {
     drop list_clear(@out.nodes);
+    drop list_clear(@out.lines);
     drop list_clear(@out.children);
     drop list_clear(@out.moved);
     drop list_clear(@out.gone);
     drop list_clear(@out.text);
     past.updates = past.updates + 1i64;
     List<AccessNode>:t = raw access_tree(ui);
+    drop name_by_words(ui, @t);
     // For each a hash of who is in it, the first of them, and the next one beside it. From the end, so that the first is the last to be noted
     List<int64>:inside = raw list_init::<int64>(t.count + 1i64);
     List<int64>:first = raw list_init::<int64>(t.count + 1i64);
@@ -55,13 +124,19 @@ pub func:access_changes = NIL(Ui->:ui, AccessPast->:past, AccessUpdate->:out) ne
         AccessNode:a = t[i];
         UiNode:n = ui.nodes[a.node];
         int64:focused = is (ui.focus == n.key) : ACCESS_FOCUSED : 0i64;
-        AccessFacts:f = AccessFacts{ key: a.key, parent: is (a.parent >= 0i64) : t[is (a.parent >= 0i64) : a.parent : 0i64].key : 0i64, children_from: 0i64, children_to: 0i64, role: n.role,
-                                     state: n.state | focused | (is ((n.flags & FOCUSES) != 0i64) : ACCESS_CAN_FOCUS : 0i64) | (is ((n.flags & CLICKS) != 0i64) : ACCESS_CAN_PRESS : 0i64) | (is ((n.flags & OFF) != 0i64) : ACCESS_OFF : 0i64),
+        AccessFacts:f = AccessFacts{ key: a.key, parent: is (a.parent >= 0i64) : t[is (a.parent >= 0i64) : a.parent : 0i64].key : 0i64, lines_from: out.lines.count, lines_to: 0i64, caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, children_from: 0i64, children_to: 0i64, role: n.role,
+                                     state: n.state | focused | (is ((n.flags & FOCUSES) != 0i64) : ACCESS_CAN_FOCUS : 0i64) | (is ((n.flags & CLICKS) != 0i64) : ACCESS_CAN_PRESS : 0i64) | (is ((n.flags & OFF) != 0i64) : ACCESS_OFF : 0i64) | (is ((a.parent < 0i64) && ui.active) : ACCESS_ACTIVE : 0i64) | (is (raw can_be_seen(@n)) : ACCESS_SEEN : 0i64),
                                      x: (n.x + 32i64) >> 6i64, y: (n.y + 32i64) >> 6i64, width: (n.width + 32i64) >> 6i64, height: (n.height + 32i64) >> 6i64, name_from: 0i64, name_to: 0i64, value_from: 0i64, value_to: 0i64,
                                      number: n.number, least: n.least, most: n.most, level: n.level, place_in: n.place_in, of_all: n.of_all };
         int64:h = raw mixed(raw mixed(raw hash_of(ui.words[n.name_from...n.name_to], HASH_START), 7i64), raw hash_of(ui.words[n.value_from...n.value_to], HASH_START));
         h = raw mixed(raw mixed(raw mixed(h, f.parent), n.role =>! int64), raw mixed(inside[i], f.state));
         h = raw mixed(raw mixed(raw mixed(h, f.number), raw mixed(f.least, f.most)), raw mixed(f.level, raw mixed(f.place_in, f.of_all)));
+        if (ui.said_lines.count > 0i64) {
+            drop lines_of(ui, a.node, out, @f);
+            int64:q = f.lines_from;
+            while (q < f.lines_to) decreases (f.lines_to - q) { AccessLine:l = out.lines[q]; h = raw mixed(raw mixed(h, l.at), raw mixed(raw mixed(l.x, l.y), raw mixed(l.width, l.height))); q = q + 1i64; }
+            h = raw mixed(h, raw mixed(raw mixed(f.caret.x0, f.caret.y0), raw mixed(f.caret.x1, f.caret.y1)));
+        }
         int64:s = raw mixed(raw mixed(f.x, f.y), raw mixed(f.width, f.height));
         int64:k = raw known_at(past, a.key);
         bool:other = k < 0i64;
@@ -79,7 +154,8 @@ pub func:access_changes = NIL(Ui->:ui, AccessPast->:past, AccessUpdate->:out) ne
             f.children_to = out.children.count;
             drop list_push(@out.nodes, f);
         }
-        else if (past.known[k].spot != s) { drop list_push(@out.moved, AccessMove{ key: a.key, x: f.x, y: f.y, width: f.width, height: f.height }); }
+        else { while (out.lines.count > f.lines_from) decreases (out.lines.count) { discard(raw list_pop(@out.lines)); } }
+        if (!other && (past.known[k].spot != s)) { drop list_push(@out.moved, AccessMove{ key: a.key, x: f.x, y: f.y, width: f.width, height: f.height }); }
         AccessKnown:now = AccessKnown{ key: a.key, what: h, spot: s, seen: past.updates };
         if (k >= 0i64) { past.known[k] = now; } else { drop list_push(@past.known, now); drop remember(@past.index, a.key, past.known.count - 1i64); }
         i = i + 1i64;

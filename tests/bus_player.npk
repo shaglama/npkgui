@@ -1,0 +1,63 @@
+mod:bus_player;
+
+// The gallery in a window of X, with a desktop over D-Bus: whatever DBUS_SESSION_BUS_ADDRESS leads to.
+use "./batch.npk".*;
+use "../src/app/program.npk".*;
+use "../src/app/application.npk".*;
+use "../src/app/gallery.npk".*;
+use "../src/app/bus_desk.npk".*;
+use "../src/host/x11_host.npk".{x11_host, X11Host};
+use "../src/host/host_types.npk".*;
+use "../src/fonts/fonts.npk".{FontPolicy};
+use "../src/contracts/app_errors.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/shader_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+async func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    AppDesc:d = raw app_desc("npkgui gallery", "npkgui.gallery");
+    d.fonts = FontPolicy.BundledOnly;
+    d.width = 900i64;
+    d.height = 640i64;
+    Gallery:g = raw new_gallery();
+    X11Host:x = raw x11_host("");
+    if (!x.ok) { exit 3i32; }
+    BusDesk:b = raw bus_desk("npkgui gallery", "npkgui.gallery", true, mono_now());
+    Result<AppEnd>:e = await run_with(@g, @x, @b, @d);
+    exit (is (e.is_error) : 2i32 : 0i32);
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (EShdKernelSpan, CastRange) { exit 89i32; },
+        (EBusAddress, EBusAddressTooLong, EBusBadUse, EBusDisconnected, EBusNoBus, EBusPortalUnavailable, EBusSendQueueFull, EBusTooManyPending, EBusTooManyRules) { exit 90i32; },
+        (EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 104i32; },
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

@@ -37,21 +37,28 @@ W, H = 1024, 768
 
 
 class Machine:
-    def __init__(self, folder: str, more: str = ""):
-        self.folder = Path(folder)
-        root = self.folder / "root"
-        root.mkdir()
+    append = "quiet panic=1 NPKGUI_DATA_DIR=/assets"
+    devices: list[str] = []
+
+    def fill(self, root: Path) -> None:
+        """What is in the machine: the gallery is its first program"""
         shutil.copy(f"{program.prefix}.O2", root / "init")
         shutil.copytree(suite.ROOT / "assets", root / "assets")
         for i, module in enumerate(DRIVERS):
             shutil.copy(module, root / f"driver{i}")
+
+    def __init__(self, folder: str):
+        self.folder = Path(folder)
+        root = self.folder / "root"
+        root.mkdir()
+        self.fill(root)
         names = [str(p.relative_to(root)) for p in sorted(root.rglob("*"))]
         with open(self.folder / "initrd", "wb") as out:
             subprocess.run(["cpio", "-o", "-H", "newc", "--quiet"], cwd=root, input="\n".join(names).encode(), stdout=out, check=True)
         fast = ["-enable-kvm", "-cpu", "host"] if os.access("/dev/kvm", os.R_OK | os.W_OK) else []
-        self.vm = subprocess.Popen(["qemu-system-x86_64", *fast, "-m", "768", "-kernel", KERNEL.resolve(), "-initrd", "initrd", "-append", f"console=ttyS1 quiet panic=1 NPKGUI_DATA_DIR=/assets {more}", "-display", "none", "-no-reboot", "-net", "none",
+        self.vm = subprocess.Popen(["qemu-system-x86_64", *fast, "-m", "1024", "-kernel", KERNEL.resolve(), "-initrd", "initrd", "-append", f"console=ttyS1 {self.append}", "-display", "none", "-no-reboot", "-net", "none",
                                     "-serial", "unix:line,server=on,wait=off", "-serial", "file:log", "-qmp", "unix:control,server=on,wait=off", "-vga", "none", "-device", f"virtio-gpu-pci,xres={W},yres={H}", "-device", "virtio-keyboard-pci", "-device", "virtio-mouse-pci,id=mouse",
-                                    "-device", "virtio-multitouch-pci", "-device", "pcie-root-port,id=slot1", *(["-machine", "q35,i8042=off"])], cwd=folder, stdout=subprocess.DEVNULL, stderr=open(self.folder / "errors", "w"))
+                                    "-device", "virtio-multitouch-pci", "-device", "pcie-root-port,id=slot1", "-machine", "q35,i8042=off", *self.devices], cwd=folder, stdout=subprocess.DEVNULL, stderr=open(self.folder / "errors", "w"))
         for _ in range(200):
             if (self.folder / "line").exists() and (self.folder / "control").exists():
                 break
@@ -78,10 +85,11 @@ class Machine:
     def until(self, what: str, seconds=60.0) -> str:
         self.line.settimeout(seconds)
         while True:
-            for l in self.said.decode(errors="replace").split("\n")[:-1]:
-                if l.strip().startswith(what):
-                    self.said = self.said.split(l.encode(), 1)[1]
-                    return l.strip()
+            lines = self.said.split(b"\n")
+            for i, l in enumerate(lines[:-1]):
+                if (line := l.decode(errors="replace").strip()) and line.startswith(what):
+                    self.said = b"\n".join(lines[i + 1:])
+                    return line
             try:
                 more = self.line.recv(65536)
             except TimeoutError:

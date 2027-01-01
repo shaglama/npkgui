@@ -16,10 +16,12 @@ use "../ui/code_buffer.npk".*;
 use "../ui/code_editor.npk".*;
 use "../ui/find_bar.npk".*;
 use "../ui/pictures.npk".*;
+use "../ui/drawings.npk".*;
+use "../ui/instruments.npk".*;
 use "../../../npkrender-scene/src/contracts/scene.npk".{PictureId, NO_PICTURE};
 use "./nitpick_source.npk".*;
 use "../text/paragraph.npk".{TextAlign};
-use "../system/os_files.npk".{add_all};
+use "../system/os_files.npk".{add_all, same_text};
 use "../host/host_types.npk".{WaitFile};
 use "./program.npk".*;
 use "./background.npk".*;
@@ -33,14 +35,16 @@ pub struct:Gallery = {
     int64:row; int64:sorted; bool:down; int64:side; int64:entry; Shelf:shelf; int64:list_tab;
     bool:palette; List<uint8>:asked; bool:framed;
     CodeBuffer:code; CodeView:code_view; NitpickSource:source; FindBar:find;
+    PickedColor:color; CanvasView:canvas; int64[2]:card;        // the last: where the second card lies
     PictureId:shown; int64:looks; bool:wants_picture;           // a picture, the one that is on its way, and whether the dialog is for one
+    DrawingId:plan; DrawingId:drawn; int64:draws; List<uint8>:file; List<uint8>:part;           // the diagram of this library; a drawing that somebody has opened, the one that is on its way, and its bytes so far; the part that was clicked
     Background:work; FileChooser:files; List<uint8>:path; List<uint8>:coming_path; bool:begun; int64:reads; int64:writes;          // a file for the code page; `begun`: what was there before has made room for it
 };
 func:text_of = List<uint8>(string:s) never fails { List<uint8>:l = raw list_init::<uint8>(64i64); drop add_all(@l, string_bytes(s)); pass move(l); };
 pub func:new_gallery = Gallery() never fails {
-    Gallery:g = Gallery{ page: 0i64, pressed: 0i64, wrap: true, spell: false, sync: true, size: 2i64, volume: 40i64, name: raw text_of("Ada Lovelace"), word: raw text_of("sesame"),
+    Gallery:g = Gallery{ color: PickedColor{ hue: 13762560i64, across: 42598i64, up: 58982i64, even: false }, canvas: raw canvas_view(), card: [300i64, 90i64], page: 0i64, pressed: 0i64, wrap: true, spell: false, sync: true, size: 2i64, volume: 40i64, name: raw text_of("Ada Lovelace"), word: raw text_of("sesame"),
         notes: raw text_of("The engine weaves algebraic patterns.\nIt does so wherever there is room for them."), mail: raw text_of(""), about: false, font: 1i64, row: 3i64, sorted: 0i64, down: true, side: 200i64, entry: 0i64,
-        shelf: Shelf{ entries: raw list_init::<int64>(16i64), open: raw list_init::<int64>(4i64) }, list_tab: 0i64, palette: false, asked: raw text_of(""), framed: false, code: raw code_buffer(), code_view: raw code_view(), source: raw nitpick_source(4291640890u32), find: raw find_bar_state(), shown: NO_PICTURE, looks: 0i64, wants_picture: false, work: raw background(2i64), files: raw file_chooser(), path: raw text_of("scales.npk"), coming_path: raw text_of(""), begun: false, reads: 0i64, writes: 0i64 };
+        shelf: Shelf{ entries: raw list_init::<int64>(16i64), open: raw list_init::<int64>(4i64) }, list_tab: 0i64, palette: false, asked: raw text_of(""), framed: false, code: raw code_buffer(), code_view: raw code_view(), source: raw nitpick_source(4291640890u32), find: raw find_bar_state(), shown: NO_PICTURE, plan: NO_DRAWING, drawn: NO_DRAWING, draws: 0i64, file: raw text_of(""), part: raw text_of(""), looks: 0i64, wants_picture: false, work: raw background(2i64), files: raw file_chooser(), path: raw text_of("scales.npk"), coming_path: raw text_of(""), begun: false, reads: 0i64, writes: 0i64 };
     drop list_push(@g.shelf.open, 8i64);
     drop list_push(@g.shelf.open, 65i64);
     drop fill_shelf(@g.shelf);
@@ -115,7 +119,7 @@ impl:Gallery:Program = {
             drop pages(self, ui);
             discard(raw splitter(ui, "Width of the list of pages", @self.side, 120i64, 400i64, false));
             drop fill_column(ui, 0i64);
-                if (self.page == 0i64) { drop controls_page(self, ui); } else if (self.page == 1i64) { drop lists_page(self, ui); } else if (self.page == 2i64) { drop code_page(self, ui); } else if (self.page == 3i64) { drop colours_page(self, ui); } else { drop pictures_page(self, ui); }
+                if (self.page == 0i64) { drop controls_page(self, ui); } else if (self.page == 1i64) { drop lists_page(self, ui); } else if (self.page == 2i64) { drop code_page(self, ui); } else if (self.page == 3i64) { drop colours_page(self, ui); } else if (self.page == 4i64) { drop pictures_page(self, ui); } else { drop instruments_page(self, ui); }
             drop close_box(ui);
         drop close_box(ui);
         if (raw open_dialog(ui, "About this gallery", 380i64, @self.about)) {
@@ -128,10 +132,10 @@ impl:Gallery:Program = {
             drop close_dialog(ui);
         }
         drop tend_files(self, ui);
-        int64:what = raw command_palette(ui, "Type a command", "Show controls\nShow lists\nShow code\nShow colours\nShow pictures\nWrap long lines\tAlt+Z\nAbout this gallery\tF1", @self.asked, @self.palette);
-        if ((what >= 0i64) && (what < 5i64)) { self.page = what; }
-        if (what == 5i64) { self.wrap = !self.wrap; }
-        if (what == 6i64) { self.about = true; }
+        int64:what = raw command_palette(ui, "Type a command", "Show controls\nShow lists\nShow code\nShow colours\nShow pictures\nShow instruments\nWrap long lines\tAlt+Z\nAbout this gallery\tF1", @self.asked, @self.palette);
+        if ((what >= 0i64) && (what < 6i64)) { self.page = what; }
+        if (what == 6i64) { self.wrap = !self.wrap; }
+        if (what == 7i64) { self.about = true; }
         drop show_notes(ui);
         pass NIL;
     };
@@ -151,6 +155,12 @@ impl:Gallery:Program = {
 // --- Files for the code page
 func:folder_of = List<uint8>(fixed uint8[]:path) never fails { List<uint8>:p = raw list_init::<uint8>(path.len + 1i64); if (path.len > 0i64) { if (path[0i64] == 47u8) { drop add_all(@p, path); } } pass move(p); };
 func:name_in = string(fixed uint8[]:path) never fails { int64:i = path.len; while (i > 0i64) decreases i { if (path[i - 1i64] == 47u8) { break; } i = i - 1i64; } fixed uint8[]:n = path[i...path.len]; pass string_concat(string_from_bytes(n.ptr, n.len), ""); };
+func:is_svg = bool(fixed uint8[]:path) never fails {
+    int64:n = path.len;
+    if (n > 5i64) { if (raw same_text(path[(n - 5i64)...n], string_bytes(".svgz"))) { pass true; } }
+    if (n > 4i64) { pass (raw same_text(path[(n - 4i64)...n], string_bytes(".svg"))); }
+    pass false;
+};
 func:ask_open = NIL(Gallery->:self) never fails { self.wants_picture = self.page == 4i64; List<uint8>:p = raw folder_of(self.path[0i64...self.path.count]); drop show_chooser(@self.files, FileWish.Open, p[0i64...p.count]); pass NIL; };
 func:ask_save = NIL(Gallery->:self) never fails { List<uint8>:p = raw folder_of(self.path[0i64...self.path.count]); drop show_chooser(@self.files, FileWish.Save, p[0i64...p.count]); pass NIL; };
 func:why_not = string(TaskEnd:e) never fails { pass is (e == TaskEnd.Missing) : "There is no such file" : (is (e == TaskEnd.Forbidden) : "This file may not be read" : (is (e == TaskEnd.TooLarge) : "This file is too large" : "This file can't be read")); };
@@ -163,7 +173,12 @@ func:tend_files = NIL(Gallery->:self, Ui->:ui) never fails {
         }
         else if (self.wants_picture) {
             drop forget_task(@self.work, self.looks);
-            self.looks = raw picture_soon(@self.work, self.files.answer[0i64...self.files.answer.count], 2048i64);
+            self.looks = 0i64;
+            drop forget_task(@self.work, self.draws);
+            self.draws = 0i64;
+            drop list_clear(@self.file);
+            if (raw is_svg(self.files.answer[0i64...self.files.answer.count])) { self.draws = raw read_soon(@self.work, self.files.answer[0i64...self.files.answer.count], 16777216i64); }
+            else { self.looks = raw picture_soon(@self.work, self.files.answer[0i64...self.files.answer.count], 2048i64); }
             pass NIL;
         }
         else {
@@ -194,6 +209,19 @@ func:tend_files = NIL(Gallery->:self, Ui->:ui) never fails {
             if (p.id != NO_PICTURE.id) { drop show_this(self, ui, p); } else { drop notify(ui, "This picture can't be read", NOTE_BAD); }
             drop forget_task(@self.work, self.looks);
             self.looks = 0i64;
+            ui.again = true;
+        }
+    }
+    if (self.draws > 0i64) {
+        while (self.file.count <= 16777216i64) decreases (16777217i64 - self.file.count) { if ((raw take_bytes(@self.work, self.draws, @self.file, 1048576i64)) == 0i64) { break; } }
+        TaskFacts:f = raw how_far(@self.work, self.draws);
+        if ((f.ending != TaskEnd.Going) && (f.have == 0i64)) {
+            DrawingId:d = is (f.ending == TaskEnd.Done) : raw load_drawing(ui, self.file[0i64...self.file.count]) : NO_DRAWING;
+            if (d.id == NO_DRAWING.id) { drop notify(ui, "This drawing can't be read", NOTE_BAD); }
+            else { drop show_this(self, ui, NO_PICTURE); self.drawn = d; }
+            drop list_clear(@self.file);
+            drop forget_task(@self.work, self.draws);
+            self.draws = 0i64;
             ui.again = true;
         }
     }
@@ -243,7 +271,7 @@ func:pages = NIL(Gallery->:self, Ui->:ui) never fails {
     l.box.shrink = 0i64;
     l.box.padding = raw all_sides(8i64);
     discard(raw open_box(ui, l));
-    fixed uint8[]:all = string_bytes("Controls\nLists\nCode\nColours\nPictures");
+    fixed uint8[]:all = string_bytes("Controls\nLists\nCode\nColours\nPictures\nInstruments");
     int64:at = 0i64;
     int64:i = 0i64;
     while (at < all.len) decreases (all.len - at) {
@@ -259,7 +287,7 @@ func:pages = NIL(Gallery->:self, Ui->:ui) never fails {
         r.back = is (self.page == i) : ui.theme.chosen : raw warmed(ui.theme.panel, ui.theme.hover, ui.theme.press, raw warmth(ui, own));
         discard(raw open_box(ui, r));
         drop name_node(ui, raw open_node(ui), all[w.from...w.to]);
-        drop icon(ui, is (i == 0i64) : "settings" : (is (i == 1i64) : "list" : (is (i == 2i64) : "code" : (is (i == 3i64) : "palette" : "image"))), 18i64, ui.theme.soft);
+        drop icon(ui, is (i == 0i64) : "settings" : (is (i == 1i64) : "list" : (is (i == 2i64) : "code" : (is (i == 3i64) : "palette" : (is (i == 4i64) : "image" : "clock")))), 18i64, ui.theme.soft);
         int64:n = raw put_text(ui, all[w.from...w.to], raw text_look(ui));
         ui.nodes[n].role = Role.None;
         drop close_box(ui);
@@ -406,6 +434,8 @@ func:code_page = NIL(Gallery->:self, Ui->:ui) never fails {
     drop find_bar(ui, @self.find, @self.code_view, @self.code);
     self.code_view.wrap = self.wrap;
     string:name = raw name_in(self.path[0i64...self.path.count]);
+    // It stays the same one when its file gets another name
+    drop named(ui, "editor");
     EditorUsed:u = raw code_editor(ui, name, @self.code_view, @self.code, @self.source, string_bytes("//"));
     if (u.marked_row >= 0i64) { drop toggle_stop(@self.source, u.marked_row); }
     if (self.code.deltas.count > 1000i64) { drop forget_deltas(@self.code); }
@@ -427,7 +457,20 @@ func:code_page = NIL(Gallery->:self, Ui->:ui) never fails {
     drop close_box(ui);
     pass NIL;
 };
-func:show_this = NIL(Gallery->:self, Ui->:ui, PictureId:p) never fails { drop forget_picture(ui, self.shown); self.shown = p; pass NIL; };
+// Its colours are those of the theme
+func:plan_of_library = string() never fails {
+    pass "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 660 214' width='660' height='214' font-family='sans-serif' font-size='13' text-anchor='middle'><marker id='tip' viewBox='0 0 8 8' refX='7' refY='4' markerWidth='8' markerHeight='8' orient='auto'><path d='M0 0L8 4L0 8z' fill='var(--soft)'/></marker><g fill='none' stroke='var(--soft)' stroke-width='1.5' marker-end='url(#tip)'><path d='M118 107h24'/><path d='M260 107h24'/><path d='M402 97c20 0 4-50 24-50'/><path d='M402 117c20 0 4 50 24 50' stroke-dasharray='4 3'/><path d='M544 47c20 0 4 50 24 50'/><path d='M544 167c20 0 4-50 24-50'/></g><g id='program'><rect x='2' y='77' width='116' height='60' rx='8' fill='var(--accent)' stroke='var(--accent)'/><text x='60' y='104' fill='var(--on-accent)' font-weight='600'>Program</text><text x='60' y='121' fill='var(--on-accent)' font-size='11'>view</text></g><g id='toolkit'><rect x='144' y='77' width='116' height='60' rx='8' fill='var(--raised)' stroke='var(--line-strong)'/><text x='202' y='104' fill='var(--text)' font-weight='600'>npkgui</text><text x='202' y='121' fill='var(--soft)' font-size='11'>boxes, text</text></g><g id='scene'><rect x='286' y='77' width='116' height='60' rx='8' fill='var(--raised)' stroke='var(--line-strong)'/><text x='344' y='104' fill='var(--text)' font-weight='600'>Scene</text><text x='344' y='121' fill='var(--soft)' font-size='11'>commands</text></g><g id='gpu'><rect x='428' y='17' width='116' height='60' rx='8' fill='var(--raised)' stroke='var(--line-strong)'/><text x='486' y='44' fill='var(--text)' font-weight='600'>GPU</text><text x='486' y='61' fill='var(--soft)' font-size='11'>shaders</text></g><g id='processor'><rect x='428' y='137' width='116' height='60' rx='8' fill='var(--raised)' stroke='var(--line-strong)'/><text x='486' y='164' fill='var(--text)' font-weight='600'>Processor</text><text x='486' y='181' fill='var(--soft)' font-size='11'>strips</text></g><g id='screen'><rect x='570' y='77' width='88' height='60' rx='8' fill='var(--raised)' stroke='var(--line-strong)'/><text x='614' y='104' fill='var(--text)' font-weight='600'>Screen</text><text x='614' y='121' fill='var(--soft)' font-size='11'>pixels</text></g></svg>";
+};
+func:what_does = string(fixed uint8[]:part) never fails {
+    if (raw same_text(part, string_bytes("program"))) { pass "Your program says what there is to see"; }
+    if (raw same_text(part, string_bytes("toolkit"))) { pass "npkgui finds the place of everything, and shapes the text"; }
+    if (raw same_text(part, string_bytes("scene"))) { pass "npkrender-scene makes commands of it"; }
+    if (raw same_text(part, string_bytes("gpu"))) { pass "npkrender-gpu draws it by Vulkan"; }
+    if (raw same_text(part, string_bytes("processor"))) { pass "npkrender-fb draws it when there is no GPU, or when it is gone"; }
+    if (raw same_text(part, string_bytes("screen"))) { pass "Wayland, X11, or the console"; }
+    pass "Each part says what it is";
+};
+func:show_this = NIL(Gallery->:self, Ui->:ui, PictureId:p) never fails { drop forget_picture(ui, self.shown); drop forget_drawing(ui, self.drawn); self.drawn = NO_DRAWING; self.shown = p; pass NIL; };
 func:pictures_page = NIL(Gallery->:self, Ui->:ui) never fails {
     if (ui.event.kind == UiEventKind.PastePicture) {
         PictureId:p = raw load_picture(ui, ui.event_text[0i64...ui.event_text.count]);
@@ -444,12 +487,82 @@ func:pictures_page = NIL(Gallery->:self, Ui->:ui) never fails {
         if (raw button_if(ui, "Copy", there)) { if (raw copy_picture(ui, self.shown)) { drop notify(ui, "Copied", NOTE_GOOD); } }
         if (raw button(ui, "Paste")) { drop paste_picture(ui); }
     drop close_box(ui);
-    if (self.looks > 0i64) { drop progress(ui, "Reading the picture", 0i64, 0i64); }
+    if (self.looks + self.draws > 0i64) { drop progress(ui, "Reading the picture", 0i64, 0i64); }
+    int64:room = (ui.width >> 6i64) - self.side - 60i64;
     if (there) {
-        drop picture(ui, "The picture", self.shown, (ui.width >> 6i64) - self.side - 60i64, 0i64);
+        drop picture(ui, "The picture", self.shown, room, 0i64);
         drop hint(ui, `&{(raw picture_size(ui, self.shown)).width} x &{(raw picture_size(ui, self.shown)).height} pixels`);
     }
+    else if (self.drawn.id != NO_DRAWING.id) { drop drawing(ui, "The drawing", self.drawn, room, 0i64); }
     else { drop hint(ui, "Nothing yet. Open one, or paste one that another program has copied."); }
+    drop heading(ui, "How a window gets on the screen", 2i64);
+    if (self.plan.id == NO_DRAWING.id) { string:s = raw plan_of_library(); self.plan = raw load_drawing(ui, string_bytes(s)); }
+    DiagramUse:u = raw diagram(ui, "What is between a program and the screen", self.plan, is (room < 660i64) : room : 660i64, 0i64);
+    if (u.clicked.to > u.clicked.from) { string:n = raw part_name(ui, u.clicked); drop list_clear(@self.part); drop add_all(@self.part, string_bytes(n)); }
+    string:under = raw part_name(ui, u.over);
+    drop hint(ui, is (u.over.to > u.over.from) : raw what_does(string_bytes(under)) : raw what_does(self.part[0i64...self.part.count]));
+    drop close_box(ui);
+    pass NIL;
+};
+// A card of the canvas, which one can pull to somewhere else
+func:put_card = NIL(Gallery->:self, Ui->:ui, int64:x, int64:y, string:text, bool:moves) never fails {
+    Look:l = raw look(raw column_style(4i64));
+    l.back = ui.theme.raised;
+    l.line = ui.theme.line;
+    l.radius = 8i64;
+    l.raise = 2i64;
+    l.box.padding = raw all_sides(10i64);
+    l.flags = CUTS | (is (moves) : CLICKS | DRAGS : 0i64);
+    drop named(ui, text);
+    int64:key = raw coming_key(ui);
+    if (moves) {
+        if (raw went_down_on(ui, key)) { drop keep(ui, key, 0i64, x); drop keep(ui, key, 1i64, y); }
+        if ((raw is_held(ui, key)) && (ui.press_button == BUTTON_LEFT)) { self.card = [(raw kept(ui, key, 0i64)) + ((ui.pointer_x - ui.press_x) * 16i64) / self.canvas.zoom, (raw kept(ui, key, 1i64)) + ((ui.pointer_y - ui.press_y) * 16i64) / self.canvas.zoom]; }
+    }
+    discard(raw open_on_canvas(ui, @self.canvas, l, is (moves) : self.card[0i64] : x, is (moves) : self.card[1i64] : y, 180i64, 76i64));
+    drop label(ui, text);
+    drop hint(ui, is (moves) : "Pull me" : `&{(self.canvas.zoom * 100i64) / 1024i64} %`);
+    drop close_box(ui);
+    pass NIL;
+};
+func:instruments_page = NIL(Gallery->:self, Ui->:ui) never fails {
+    Look:l = raw look(raw column_style(14i64));
+    l.box.padding = raw all_sides(24i64);
+    l.box.grow = 65536i64;
+    l.box.basis = raw px(0i64);
+    l.box.least_w = raw px(0i64);
+    discard(raw open_box(ui, l));
+    drop heading(ui, "Instruments", 1i64);
+    Look:r = raw look(raw row_style(24i64));
+    r.box.across = Place.Start;
+    discard(raw open_box(ui, r));
+        discard(raw color_picker(ui, "A colour", @self.color, 190i64));
+        drop column(ui, 8i64);
+            Look:s = raw look(raw box_style());
+            s.back = raw color_of(self.color);
+            s.line = ui.theme.line;
+            s.radius = 6i64;
+            s.box.width = raw px(90i64);
+            s.box.height = raw px(40i64);
+            discard(raw put_box(ui, s));
+            uint32:c = raw color_of(self.color);
+            drop hint(ui, `&{((c >> 16u32) & 255u32) => int64} &{((c >> 8u32) & 255u32) => int64} &{(c & 255u32) => int64}`);
+            discard(raw check_box(ui, "Evenly bright", @self.color.even));
+        drop close_box(ui);
+        drop gauge(ui, "Volume", self.volume, 100i64, 92i64);
+        drop gauge(ui, "Nobody knows how long", 0i64, 0i64, 40i64);
+        drop column(ui, 10i64);
+            int64[40]:times = [];
+            int64:i = 0i64;
+            while (i < 40i64) decreases (40i64 - i) { times[i] = 20i64 + ((i * i * 7i64) % 31i64) + (is ((i % 13i64) == 9i64) : 45i64 : 0i64); i = i + 1i64; }
+            drop sparkline(ui, "Times of frames", times[0i64...40i64], 100i64, 80i64, 220i64, 64i64);
+            drop placeholder(ui, "Loading", 3i64, 220i64, 0i64);
+        drop close_box(ui);
+    drop close_box(ui);
+    discard(raw open_canvas(ui, "A canvas", @self.canvas));
+        drop put_card(self, ui, 40i64, 40i64, "The canvas", false);
+        drop put_card(self, ui, self.card[0i64], self.card[1i64], "A card", true);
+    drop close_box(ui);
     drop close_box(ui);
     pass NIL;
 };
@@ -458,17 +571,26 @@ func:colours_page = NIL(Gallery->:_~self, Ui->:ui) never fails {
     drop heading(ui, "Colours", 1i64);
     Theme:t = ui.theme;
     uint32[16]:all = [t.page, t.panel, t.raised, t.sunken, t.hover, t.press, t.chosen, t.mark, t.text, t.soft, t.faint, t.line_strong, t.accent, t.good, t.warn, t.bad];
+    string:names = "page\npanel\nraised\nsunken\nhover\npress\nchosen\nmark\ntext\nsoft\nfaint\nline_strong\naccent\ngood\nwarn\nbad";
+    fixed uint8[]:n = string_bytes(names);
+    int64:at = 0i64;
     int64:i = 0i64;
     Look:w = raw look(raw row_style(12i64));
     w.box.wrap = true;
     discard(raw open_box(ui, w));
     while (i < 16i64) decreases (16i64 - i) {
+        TextLines:name = raw line_of(n, at);
+        at = name.next;
+        discard(raw open_box(ui, raw look(raw column_style(4i64))));
         Look:l = raw look(raw box_style());
         l.back = all[i];
         l.line = t.line;
         l.radius = 8i64;
         l.box.border = raw all_sides(1i64);
         discard(raw put_fixed(ui, l, 5120i64, 3584i64));
+        fixed uint8[]:word = n[name.from...name.to];
+        drop hint(ui, string_from_bytes(word.ptr, word.len));
+        drop close_box(ui);
         i = i + 1i64;
     }
     drop close_box(ui);

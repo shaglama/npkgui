@@ -420,7 +420,12 @@ pub func:text_input = FieldUsed(Ui->:ui, string:name, fixed uint8[]:empty, List<
         s.changed = true;
     }
     if ((ui.asked.key == key) && (ui.asked.deed == AccessDeed.Choose)) { s.anchor = raw held(ui.asked.other, 0i64, (<-text).count); s.at = raw held(ui.asked.number, 0i64, (<-text).count); s.moved = true; ui.again = true; }
-    if ((ui.asked.key == key) && (ui.asked.deed == AccessDeed.Insert) && l.can && !l.read_only) { drop list_clear(@ui.event_text); drop add_all(@ui.event_text, ui.asked_text[0i64...ui.asked_text.count]); drop put_typed(ui, h, text, @s, multi, STEP_ALONE, l.most); }
+    if ((ui.asked.key == key) && (ui.asked.deed == AccessDeed.Insert) && l.can && !l.read_only) {
+        drop list_clear(@ui.event_text);
+        drop add_all(@ui.event_text, ui.asked_text[0i64...ui.asked_text.count]);
+        // Nothing instead of what is chosen takes that away
+        if (ui.asked_text.count == 0i64) { drop put_in(ui, h, text, @s, string_bytes(""), STEP_ALONE, l.most); } else { drop put_typed(ui, h, text, @s, multi, STEP_ALONE, l.most); }
+    }
     // The keyboard
     if (focused && l.can) {
         if (ui.key_there && (ui.preedit.count == 0i64)) { if (raw edit_key(ui, h, t, text, @s, @l, raw max_page(p.room_h, line_h))) { if (!s.entered || !multi) { ui.key_there = false; } ui.again = true; } }
@@ -497,18 +502,31 @@ pub func:text_input = FieldUsed(Ui->:ui, string:name, fixed uint8[]:empty, List<
         int64:i = raw put_fixed(ui, inner, 64i64, text_h + (2i64 * pad_y));
         drop close_box(ui);
         drop draw_field(ui, i, n, t, text_w, frame, pad_x - shift, text_y, @c, at_shown, anchor_shown, working, focused, l.can, empty);
+        drop say_field(ui, n, i, t, pad_x - shift, text_y, working);
         if ((s.moved || s.changed) && (p.room_h > 0i64)) { drop scroll_into_view(ui, key, false, c.top, c.top + c.height + (2i64 * pad_y), 0i64); }
     }
     else {
         n = raw put_fixed(ui, k, 12800i64, field_h);
         drop draw_field(ui, n, n, t, text_w, frame, frame + pad_x - shift, frame + text_y, @c, at_shown, anchor_shown, working, focused, l.can, empty);
+        if (!l.secret) { drop say_field(ui, n, n, t, frame + pad_x - shift, frame + text_y, working); }
     }
     drop name_node(ui, n, string_bytes(name));
-    if (!l.secret) { int64:first = raw value_first((<-text).count, s.at); drop value_text(ui, n, (<-text)[first...(raw lower((<-text).count, first + VALUE_PIECE))], first, (<-text).count, s.at, s.anchor); }
+    if (!l.secret) { int64:first = raw value_first(ui, (<-text).count, s.at); drop value_text(ui, n, (<-text)[first...(raw value_last(ui, (<-text).count, s.at))], first, (<-text).count, s.at, s.anchor); }
     if (focused && l.can && !l.read_only) { drop typing_in(ui, (<-text)[0i64...(<-text).count], s.at, s.anchor, l.secret, l.lines > 0i64); }
     if (focused && l.can && ui.active) { ui.caret_since = ui.memos[m].n[N_SINCE]; }
     drop text_menu(ui, key, l.can && !l.read_only, (s.at != s.anchor) && !l.secret, ui.histories[h].done > 0i64, ui.histories[h].done < ui.histories[h].steps.count);
     pass FieldUsed{ changed: s.changed, entered: s.entered, focused: focused, key: key };
+};
+// For a screen reader: where the lines are. While an input method is working there are others than those of the text
+func:say_field = NIL(Ui->:ui, int64:n, int64:of, int64:t, int64:x, int64:y, int64:working) never fails {
+    if (!(raw lines_are_told(ui)) || (working > 0i64)) { pass NIL; }
+    int64:i = 0i64;
+    while (i < ui.texts[t].p.lines.count) decreases (ui.texts[t].p.lines.count - i) {
+        TextLine:l = ui.texts[t].p.lines[i];
+        drop say_line(ui, n, of, l.from, BoxQ6{ x0: x + l.x, y0: y + l.top, x1: x + l.x + l.width, y1: y + l.top + l.height });
+        i = i + 1i64;
+    }
+    pass NIL;
 };
 func:draw_field = NIL(Ui->:ui, int64:n, int64:_~outer, int64:t, int64:_~text_w, int64:_~frame, int64:x, int64:y, Caret->:c, int64:at, int64:anchor, int64:working, bool:focused, bool:can, fixed uint8[]:empty) never fails {
     Theme:th = ui.theme;

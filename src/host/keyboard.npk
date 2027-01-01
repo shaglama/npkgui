@@ -10,6 +10,7 @@ use "./host_types.npk".*;
 
 pub struct:Keyboard = {
     Keymap:map; ComposeTable:compose; ComposeState:working;
+    bool:unwoven;                               // dead keys come as they are, for somebody else puts them together
     uint32:mods; int64:group;                   // as the server says, or as `own` finds them
     KeyMods:own;
     int64:window;                               // who has the keyboard, or -1
@@ -17,7 +18,7 @@ pub struct:Keyboard = {
     List<uint8>:text;
 };
 pub func:keyboard = Keyboard() never fails {
-    Keyboard:k = Keyboard{ map: raw empty_keymap(), compose: raw usual_compose(), working: raw compose_state(), mods: 0u32, group: 0i64, own: KeyMods{ pressed: 0u32, latched: 0u32, locked: 0u32, group: 0i64, other_group: 0u32 }, window: -1i64, held: -1i64, again_at: -1i64,
+    Keyboard:k = Keyboard{ map: raw empty_keymap(), compose: raw usual_compose(), working: raw compose_state(), unwoven: false, mods: 0u32, group: 0i64, own: KeyMods{ pressed: 0u32, latched: 0u32, locked: 0u32, group: 0i64, other_group: 0u32 }, window: -1i64, held: -1i64, again_at: -1i64,
                            delay: 500000000i64, between: 33000000i64, text: raw list_init::<uint8>(16i64) };
     // What somebody has in ~/.XCompose, or where XCOMPOSEFILE says
     string:path = raw own_value("XCOMPOSEFILE");
@@ -42,8 +43,13 @@ func:send_key = NIL(Keyboard->:k, int64:code, bool:down, bool:again, int64:now, 
     e.base_key = (raw shortcut_sym(@k.map, code, k.group)) => int64;
     e.mods = raw event_mods(k);
     e.repeat = again;
+    e.dx = code;
     drop list_clear(@k.text);
-    if (down && ((e.mods & (MOD_CTRL | MOD_ALT | MOD_SUPER)) == 0i64)) {
+    if (k.unwoven) {
+        uint32:w = raw written_by(f.sym);
+        if (down && (w >= 32u32) && ((e.mods & (MOD_CTRL | MOD_ALT | MOD_SUPER)) == 0i64)) { drop put_char(@k.text, w); }
+    }
+    else if (down && ((e.mods & (MOD_CTRL | MOD_ALT | MOD_SUPER)) == 0i64)) {
         ComposeEnd:c = raw compose_key(@k.compose, @k.working, f.sym, @k.text);
         if ((c == ComposeEnd.GoesOn) || (c == ComposeEnd.Dropped)) { if ((f.sym >= 65505u32) && (f.sym <= 65518u32)) { drop put_input(out, k.window, e, k.text[0i64...0i64]); } pass NIL; }
         if (c == ComposeEnd.Written) { e.key = 16777216i64; e.base_key = 0i64; }

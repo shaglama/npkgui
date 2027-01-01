@@ -4,6 +4,7 @@ mod:program;
 use "../ui/ui.npk".*;
 use "../ui/events.npk".*;
 use "../ui/touch.npk".*;
+use "../system/os_files.npk".{add_all};
 use "../ui/inspector.npk".{show_inspector, look_under};
 pub use "../host/host_types.npk".{WaitFile};              // for who implements Program
 
@@ -32,6 +33,7 @@ pub func:describe<P: Program> = int64(P->:p, Ui->:ui) never fails {
         bool:watched = ui.inspector.mode != 0i64;
         int64:began = is (watched) : mono_now() : 0i64;
         drop begin_view(ui);
+        ui.last_try = n == MOST_VIEWS;
         drop p.view(ui);
         if (watched) { drop show_inspector(ui); }
         bool:again = raw end_view(ui);
@@ -40,9 +42,20 @@ pub func:describe<P: Program> = int64(P->:p, Ui->:ui) never fails {
     }
     pass n;
 };
+// Most programs don't care when a key comes up again: those that do say so in each view, with hear_keys_up
+pub func:is_heard = bool(Ui->:ui, UiEvent:e) never fails { pass (e.kind != UiEventKind.KeyUp) || ui.keys_up; };
 // Takes an event, and says how often the window was described for it. Fingers become what a pointer would have done
 pub func:take_one<P: Program> = int64(P->:p, Ui->:ui, UiEvents->:q, UiEvent:e) never fails {
     if (e.time_ns > ui.now) { ui.now = e.time_ns; }
+    if (!(raw is_heard(ui, e))) { pass 0i64; }
+    if (e.kind == UiEventKind.Deed) {
+        List<uint8>:t = raw list_init::<uint8>((e.text_to - e.text_from) + 1i64);
+        drop add_all(@t, q.bytes[e.text_from...e.text_to]);
+        if (!(raw access_do(ui, e.key, raw deed_of(e.button), e.from, e.to, t[0i64...t.count]))) { pass 0i64; }
+        UiEvent:w = raw ui_event(UiEventKind.Wake);
+        w.time_ns = e.time_ns;
+        pass is (raw feed(ui, q, w)) : raw describe(p, ui) : 0i64;
+    }
     if ((e.kind != UiEventKind.FingerDown) && (e.kind != UiEventKind.FingerMove) && (e.kind != UiEventKind.FingerUp) && (e.kind != UiEventKind.FingersGone)) { pass is (raw feed(ui, q, e)) : raw describe(p, ui) : 0i64; }
     UiEvents:made = raw ui_events();
     drop from_finger(ui, e, @made);

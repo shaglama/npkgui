@@ -2,8 +2,8 @@ mod:ui_paint;
 
 // A window as a scene: everything from the back to the front, and nothing that can't be seen.
 use "../../../npkrender-scene/src/contracts/geometry.npk".{PointQ6, BoxQ6, all_corners, Edges, NO_EDGES, all_edges, SQUARE, Corners};
-use "../../../npkrender-scene/src/contracts/scene.npk".{Scene, PictureId, StreamId, SlotKind, SceneSlot, STAY, plain};
-use "../../../npkrender-scene/src/scene/scene_builder.npk".{begin_scene, set_origin, open_clip, close_clip, draw_quad, QuadStyle, filled, draw_shadow, ShadowStyle, draw_picture, draw_stream, PLAIN_PICTURE, PictureStyle, open_slot, close_slot, draw_text_line, LineStyle};
+use "../../../npkrender-scene/src/contracts/scene.npk".{Scene, PictureId, NO_PICTURE, ShaderId, StreamId, SlotKind, SceneSlot, STAY, plain};
+use "../../../npkrender-scene/src/scene/scene_builder.npk".{begin_scene, set_origin, open_clip, close_clip, draw_quad, QuadStyle, filled, draw_shadow, ShadowStyle, draw_picture, draw_stream, draw_widget, PLAIN_PICTURE, PictureStyle, open_slot, close_slot, draw_text_line, LineStyle};
 use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
 use "../text/paragraph.npk".*;
 use "../text/paragraph_paint.npk".*;
@@ -17,6 +17,7 @@ use "./inspector.npk".{paint_outlines};
 pub fixed int64:PICTURE_ICON = 0i64;            // the number of an icon, in the colour of its text
 pub fixed int64:PICTURE_PIXELS = 1i64;          // a PictureId
 pub fixed int64:PICTURE_VIDEO = 2i64;           // a StreamId
+pub fixed int64:PICTURE_SHADER = 3i64;          // of `shown_shaders`
 fixed int64:BLINK = 1060000000i64;
 pub fixed int64:BLINK_FOR = 10000000000i64;     // then the caret stays: nobody is looking, and the machine can sleep
 
@@ -31,12 +32,23 @@ func:paint_raise = NIL(Scene->:s, BoxQ6:b, int64:radius, int64:raise, uint32:col
     drop draw_shadow(s, b, ShadowStyle{ radii: r, dx: 0i64, dy: 64i64, spread: 0i64, sigma: 64i64, color: raw see_through(color, 120i64), inset: false });
     pass NIL;
 };
-func:paint_picture = NIL(Icons->:icons, Scene->:s, int64:kind, int64:picture, BoxQ6:b, uint32:color, int64:radius, bool:off) never fails {
-    if (kind == PICTURE_ICON) { drop draw_icon(icons, s, picture, b, color); pass NIL; }
+func:paint_picture = NIL(Icons->:icons, Theme->:theme, Scene->:s, int64:kind, int64:picture, BoxQ6:b, uint32:color, int64:radius, bool:off) never fails {
+    if (kind == PICTURE_ICON) { drop draw_icon(icons, s, picture, b, color, theme); pass NIL; }
     PictureStyle:q = PLAIN_PICTURE;
     q.radii = raw all_corners(radius << 6i64);
     if (off) { q.opacity = 110i64; }
     if (kind == PICTURE_PIXELS) { drop draw_picture(s, PictureId{ id: picture }, b, q); } else if (kind == PICTURE_VIDEO) { drop draw_stream(s, StreamId{ id: picture }, b, q); }
+    pass NIL;
+};
+// From whole pixels of the screen to 64ths of a logical one, and so near that it is the same pixel on the way back
+func:on_screen_pixel = int64(int64:pixels, int64:scale_120) pure never fails { pass ((pixels * 7680i64) + (scale_120 / 2i64)) / scale_120; };
+// What a shader draws has whole pixels, and begins at one: it is the same to a hair, whoever draws it
+func:paint_shader = NIL(Ui->:ui, Scene->:s, ShownShader:w, BoxQ6:b) never fails {
+    int64:x = ((b.x0 * ui.scale_120) + 3840i64) / 7680i64;
+    int64:y = ((b.y0 * ui.scale_120) + 3840i64) / 7680i64;
+    BoxQ6:at = BoxQ6{ x0: raw on_screen_pixel(x, ui.scale_120), y0: raw on_screen_pixel(y, ui.scale_120), x1: raw on_screen_pixel(x + w.width, ui.scale_120), y1: raw on_screen_pixel(y + w.height, ui.scale_120) };
+    if (w.id != 0i64) { drop draw_widget(s, ShaderId{ id: w.id }, at, ui.words[w.from...w.to], w.time_us, NO_PICTURE); }
+    else if (w.picture != 0i64) { drop draw_picture(s, PictureId{ id: w.picture }, at, PLAIN_PICTURE); }
     pass NIL;
 };
 func:paint_caret = NIL(Ui->:ui, Scene->:s, BoxQ6:b, uint32:color) never fails {
@@ -73,10 +85,11 @@ func:paint_drawn = NIL(Ui->:ui, Scene->:s, UiNode->:n) never fails {
                 how.chosen_from = d.from;
                 how.chosen_to = d.to;
                 how.chosen_back = d.mark;
+                how.lines = d.lines;
                 drop paint_text(raw engine_of(ui), raw session_of(ui), @ui.texts, d.text, s, PointQ6{ x: b.x0, y: b.y0 }, how);
             },
-            (DrawnKind.Picture) { drop paint_picture(raw icons_of(ui), s, d.picture_kind, d.picture, b, d.color, d.radius, false); },
-            (DrawnKind.Caret) { ui.caret = b; drop paint_caret(ui, s, b, d.color); },
+            (DrawnKind.Picture) { drop paint_picture(raw icons_of(ui), @ui.theme, s, d.picture_kind, d.picture, b, d.color, d.radius, false); },
+            (DrawnKind.Caret) { if (d.from == 0i64) { ui.caret = b; } drop paint_caret(ui, s, b, d.color); },
             (DrawnKind.Underline) { drop draw_text_line(s, b.x0, b.x1, b.y0, b.y1 - b.y0, is (d.from == 1i64) : LineStyle.Wavy : (is (d.from == 2i64) : LineStyle.Dotted : LineStyle.Solid), d.color); }
         }
         i = i + 1i64;
@@ -111,7 +124,8 @@ func:paint_node = NIL(Ui->:ui, Scene->:s, int64:i) never fails {
         how.stripes = ui.stripes;
         drop paint_text(raw engine_of(ui), raw session_of(ui), @ui.texts, n.text, s, PointQ6{ x: inner.x0, y: inner.y0 }, how);
     }
-    if (n.picture >= 0i64) { drop paint_picture(raw icons_of(ui), s, n.picture_kind, n.picture, inner, raw text_color(ui, @n), n.radius, (n.flags & OFF) != 0i64); }
+    if ((n.picture >= 0i64) && (n.picture_kind == PICTURE_SHADER)) { if (n.picture < ui.shown_shaders.count) { drop paint_shader(ui, s, ui.shown_shaders[n.picture], inner); } }
+    else if (n.picture >= 0i64) { drop paint_picture(raw icons_of(ui), @ui.theme, s, n.picture_kind, n.picture, inner, raw text_color(ui, @n), n.radius, (n.flags & OFF) != 0i64); }
     if (n.ops > 0i64) {
         bool:cut = (n.flags & CUTS) != 0i64;
         if (cut) { drop open_clip(s, BoxQ6{ x0: b.x0 + edge.left, y0: b.y0 + edge.top, x1: b.x1 - edge.right, y1: b.y1 - edge.bottom }, raw all_corners(raw cut_round(@n, edge.left))); }

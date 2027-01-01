@@ -17,17 +17,43 @@ pub func:toggle_stop = NIL(NitpickSource->:s, int64:row) never fails {
 };
 func:is_letter = bool(uint8:c) pure never fails { pass ((c >= 97u8) && (c <= 122u8)) || ((c >= 65u8) && (c <= 90u8)) || (c == 95u8) || (c >= 128u8); };
 func:is_digit = bool(uint8:c) pure never fails { pass (c >= 48u8) && (c <= 57u8); };
-func:is_one_of = bool(fixed uint8[]:w, string:all) never fails {
+// The words of the language that begin with a letter. In front of each is what it is: k a keyword, c a constant, t a type
+func:words_with = string(uint8:letter) never fails {
+    pick (letter) {
+        (78u8) { pass "cNIL "; },
+        (83u8) { pass "cSelf "; },
+        (97u8) { pass "kawait kasync "; },
+        (98u8) { pass "kbreak tbool tbuffer "; },
+        (99u8) { pass "kcontinue tcstring "; },
+        (100u8) { pass "kdecreases kdrop kdiscard "; },
+        (101u8) { pass "kenum kelse kexit kextern kensures "; },
+        (102u8) { pass "kfunc kfixed kfail kfails kfor cfalse tflt32 tflt64 tfrac64 "; },
+        (105u8) { pass "kimpl kif kis kin tint8 tint16 tint32 tint64 tint128 "; },
+        (109u8) { pass "kmod kmove "; },
+        (110u8) { pass "knever "; },
+        (112u8) { pass "kpub kpass kpick kpure "; },
+        (114u8) { pass "kraw krelay kreturn krule krequires "; },
+        (115u8) { pass "kstruct cself tstring "; },
+        (116u8) { pass "ktrait ktype ctrue ttbb8 ttbb64 ttfp32 "; },
+        (117u8) { pass "kuse kunion kunit cunknown tuint8 tuint16 tuint32 tuint64 tuint128 "; },
+        (119u8) { pass "kwhile kwild "; },
+        (*) { pass ""; }
+    }
+};
+func:ink_of_known = int64(fixed uint8[]:w) never fails {
+    string:all = raw words_with(w[0i64]);
     fixed uint8[]:l = string_bytes(all);
     int64:from = 0i64;
     int64:i = 0i64;
-    while (i < l.len) decreases (l.len - i) { if (l[i] == 32u8) { if (raw same_text(l[from...i], w)) { pass true; } from = i + 1i64; } i = i + 1i64; }
-    pass false;
+    while (i < l.len) decreases (l.len - i) {
+        if (l[i] == 32u8) { if (raw same_text(l[(from + 1i64)...i], w)) { pass is (l[from] == 107u8) : INK_KEYWORD : (is (l[from] == 99u8) : INK_CONSTANT : INK_TYPE); } from = i + 1i64; }
+        i = i + 1i64;
+    }
+    pass -1i64;
 };
 func:ink_of_word = int64(fixed uint8[]:w, uint8:before, uint8:behind) never fails {
-    if (raw is_one_of(w, "func struct enum trait impl mod use pub fixed if else while decreases pass fail pick break continue drop raw discard relay await async never fails pure return wild move is exit for in extern type rule requires ensures union unit ")) { pass INK_KEYWORD; }
-    if (raw is_one_of(w, "true false NIL self Self unknown ")) { pass INK_CONSTANT; }
-    if (raw is_one_of(w, "int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 bool string buffer cstring tbb8 tbb64 flt32 flt64 tfp32 frac64 ")) { pass INK_TYPE; }
+    int64:known = raw ink_of_known(w);
+    if (known >= 0i64) { pass known; }
     if (before == 46u8) { pass is (behind == 40u8) : INK_FUNCTION : INK_FIELD; }
     if (behind == 40u8) { pass INK_FUNCTION; }
     if ((w[0i64] >= 65u8) && (w[0i64] <= 90u8)) {
@@ -87,6 +113,7 @@ impl:NitpickSource:CodeSource = {
         }
         pass NIL;
     };
+    func:answers_of = int64(NitpickSource->:_~self) never fails { pass 0i64; };           // colours come from a row's own text alone
     func:inlays_of = NIL(NitpickSource->:_~self, CodeBuffer->:_~b, int64:_~row, List<Inlay>->:_~out, List<uint8>->:_~words) never fails { pass NIL; };
     func:marks_of = NIL(NitpickSource->:self, CodeBuffer->:_~b, int64:row, List<RowMark>->:out) never fails {
         int64:i = 0i64;

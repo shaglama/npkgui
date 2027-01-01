@@ -15,8 +15,9 @@ use "../src/system/os_files.npk".{same_text};
 use "../src/ui/theme.npk".{ThemeKind};
 use "../src/contracts/app_errors.npk".*;
 use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/shader_errors.npk".*;
 use "../src/contracts/render_errors.npk".*;
-use "../../npkbus/src/contracts/types_errors.npk".{EBusAddressTooLong, EBusNoBus};
+use "../../npkbus/src/contracts/types_errors.npk".{EBusAddress, EBusAddressTooLong, EBusBadUse, EBusDisconnected, EBusNoBus, EBusPortalUnavailable, EBusSendQueueFull, EBusTooManyPending, EBusTooManyRules};
 
 async func:main = int32(cstring[]:argv) {
     if (argv.len < 3i64) { exit 0i32; }
@@ -55,8 +56,8 @@ async func:main = int32(cstring[]:argv) {
 };
 func:failsafe = int32(Error:e) {
     pick (e) {
-        (EBusAddressTooLong) { exit 90i32; },
-        (EBusNoBus) { exit 90i32; },
+        (EShdKernelSpan, CastRange) { exit 89i32; },
+        (EBusAddress, EBusAddressTooLong, EBusBadUse, EBusDisconnected, EBusNoBus, EBusPortalUnavailable, EBusSendQueueFull, EBusTooManyPending, EBusTooManyRules) { exit 90i32; },
         (EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 104i32; },
         (OutOfBounds)       { exit 94i32; },
         (IntOverflow)       { exit 93i32; },

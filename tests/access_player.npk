@@ -10,6 +10,7 @@ use "../src/app/program.npk".*;
 use "../src/fonts/fonts.npk".{FontPolicy};
 use "../src/system/os_files.npk".{add_all, same_text};
 use "../src/text/paragraph.npk".{TextEngine, text_engine};
+use "../src/ui/controls.npk".{label};
 use "../src/ui/access_changes.npk".*;
 use "../src/ui/access_tree.npk".{role_name};
 use "../src/ui/events.npk".*;
@@ -18,6 +19,7 @@ use "../src/ui/theme.npk".*;
 use "../src/ui/ui.npk".*;
 use "../src/contracts/app_errors.npk".*;
 use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/shader_errors.npk".*;
 use "../src/contracts/render_errors.npk".*;
 
 func:word_at = int64(fixed uint8[]:l, int64:which) never fails { int64:i = 0i64; int64:n = which; while ((i < l.len) && (n > 0i64)) decreases (l.len - i) { if (l[i] == 32u8) { n = n - 1i64; } i = i + 1i64; } pass i; };
@@ -27,13 +29,41 @@ func:word_is = bool(fixed uint8[]:l, int64:which, string:w) never fails { int64:
 // _ for a space in names
 func:same_name = bool(fixed uint8[]:name, fixed uint8[]:said) never fails { if (name.len != said.len) { pass false; } int64:i = 0i64; while (i < name.len) decreases (name.len - i) { if ((name[i] != said[i]) && !((name[i] == 32u8) && (said[i] == 95u8))) { pass false; } i = i + 1i64; } pass name.len > 0i64; };
 func:key_of_name = int64(Ui->:ui, fixed uint8[]:said) never fails { int64:i = ui.nodes.count; while (i > 0i64) decreases i { i = i - 1i64; if ((ui.nodes[i].role != Role.None) && (raw same_name(ui.words[ui.nodes[i].name_from...ui.nodes[i].name_to], said))) { pass ui.nodes[i].key; } } pass 0i64; };
+// Somebody who wants to know how long a key is held, or doesn't
+struct:Held = { bool:wants; int64:downs; int64:ups; };
+impl:Held:Program = {
+    func:view = NIL(Held->:self, Ui->:ui) never fails {
+        if (self.wants) { drop hear_keys_up(ui); }
+        if (ui.event.kind == UiEventKind.KeyDown) { self.downs = self.downs + 1i64; }
+        if (ui.event.kind == UiEventKind.KeyUp) { self.ups = self.ups + 1i64; }
+        drop label(ui, "Hold a key");
+        pass NIL;
+    };
+};
+// How often such a program hears of a key that goes down and comes up five times, and how many views that takes: three numbers
+func:held_keys = string(Ui->:ui, UiEvents->:q, bool:wants) never fails {
+    Held:p = Held{ wants: wants, downs: 0i64, ups: 0i64 };
+    discard(raw describe(@p, ui));
+    int64:before = ui.view;
+    int64:i = 0i64;
+    while (i < 10i64) decreases (10i64 - i) {
+        UiEvent:e = raw ui_event(is ((i & 1i64) == 0i64) : UiEventKind.KeyDown : UiEventKind.KeyUp);
+        e.key = 97i64;
+        e.base_key = 97i64;
+        e.time_ns = ui.now + 10000000i64;
+        drop put_event(q, e, string_bytes(""));
+        drop take_events(@p, ui, q);
+        i = i + 1i64;
+    }
+    pass `&{p.downs} &{p.ups} &{ui.view - before}`;
+};
 async func:main = int32(cstring[]:argv) {
     if (argv.len < 2i64) { exit 0i32; }
     FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
     SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
     TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
     Icons:icons = raw new_icons();
-    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures) }, raw dark_theme());
+    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons), pictures: raw number_of_pictures(@r.assets.pictures), shaders: raw number_of_shaders(@r.assets.shaders) }, raw dark_theme());
     UiEvents:q = raw ui_events();
     Gallery:g = raw new_gallery();
     AccessPast:past = raw access_past();
@@ -42,6 +72,14 @@ async func:main = int32(cstring[]:argv) {
     ui.width = 64000i64;
     ui.height = 40960i64;
     ui.now = 1000000000i64;
+    string:first = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
+    if (raw same_text(string_bytes(first), string_bytes("held"))) {
+        string:heard = raw held_keys(@ui, @q, true);
+        string:unheard = raw held_keys(@ui, @q, false);
+        string:both = `&{heard} &{unheard}`;
+        discard(raw write_full(STDOUT, string_bytes(both)));
+        exit 0i32;
+    }
     discard(raw describe(@g, @ui));
     int64:from = 0i64;
     while (from < file.bytes.len) decreases (file.bytes.len - from) {
@@ -84,6 +122,7 @@ async func:main = int32(cstring[]:argv) {
 };
 func:failsafe = int32(Error:e) {
     pick (e) {
+        (EShdKernelSpan, CastRange) { exit 89i32; },
         (EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 104i32; },
         (OutOfBounds)       { exit 94i32; },
         (IntOverflow)       { exit 93i32; },

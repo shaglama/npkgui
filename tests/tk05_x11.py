@@ -313,6 +313,7 @@ class Owner:
 
     def __init__(self, s: Server, kinds: dict, selection="CLIPBOARD", pieces=0, targets=True, hangs=False):
         self.x, self.kinds, self.selection, self.pieces, self.targets, self.hangs = X(s.display), kinds, selection, pieces, targets, hangs
+        self.asked = 0                                  # how often somebody wanted something
         self.w = self.x.window()
         self.x.own(selection, self.w)
         self.x.sync()
@@ -321,6 +322,7 @@ class Owner:
         """Answers as often as it is asked"""
         for _ in range(n):
             m = self.x.wait(lambda m: m[0] & 127 == 30)
+            self.asked += 1
             _, _, to, _, target, prop = struct.unpack_from("<6I", m, 4)
             name = self.x.name(target)
             if self.hangs:
@@ -408,6 +410,22 @@ def pasting(path):
         paste(o)
         assert given(s.wait_for("Paste")[0]) == b"healthy"
         o.close()
+        # Who has asked twice gets it twice, also when the second time comes before the first answer
+        o = Owner(s, {"UTF8_STRING": b"again"})
+        s.say("wish 0 paste 0 -")
+        paste(o, 4)
+        assert [given(e) for e in s.wait_for("Paste", 2)] == [b"again"] * 2
+        o.close()
+        # And those who never answer, however many, aren't waited for by what comes after them
+        silent = Owner(s, {"UTF8_STRING": b"x"}, hangs=True)
+        for _ in range(9):
+            s.say("wish 0 paste 0 -")
+        silent.serve(9)
+        o, began = Owner(s, {"UTF8_STRING": b"healthy"}), time.monotonic()
+        paste(o)
+        assert given(s.wait_for("Paste")[0]) == b"healthy" and time.monotonic() - began < 1, time.monotonic() - began
+        o.close()
+        silent.close()
         # Somebody who never stops
         o = Owner(s, {"UTF8_STRING": b"z" * 250_000}, pieces=250_000)
         sent = paste(o, most=100 << 20)

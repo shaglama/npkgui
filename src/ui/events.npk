@@ -21,6 +21,7 @@ pub enum:UiEventKind = {
     ThemeChanged;
     Chosen;                                     // somebody has answered a dialog of the desktop: `button` is the number that it was asked with, `from` is 0, or 1 when they have given up, or 2 when there was none after all; the text has a path in each part, with a 0 behind it
     NoteUsed;                                   // somebody has clicked the desktop's notification with the number `button`; the text is the name of what they chose, or nothing
+    Deed;                                       // somebody who can't see the window uses what has the key `key`: `button` is the AccessDeed as a number (deed_of), `from` and `to` are its numbers
     Wake;                                       // nothing but time has passed, or something outside is different
 };
 pub fixed int64:MOD_SHIFT = 1i64;
@@ -38,7 +39,7 @@ pub struct:UiEvent = {
     UiEventKind:kind;
     int64:time_ns;
     int64:x; int64:y; int64:dx; int64:dy; bool:fine;
-    int64:button; int64:key; int64:mods; bool:repeat;
+    int64:button; int64:key; int64:mods; bool:repeat;                     // of a key `dx` is its number on the keyboard, as X has it
     int64:base_key;                             // what the key would be without modifiers and on a Latin layout, for shortcuts: Ctrl+C is also there where C writes с
     int64:from; int64:to;
     int64:text_from; int64:text_to;             // of the queue's bytes
@@ -189,8 +190,9 @@ pub enum:Pointer = { Arrow; Hand; Text; Wait; Cross; Move; NotAllowed; Grab; Gra
 
 // What the program would like the window system to do. The bytes of a wish are beside it
 #[derive(Copy)]
-pub enum:WishKind = { Copy; CopyPicture; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; Raise; Token; NewWindow; AskFile; Notify; };            // Raise: to the front, with a token from who has asked for it. Token: one that somebody else may use. NewWindow: with the number n, the size a x b and a title
+pub enum:WishKind = { Copy; CopyPicture; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; Raise; Token; NewWindow; AskFile; Notify; PlainKeys; };            // Raise: to the front, with a token from who has asked for it. Token: one that somebody else may use. NewWindow: with the number n, the size a x b and a title
 // CopyPicture: the bytes are a PNG file. Paste: a text if there is one, else a picture; with `n` 1 a picture if there is one.
+// PlainKeys: with `n` 1 dead keys aren't put together here any more, for an input method does it.
 // AskFile: a dialog of the desktop, where it has one (DESK_DIALOGS). `n`: its number, `a`: 0 to open a file, 1 to save one, 2 for a folder; the bytes are lines: its title, the path where it begins, the name to save as. Notify: with the number `n` outside of the window; the bytes
 // are its title, a line end and its text
 #[derive(Copy)]
@@ -200,6 +202,7 @@ pub struct:UiWish = { WishKind:kind; int64:from; int64:to; int64:n; int64:a; int
 pub fixed int64:DESK_DIALOGS = 1i64;
 pub fixed int64:DESK_LINKS = 2i64;
 pub fixed int64:DESK_NOTES = 4i64;
+pub fixed int64:DESK_KEYS = 16i64;              // an input method gets keys before the window does
 pub fixed int64:DESK_READER = 8i64;             // a screen reader or a test wants to know what is in the windows
 // How a window is just now
 pub fixed int64:WINDOW_ACTIVE = 1i64;

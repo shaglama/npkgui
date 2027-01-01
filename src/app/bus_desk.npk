@@ -1,0 +1,561 @@
+mod:bus_desk;
+
+// What a Linux desktop has for its programs, over D-Bus: dialogs for files, notifications and links by the desktop's portal, its colours, screen readers, and input methods where the window system has none (X). Nothing is waited for: a program begins at once, and each of
+// these is there as soon as somebody has answered, or never.
+use "../../../npkbus/src/api/npkbus_facade.npk".{DesktopAppDesc, desktop_app, DesktopBusHub, hub_open, hub_close, hub_poll_events, hub_publish_tree, hub_appearance,
+    hub_file_dialog, hub_open_uri, hub_notify, hub_ime_key, hub_ime_focus, hub_ime_cursor, hub_ime_surrounding, DEFAULT_BUS_LIMITS, DesktopNews, DesktopOutcome, DesktopBusEvent, Notification, notification, FileDialogDesc,
+    file_dialog, DialogKind, Appearance, ColorScheme, AtspiRole, AtspiState, AtspiNodeDesc, AtspiTreeUpdate, AtspiWindowChange, AtspiWindowNews, AtspiAnnouncement, AtspiMove, AtspiRect, AtspiAction, AtspiAttribute, AtspiRequest,
+    node_desc, tree_update, state_bit, CAN_ACTION, CAN_TEXT, CAN_EDIT_TEXT, CAN_VALUE, CAN_SELECT};
+use "../../../npkbus/src/api/graceful_degrade.npk".{Chance, DesktopAbility, hub_can};
+use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6, PixelBox};
+use "../system/hash_index.npk".*;
+use "../system/os_files.npk".{add_all, same_text};
+use "../host/bus_files.npk".*;
+use "../host/host_types.npk".*;
+use "../ui/events.npk".*;
+use "../ui/ui.npk".{STATE_CHECKED, STATE_MIXED, STATE_CHOSEN, STATE_OPEN, STATE_CAN_OPEN, STATE_WRONG, STATE_READ_ONLY, STATE_SECRET, STATE_BUSY, STATE_NEEDED};
+use "../ui/access_changes.npk".*;
+use "./desk.npk".*;
+
+// --- What the bus knows by numbers of its own
+#[derive(Copy)]
+struct:BusNode = { bool:there; int64:window; AccessFacts:f; int64:id; };          // its number on the bus is never given to something else
+struct:BusWords = { List<uint8>:name; List<uint8>:value; List<int64>:children; List<AccessLine>:lines; };                  // of the node with the same number in the list; the children by their keys
+struct:BusWindow = { int64:number; List<uint8>:title; int64:focus; bool:active; bool:told; int64:root; };
+struct:BusAsked = { int64:id; int64:number; int64:window; };          // a dialog of the portal, and how the program knows it
+struct:HeldKey = { int64:ticket; int64:window; UiEvent:e; List<uint8>:text; };          // the input method has it and hasn't said yet whether it wants it
+pub struct:BusDesk = {
+    PlainDesk:plain; DesktopBusHub:hub; bool:input_methods;
+    List<BusAsked>:asked; List<HeldKey>:held; int64:typing_window; bool:typing; List<uint8>:around; int64:around_at; int64:around_anchor; PixelBox:caret;
+    List<BusNode>:nodes; List<BusWords>:words; List<int64>:free; HashIndex:index; int64:next; List<BusWindow>:windows; bool:read;      // `read`: somebody wants the tree
+    int64:focus;
+};
+// `name`: for people; `entry`: of the program's .desktop file, without its ending. `input_methods`: for windows of X
+pub func:bus_desk = BusDesk(string:name, string:entry, bool:input_methods, int64:now) never fails {
+    DesktopAppDesc:a = raw desktop_app(name, "npkgui", "1.0");
+    a.desktop_entry = string_concat(entry, "");
+    a.with_input_methods = input_methods;
+    pass BusDesk{ plain: raw plain_desk(), hub: raw hub_open(@a, DEFAULT_BUS_LIMITS, now), input_methods: input_methods, asked: raw list_init::<BusAsked>(2i64), held: raw list_init::<HeldKey>(4i64), typing_window: -1i64, typing: false, around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, caret: NOWHERE_BOX,
+                  nodes: raw list_init::<BusNode>(64i64), words: raw list_init::<BusWords>(64i64), free: raw list_init::<int64>(16i64), index: raw hash_index(), next: 1i64, windows: raw list_init::<BusWindow>(2i64), read: false, focus: 0i64 };
+};
+func:text_of = string(fixed uint8[]:b) never fails { pass string_concat(string_from_bytes(b.ptr, b.len), ""); };
+func:bytes_of = List<uint8>(fixed uint8[]:b) never fails { List<uint8>:o = raw list_init::<uint8>(b.len + 1i64); drop add_all(@o, b); pass move(o); };
+impl:BusDesk:Desk = {
+    func:desk_can = int64(BusDesk->:self) never fails {
+        int64:can = DESK_LINKS;
+        if ((raw hub_can(@self.hub, DesktopAbility.Portal)) == Chance.Yes) { can = can | DESK_DIALOGS; }
+        if ((raw hub_can(@self.hub, DesktopAbility.SessionBus)) == Chance.Yes) { can = can | DESK_NOTES; }
+        if (self.read) { can = can | DESK_READER; }
+        if (self.input_methods && ((raw hub_can(@self.hub, DesktopAbility.InputMethod)) == Chance.Yes)) { can = can | DESK_KEYS; }
+        pass can;
+    };
+    func:desk_wish = bool(BusDesk->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, fixed uint8[]:handle, int64:now, HostEvents->:out) never fails {
+        string:parent = raw text_of(handle);
+        pick (wish.kind) {
+            (WishKind.AskFile) { drop ask_file(self, window, wish, bytes, parent, now, out); pass true; },
+            (WishKind.OpenLink) {
+                if (!(raw is_link(bytes))) { pass true; }
+                if ((raw hub_can(@self.hub, DesktopAbility.Portal)) == Chance.Yes) { Result<int64>:r = hub_open_uri(@self.hub, parent, raw text_of(bytes), "", false); if (!r.is_error) { pass true; } }
+                pass (raw self.plain.desk_wish(window, wish, bytes, handle, now, out));
+            },
+            (WishKind.Notify) {
+                int64:n = 0i64;
+                while (n < bytes.len) decreases (bytes.len - n) { if (bytes[n] == 10u8) { break; } n = n + 1i64; }
+                string:id = `&{window} &{wish.n}`;
+                Notification:q = raw notification(id, raw text_of(bytes[0i64...n]), raw text_of(bytes[(is (n < bytes.len) : n + 1i64 : n)...bytes.len]));
+                Result<NIL>:r = hub_notify(@self.hub, move(q));
+                pass !r.is_error;
+            },
+            (WishKind.Say) {
+                if (!self.read) { pass false; }
+                AtspiTreeUpdate:u = raw tree_update(false, self.focus);
+                int64:w = raw window_at(self, window);
+                drop list_push(@u.announcements, AtspiAnnouncement{ node: is (w >= 0i64) : self.windows[is (w >= 0i64) : w : 0i64].root : 0i64, text: raw text_of(bytes), urgent: wish.n == 1i64 });
+                drop hub_publish_tree(@self.hub, move(u), now);
+                pass true;
+            },
+            (*) { pass false; }
+        }
+    };
+    func:desk_key = bool(BusDesk->:self, int64:window, UiEvent:e, fixed uint8[]:text, int64:now) never fails {
+        if (!self.input_methods || !self.typing || (self.typing_window != window) || (e.key <= 0i64) || (e.key > 4294967295i64)) { pass false; }
+        if ((raw hub_can(@self.hub, DesktopAbility.InputMethod)) != Chance.Yes) { pass false; }
+        int64:t = raw hub_ime_key(@self.hub, e.key =>! uint32, (e.dx & 4294967295i64) =>! uint32, (e.mods & MOD_ALL) =>! uint32, e.kind == UiEventKind.KeyUp, ((e.time_ns / 1000000i64) & 4294967295i64) =>! uint32, now);
+        if (t <= 0i64) { pass false; }
+        drop list_push(@self.held, HeldKey{ ticket: t, window: window, e: e, text: raw bytes_of(text) });
+        pass true;
+    };
+    func:desk_typing = NIL(BusDesk->:self, int64:window, TypingState:t, fixed uint8[]:around) never fails {
+        if (!self.input_methods) { pass NIL; }
+        // A password is nobody's business
+        bool:here = t.typing && !t.secret;
+        if (!here && (self.typing_window != window)) { pass NIL; }
+        bool:entered = (here != self.typing) || (here && (self.typing_window != window));
+        if (entered) {
+            self.typing = here;
+            self.typing_window = is (here) : window : -1i64;
+            self.caret = NOWHERE_BOX;
+            Result<NIL>:r = hub_ime_focus(@self.hub, here);
+            if (r.is_error) { pass NIL; }
+        }
+        if (!here) { pass NIL; }
+        // Every frame says it again. Before the first view with the caret nobody knows where that is
+        bool:moved = (t.on_screen.y1 > t.on_screen.y0) && !(raw same_box(t.on_screen, self.caret));
+        bool:other = (t.at != self.around_at) || (t.anchor != self.around_anchor) || !(raw same_text(around, self.around[0i64...self.around.count]));
+        if (moved) { self.caret = t.on_screen; }
+        if (other || entered) {
+            drop list_clear(@self.around);
+            drop add_all(@self.around, around);
+            self.around_at = t.at;
+            self.around_anchor = t.anchor;
+        }
+        drop tell_caret(self, moved || entered, other || entered);
+        pass NIL;
+    };
+    func:desk_tree = NIL(BusDesk->:self, int64:window, fixed uint8[]:title, AccessUpdate->:update, bool:whole, int64:now) never fails { if (self.read) { drop tell_tree(self, window, title, update, whole, now); } pass NIL; };
+    func:desk_closed = NIL(BusDesk->:self, int64:window, int64:now) never fails {
+        int64:w = raw window_at(self, window);
+        if (w < 0i64) { pass NIL; }
+        AtspiTreeUpdate:u = raw tree_update(false, 0i64);
+        if (self.windows[w].root > 0i64) { drop list_push(@u.windows, AtspiWindowChange{ window: self.windows[w].root, news: AtspiWindowNews.Closed }); drop list_push(@u.removed, self.windows[w].root); }
+        drop forget_window(self, window);
+        drop hub_publish_tree(@self.hub, move(u), now);
+        pass NIL;
+    };
+    func:desk_files = NIL(BusDesk->:self, List<WaitFile>->:out) never fails {
+        drop self.plain.desk_files(out);
+        drop bus_files(@self.hub, out);
+        pass NIL;
+    };
+    func:desk_moment = int64(BusDesk->:self) never fails { pass (raw bus_moment(@self.hub)); };
+    func:desk_in = NIL(BusDesk->:self, int64:now, HostEvents->:out) never fails {
+        drop self.plain.desk_in(now, out);
+        drop bus_goes_on(@self.hub, now);
+        int64:turns = 10000i64;
+        while (turns > 0i64) decreases turns {
+            turns = turns - 1i64;
+            DesktopBusEvent:e = raw hub_poll_events(@self.hub);
+            if (e.news == DesktopNews.Nothing) { break; }
+            drop take_news(self, @e, now, out);
+        }
+        pass NIL;
+    };
+    func:desk_ends = NIL(BusDesk->:self) never fails { drop hub_close(@self.hub); pass NIL; };
+};
+fixed PixelBox:NOWHERE_BOX = PixelBox{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 };
+func:same_box = bool(PixelBox:a, PixelBox:b) pure never fails { pass (a.x0 == b.x0) && (a.y0 == b.y0) && (a.x1 == b.x1) && (a.y1 == b.y1); };
+// For an input method: where its list of words goes, and what is written round the caret
+func:tell_caret = NIL(BusDesk->:d, bool:place, bool:text) never fails {
+    if (place && (d.caret.y1 > d.caret.y0)) {
+        Result<NIL>:c = hub_ime_cursor(@d.hub, d.caret.x0 =>! int32, d.caret.y0 =>! int32, (d.caret.x1 - d.caret.x0) =>! int32, (d.caret.y1 - d.caret.y0) =>! int32);
+        if (c.is_error) { pass NIL; }
+    }
+    if (text) {
+        string:t = raw text_of(d.around[0i64...d.around.count]);
+        int64:at = raw letters_in(string_bytes(t), d.around_at);
+        int64:anchor = raw letters_in(string_bytes(t), d.around_anchor);
+        Result<NIL>:s = hub_ime_surrounding(@d.hub, t, at =>! uint32, anchor =>! uint32);
+        if (s.is_error) { }
+    }
+    pass NIL;
+};
+// How many characters there are before this byte
+func:letters_in = int64(fixed uint8[]:t, int64:at) never fails { int64:n = 0i64; int64:i = 0i64; while ((i < at) && (i < t.len)) decreases (t.len - i) { if ((t[i] & 192u8) != 128u8) { n = n + 1i64; } i = i + 1i64; } pass n; };
+
+// --- What comes from there
+func:chosen = NIL(HostEvents->:out, int64:window, int64:number, int64:how, fixed uint8[]:paths, int64:now) never fails {
+    UiEvent:e = raw ui_event(UiEventKind.Chosen);
+    e.button = number;
+    e.from = how;
+    e.time_ns = now;
+    drop put_input(out, window, e, paths);
+    pass NIL;
+};
+func:ask_file = NIL(BusDesk->:d, int64:window, UiWish:wish, fixed uint8[]:bytes, string:parent, int64:now, HostEvents->:out) never fails {
+    // Its lines: title, folder, name
+    int64:a = 0i64;
+    while (a < bytes.len) decreases (bytes.len - a) { if (bytes[a] == 10u8) { break; } a = a + 1i64; }
+    int64:b = is (a < bytes.len) : a + 1i64 : a;
+    while (b < bytes.len) decreases (bytes.len - b) { if (bytes[b] == 10u8) { break; } b = b + 1i64; }
+    FileDialogDesc:f = raw file_dialog(is (wish.a == 1i64) : DialogKind.Save : (is (wish.a == 2i64) : DialogKind.Folder : DialogKind.Open), parent, raw text_of(bytes[0i64...a]));
+    f.folder = raw text_of(bytes[(is (a < bytes.len) : a + 1i64 : a)...b]);
+    f.name = raw text_of(bytes[(is (b < bytes.len) : b + 1i64 : b)...bytes.len]);
+    Result<int64>:r = hub_file_dialog(@d.hub, @f);
+    if (r.is_error) { List<uint8>:none = raw list_init::<uint8>(1i64); drop chosen(out, window, wish.n, 2i64, none[0i64...0i64], now); pass NIL; }
+    drop list_push(@d.asked, BusAsked{ id: r.value, number: wish.n, window: window });
+    pass NIL;
+};
+func:give_back = NIL(HeldKey->:h, HostEvents->:out) never fails {
+    HostEvent:e = raw host_event(HostEventKind.Input, h.window);
+    e.e = h.e;
+    e.a = 1i64;
+    drop put_host(out, e, h.text[0i64...h.text.count]);
+    pass NIL;
+};
+// Keys are given back in the order in which they came
+func:give_all_back = NIL(BusDesk->:d, HostEvents->:out) never fails {
+    int64:i = 0i64;
+    while (i < d.held.count) decreases (d.held.count - i) { if (d.held[i].ticket != 0i64) { drop give_back(@d.held[i], out); } i = i + 1i64; }
+    drop list_clear(@d.held);
+    pass NIL;
+};
+func:byte_255 = int64(int64:millionths) pure never fails { int64:v = is (millionths < 0i64) : 0i64 : (is (millionths > 1000000i64) : 1000000i64 : millionths); pass ((v * 255i64) + 500000i64) / 1000000i64; };
+func:deed_news = NIL(HostEvents->:out, int64:window, int64:key, AccessDeed:what, int64:a, int64:b, fixed uint8[]:text) never fails {
+    HostEvent:e = raw host_event(HostEventKind.Deed, window);
+    e.a = key;
+    e.b = what =>! int64;
+    e.c = a;
+    e.d = b;
+    drop put_host(out, e, text);
+    pass NIL;
+};
+func:take_news = NIL(BusDesk->:d, DesktopBusEvent->:e, int64:now, HostEvents->:out) never fails {
+    List<uint8>:none = raw list_init::<uint8>(1i64);
+    pick (e.news) {
+        (DesktopNews.A11yActivated) { d.read = true; drop forget_tree(d); },
+        (DesktopNews.A11yDeactivated) { d.read = false; drop forget_tree(d); },
+        (DesktopNews.A11yActionInvoked) { drop use_it(d, e, out); },
+        (DesktopNews.SystemThemeChanged) {
+            Appearance:a = raw hub_appearance(@d.hub);
+            HostEvent:l = raw host_event(HostEventKind.Look, -1i64);
+            l.a = is (a.scheme == ColorScheme.Dark) : 1i64 : (is (a.scheme == ColorScheme.Light) : 2i64 : 0i64);
+            l.b = is (a.has_accent) : 4278190080i64 | ((raw byte_255(a.red)) << 16i64) | ((raw byte_255(a.green)) << 8i64) | (raw byte_255(a.blue)) : 0i64;
+            l.c = is (a.high_contrast) : 1i64 : 0i64;
+            l.d = is (a.reduced_motion) : 1i64 : 0i64;
+            drop put_host(out, l, none[0i64...0i64]);
+        },
+        (DesktopNews.FileDialogCompleted) {
+            int64:i = 0i64;
+            while (i < d.asked.count) decreases (d.asked.count - i) { if (d.asked[i].id == e.id) { break; } i = i + 1i64; }
+            if (i < d.asked.count) {
+                List<uint8>:paths = raw list_init::<uint8>(256i64);
+                int64:k = 0i64;
+                while (k < e.texts.count) decreases (e.texts.count - k) { drop add_all(@paths, string_bytes(e.texts[k])); drop list_push(@paths, 0u8); k = k + 1i64; }
+                int64:how = is (e.outcome == DesktopOutcome.Done) : 0i64 : (is ((e.outcome == DesktopOutcome.Unavailable) || (e.outcome == DesktopOutcome.PeerGone)) : 2i64 : 1i64);
+                drop chosen(out, d.asked[i].window, d.asked[i].number, how, paths[0i64...paths.count], now);
+                d.asked[i].id = -1i64;
+            }
+        },
+        (DesktopNews.NotificationActivated) {
+            // Its name is the window and the number
+            fixed uint8[]:t = string_bytes(e.text);
+            int64:k = 0i64;
+            while (k < t.len) decreases (t.len - k) { if (t[k] == 32u8) { break; } k = k + 1i64; }
+            UiEvent:u = raw ui_event(UiEventKind.NoteUsed);
+            u.button = raw number_in(t[(is (k < t.len) : k + 1i64 : k)...t.len]);
+            u.time_ns = now;
+            List<uint8>:which = raw list_init::<uint8>(16i64);
+            if (e.texts.count > 0i64) { drop add_all(@which, string_bytes(e.texts[0i64])); }
+            drop put_input(out, raw number_in(t[0i64...k]), u, which[0i64...which.count]);
+        },
+        (DesktopNews.ImeReady) { if (d.typing) { Result<NIL>:r = hub_ime_focus(@d.hub, true); if (r.is_error) { pass NIL; } drop tell_caret(d, true, true); } },
+        (DesktopNews.ImeGone) { drop give_all_back(d, out); },
+        (DesktopNews.ImeCommit) { if (d.typing) { UiEvent:u = raw ui_event(UiEventKind.Text); u.time_ns = now; drop put_input(out, d.typing_window, u, string_bytes(e.text)); } },
+        (DesktopNews.ImePreedit) { if (d.typing) { UiEvent:u = raw ui_event(UiEventKind.Preedit); u.time_ns = now; u.from = e.a; u.to = e.a; drop put_input(out, d.typing_window, u, string_bytes(e.text)); } },
+        (DesktopNews.ImeDeleteSurrounding) {
+            if (d.typing) {
+                // From characters round the caret to bytes before and behind it
+                int64:from = raw steps_from(@d.around, d.around_at, e.a);
+                int64:to = raw steps_from(@d.around, d.around_at, e.a + e.b);
+                UiEvent:u = raw ui_event(UiEventKind.DeleteAround);
+                u.time_ns = now;
+                u.from = is (from < d.around_at) : d.around_at - from : 0i64;
+                u.to = is (to > d.around_at) : to - d.around_at : 0i64;
+                drop put_input(out, d.typing_window, u, none[0i64...0i64]);
+            }
+        },
+        (DesktopNews.ImeForwardKey) {
+            if (d.typing) {
+                UiEvent:u = raw ui_event(is (e.c != 0i64) : UiEventKind.KeyUp : UiEventKind.KeyDown);
+                u.time_ns = now;
+                u.key = e.a;
+                u.base_key = e.a;
+                u.mods = e.b & MOD_ALL;
+                HostEvent:h = raw host_event(HostEventKind.Input, d.typing_window);
+                h.e = u;
+                h.a = 1i64;
+                // A letter writes itself
+                List<uint8>:text = raw list_init::<uint8>(4i64);
+                if ((e.a >= 32i64) && (e.a < 127i64) && ((e.b & (MOD_CTRL | MOD_ALT | MOD_SUPER)) == 0i64)) { drop list_push(@text, e.a =>! uint8); }
+                drop put_host(out, h, text[0i64...text.count]);
+            }
+        },
+        (DesktopNews.ImeKeyVerdict) {
+            int64:i = 0i64;
+            while (i < d.held.count) decreases (d.held.count - i) { if (d.held[i].ticket == e.id) { if (e.b == 0i64) { drop give_back(@d.held[i], out); } d.held[i].ticket = 0i64; } i = i + 1i64; }
+            // Nobody waits any more
+            bool:empty = true;
+            i = 0i64;
+            while (i < d.held.count) decreases (d.held.count - i) { if (d.held[i].ticket != 0i64) { empty = false; } i = i + 1i64; }
+            if (empty) { drop list_clear(@d.held); }
+        },
+        (*) { }
+    }
+    pass NIL;
+};
+// So many characters on from a byte, or back
+func:steps_from = int64(List<uint8>->:t, int64:at, int64:characters) never fails {
+    int64:i = at;
+    int64:left = characters;
+    while ((left > 0i64) && (i < (<-t).count)) decreases ((<-t).count - i) { i = i + 1i64; bool:starts = i >= (<-t).count; if (!starts) { starts = ((<-t)[i] & 192u8) != 128u8; } if (starts) { left = left - 1i64; } }
+    while ((left < 0i64) && (i > 0i64)) decreases i { i = i - 1i64; bool:starts = i >= (<-t).count; if (!starts) { starts = ((<-t)[i] & 192u8) != 128u8; } if (starts) { left = left + 1i64; } }
+    pass i;
+};
+func:number_in = int64(fixed uint8[]:t) never fails { int64:v = 0i64; int64:i = 0i64; while (i < t.len) decreases (t.len - i) { if ((t[i] < 48u8) || (t[i] > 57u8) || (v > 900000000000000000i64)) { break; } v = (v * 10i64) + (t[i] => int64) - 48i64; i = i + 1i64; } pass v; };
+// Somebody who can't see the window uses it
+func:use_it = NIL(BusDesk->:d, DesktopBusEvent->:e, HostEvents->:out) never fails {
+    int64:i = raw node_with(d, e.id);
+    if (i < 0i64) { pass NIL; }
+    int64:w = d.nodes[i].window;
+    int64:key = d.nodes[i].f.key;
+    List<uint8>:none = raw list_init::<uint8>(1i64);
+    fixed uint8[]:text = string_bytes(e.text);
+    pick (e.request) {
+        (AtspiRequest.DoAction) { drop deed_news(out, w, key, is (e.a == 1i64) : AccessDeed.Open : AccessDeed.Press, 0i64, 0i64, none[0i64...0i64]); },
+        (AtspiRequest.GrabFocus) { drop deed_news(out, w, key, AccessDeed.Focus, 0i64, 0i64, none[0i64...0i64]); },
+        (AtspiRequest.ScrollTo) { drop deed_news(out, w, key, AccessDeed.Show, 0i64, 0i64, none[0i64...0i64]); },
+        (AtspiRequest.SetCaret) { drop deed_news(out, w, key, AccessDeed.Choose, e.a, e.a, none[0i64...0i64]); },
+        (AtspiRequest.SetSelection) { drop deed_news(out, w, key, AccessDeed.Choose, e.b, e.a, none[0i64...0i64]); },
+        (AtspiRequest.SetText) { drop deed_news(out, w, key, AccessDeed.SetText, 0i64, 0i64, text); },
+        (AtspiRequest.InsertText) { drop deed_news(out, w, key, AccessDeed.Choose, e.a, e.a, none[0i64...0i64]); drop deed_news(out, w, key, AccessDeed.Insert, 0i64, 0i64, text); },
+        (AtspiRequest.DeleteText) { drop deed_news(out, w, key, AccessDeed.Choose, e.b, e.a, none[0i64...0i64]); drop deed_news(out, w, key, AccessDeed.Insert, 0i64, 0i64, none[0i64...0i64]); },
+        (AtspiRequest.CopyText) { drop deed_news(out, w, key, AccessDeed.Choose, e.b, e.a, none[0i64...0i64]); drop deed_news(out, w, key, AccessDeed.Copy, 0i64, 0i64, none[0i64...0i64]); },
+        (AtspiRequest.CutText) { drop deed_news(out, w, key, AccessDeed.Choose, e.b, e.a, none[0i64...0i64]); drop deed_news(out, w, key, AccessDeed.Cut, 0i64, 0i64, none[0i64...0i64]); },
+        (AtspiRequest.PasteText) { drop deed_news(out, w, key, AccessDeed.Choose, e.a, e.a, none[0i64...0i64]); drop deed_news(out, w, key, AccessDeed.Paste, 0i64, 0i64, none[0i64...0i64]); },
+        (AtspiRequest.SetValue) { drop deed_news(out, w, key, AccessDeed.SetNumber, e.a / 1000000i64, 0i64, none[0i64...0i64]); },
+        (AtspiRequest.SelectChild) { int64:c = raw node_with(d, e.a); if (c >= 0i64) { drop deed_news(out, w, d.nodes[c].f.key, AccessDeed.Press, 0i64, 0i64, none[0i64...0i64]); } },
+        (AtspiRequest.SelectAll) { drop deed_news(out, w, key, AccessDeed.ChooseAll, 0i64, 0i64, none[0i64...0i64]); },
+        (*) { }
+    }
+    pass NIL;
+};
+
+// --- The tree
+func:window_at = int64(BusDesk->:d, int64:number) never fails { int64:i = 0i64; while (i < d.windows.count) decreases (d.windows.count - i) { if (d.windows[i].number == number) { pass i; } i = i + 1i64; } pass -1i64; };
+func:forget_tree = NIL(BusDesk->:d) never fails {
+    drop list_clear(@d.nodes);
+    drop list_clear(@d.words);
+    drop list_clear(@d.free);
+    HashIndex:fresh = raw hash_index();
+    d.index = move(fresh);
+    drop list_clear(@d.windows);
+    d.focus = 0i64;
+    pass NIL;
+};
+func:forget_window = NIL(BusDesk->:d, int64:number) never fails {
+    int64:i = 0i64;
+    while (i < d.nodes.count) decreases (d.nodes.count - i) { if (d.nodes[i].there && (d.nodes[i].window == number)) { drop forget_node(d, i); } i = i + 1i64; }
+    int64:w = raw window_at(d, number);
+    if (w >= 0i64) { d.windows[w].number = -1i64; d.windows[w].root = 0i64; }
+    pass NIL;
+};
+func:forget_node = NIL(BusDesk->:d, int64:i) never fails { d.nodes[i].there = false; drop list_push(@d.free, i); pass NIL; };
+func:name_of_key = int64(int64:window, int64:key) pure never fails { pass (raw mixed(key, window + 104729i64)); };
+// Where the node with this key is, in the list
+func:node_of = int64(BusDesk->:d, int64:window, int64:key) never fails {
+    int64:h = raw name_of_key(window, key);
+    Found:f = raw find_next(@d.index, h, -1i64);
+    int64:turns = d.nodes.count + 4096i64;
+    while ((f.value >= 0i64) && (turns > 0i64)) decreases turns {
+        turns = turns - 1i64;
+        if (f.value < d.nodes.count) { if (d.nodes[f.value].there && (d.nodes[f.value].window == window) && (d.nodes[f.value].f.key == key)) { pass f.value; } }
+        f = raw find_next(@d.index, h, f.at);
+        if (f.at < 0i64) { break; }
+    }
+    pass -1i64;
+};
+func:node_with = int64(BusDesk->:d, int64:id) never fails { int64:i = 0i64; while (i < d.nodes.count) decreases (d.nodes.count - i) { if (d.nodes[i].there && (d.nodes[i].id == id)) { pass i; } i = i + 1i64; } pass -1i64; };
+// The same, and a new one where there was none
+func:node_for = int64(BusDesk->:d, int64:window, int64:key) never fails {
+    int64:i = raw node_of(d, window, key);
+    if (i >= 0i64) { pass i; }
+    // Names of what is gone stay in the index, until there are too many of them
+    if (d.index.used > (4i64 * d.nodes.count) + 4096i64) {
+        HashIndex:fresh = raw hash_index();
+        int64:k = 0i64;
+        while (k < d.nodes.count) decreases (d.nodes.count - k) { if (d.nodes[k].there) { drop remember(@fresh, raw name_of_key(d.nodes[k].window, d.nodes[k].f.key), k); } k = k + 1i64; }
+        d.index = move(fresh);
+    }
+    BusNode:n = BusNode{ there: true, window: window, f: AccessFacts{ key: key, parent: 0i64, lines_from: 0i64, lines_to: 0i64, caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, children_from: 0i64, children_to: 0i64, role: Role.None, state: 0i64, x: 0i64, y: 0i64, width: 0i64, height: 0i64, name_from: 0i64, name_to: 0i64, value_from: 0i64, value_to: 0i64, number: 0i64, least: 0i64,
+                                                                  most: 0i64, level: 0i64, place_in: 0i64, of_all: 0i64 }, id: d.next };
+    d.next = d.next + 1i64;
+    i = -1i64;
+    if (d.free.count > 0i64) { i = raw list_pop(@d.free); }
+    if (i >= 0i64) { d.nodes[i] = n; } else { i = d.nodes.count; drop list_push(@d.nodes, n); drop list_push(@d.words, BusWords{ name: raw list_init::<uint8>(16i64), value: raw list_init::<uint8>(1i64), children: raw list_init::<int64>(4i64), lines: raw list_init::<AccessLine>(1i64) }); }
+    drop remember(@d.index, raw name_of_key(window, key), i);
+    pass i;
+};
+func:role_on_bus = AtspiRole(Role:r, int64:state) pure never fails {
+    pick (r) {
+        (Role.Window) { pass AtspiRole.Frame; }, (Role.Label) { pass AtspiRole.Label; }, (Role.Heading) { pass AtspiRole.Heading; }, (Role.Link) { pass AtspiRole.Link; }, (Role.Image) { pass AtspiRole.Image; },
+        (Role.Button) { pass AtspiRole.Button; }, (Role.ToggleButton) { pass AtspiRole.ToggleButton; }, (Role.CheckBox) { pass AtspiRole.CheckBox; }, (Role.Switch) { pass AtspiRole.Switch; }, (Role.RadioGroup) { pass AtspiRole.Grouping; },
+        (Role.RadioButton) { pass AtspiRole.RadioButton; }, (Role.Slider) { pass AtspiRole.Slider; }, (Role.SpinButton) { pass AtspiRole.SpinButton; }, (Role.ProgressBar) { pass AtspiRole.ProgressBar; }, (Role.Meter) { pass AtspiRole.LevelBar; },
+        (Role.TextBox) { pass is ((state & STATE_SECRET) != 0i64) : AtspiRole.PasswordText : AtspiRole.Entry; }, (Role.TextArea) { pass AtspiRole.Text; }, (Role.SearchBox) { pass AtspiRole.Entry; }, (Role.ComboBox) { pass AtspiRole.ComboBox; },
+        (Role.ListBox) { pass AtspiRole.ListBox; }, (Role.Option) { pass AtspiRole.ListItem; }, (Role.MenuBar) { pass AtspiRole.MenuBar; }, (Role.Menu) { pass AtspiRole.Menu; },
+        (Role.MenuItem) { pass is ((state & STATE_CAN_OPEN) != 0i64) : AtspiRole.Menu : AtspiRole.MenuItem; }, (Role.MenuItemCheckBox) { pass AtspiRole.CheckMenuItem; }, (Role.ToolBar) { pass AtspiRole.ToolBar; }, (Role.TabList) { pass AtspiRole.PageTabList; },
+        (Role.Tab) { pass AtspiRole.PageTab; }, (Role.Tree) { pass AtspiRole.Tree; }, (Role.TreeItem) { pass AtspiRole.TreeItem; }, (Role.Table) { pass AtspiRole.Table; }, (Role.Row) { pass AtspiRole.TableRow; }, (Role.Cell) { pass AtspiRole.TableCell; },
+        (Role.ColumnHeader) { pass AtspiRole.TableColumnHeader; }, (Role.Dialog) { pass AtspiRole.Dialog; }, (Role.Alert) { pass AtspiRole.Alert; }, (Role.Status) { pass AtspiRole.StatusBar; }, (Role.ToolTip) { pass AtspiRole.ToolTip; },
+        (Role.ScrollBar) { pass AtspiRole.ScrollBar; }, (Role.Separator) { pass AtspiRole.Separator; }, (Role.Document) { pass AtspiRole.DocumentText; }, (Role.Code) { pass AtspiRole.Text; }, (Role.Canvas) { pass AtspiRole.Canvas; },
+        (*) { pass AtspiRole.Panel; }
+    }
+};
+func:is_text_role = bool(Role:r) pure never fails { pass (r == Role.TextBox) || (r == Role.TextArea) || (r == Role.SearchBox) || (r == Role.Code); };
+func:add_state = uint64(uint64:s, bool:there, AtspiState:which) never fails { pass is (there) : s | (raw state_bit(which)) : s; };
+func:states_on_bus = uint64(AccessFacts:f) never fails {
+    int64:t = f.state;
+    bool:can = (t & ACCESS_OFF) == 0i64;
+    uint64:s = raw state_bit(AtspiState.Visible);
+    s = raw add_state(s, can, AtspiState.Enabled);
+    s = raw add_state(s, can, AtspiState.Sensitive);
+    s = raw add_state(s, (t & ACCESS_SEEN) != 0i64, AtspiState.Showing);
+    s = raw add_state(s, (t & ACCESS_CAN_FOCUS) != 0i64, AtspiState.Focusable);
+    s = raw add_state(s, (f.role == Role.Window) && ((t & ACCESS_ACTIVE) != 0i64), AtspiState.Active);
+    s = raw add_state(s, f.role == Role.Dialog, AtspiState.Modal);
+    bool:checks = (f.role == Role.CheckBox) || (f.role == Role.Switch) || (f.role == Role.RadioButton) || (f.role == Role.MenuItemCheckBox);
+    s = raw add_state(s, checks, AtspiState.Checkable);
+    s = raw add_state(s, (t & STATE_CHECKED) != 0i64, AtspiState.Checked);
+    s = raw add_state(s, (f.role == Role.ToggleButton) && ((t & (STATE_CHECKED | STATE_CHOSEN)) != 0i64), AtspiState.Pressed);
+    s = raw add_state(s, (t & STATE_MIXED) != 0i64, AtspiState.Indeterminate);
+    bool:selects = (f.role == Role.Option) || (f.role == Role.Tab) || (f.role == Role.TreeItem) || (f.role == Role.Row);
+    s = raw add_state(s, selects, AtspiState.Selectable);
+    s = raw add_state(s, selects && ((t & STATE_CHOSEN) != 0i64), AtspiState.Selected);
+    bool:opens = ((t & (STATE_CAN_OPEN | STATE_OPEN)) != 0i64);
+    s = raw add_state(s, opens, AtspiState.Expandable);
+    s = raw add_state(s, (t & STATE_OPEN) != 0i64, AtspiState.Expanded);
+    s = raw add_state(s, opens && ((t & STATE_OPEN) == 0i64), AtspiState.Collapsed);
+    s = raw add_state(s, (f.role == Role.ComboBox) || ((f.role == Role.MenuItem) && opens), AtspiState.HasPopup);
+    s = raw add_state(s, (t & STATE_WRONG) != 0i64, AtspiState.InvalidEntry);
+    s = raw add_state(s, (t & STATE_BUSY) != 0i64, AtspiState.Busy);
+    s = raw add_state(s, (t & STATE_NEEDED) != 0i64, AtspiState.Required);
+    if (raw is_text_role(f.role)) {
+        bool:fixed_text = (t & STATE_READ_ONLY) != 0i64;
+        s = raw add_state(s, fixed_text, AtspiState.ReadOnly);
+        s = raw add_state(s, !fixed_text && can, AtspiState.Editable);
+        s = raw add_state(s, true, AtspiState.SelectableText);
+        bool:many = (f.role == Role.TextArea) || (f.role == Role.Code);
+        s = raw add_state(s, many, AtspiState.MultiLine);
+        s = raw add_state(s, !many, AtspiState.SingleLine);
+    }
+    s = raw add_state(s, (f.role == Role.Slider) || (f.role == Role.ProgressBar) || (f.role == Role.TabList), AtspiState.Horizontal);
+    s = raw add_state(s, (f.role == Role.ListBox) || (f.role == Role.Tree), AtspiState.Vertical);
+    pass s;
+};
+func:attribute = NIL(AtspiNodeDesc->:n, string:key, int64:v) never fails { string:t = `&{v}`; drop list_push(@n.attributes, AtspiAttribute{ key: string_concat(key, ""), value: move(t) }); pass NIL; };
+func:on_bus = AtspiNodeDesc(BusDesk->:d, int64:i) never fails {
+    AccessFacts:f = d.nodes[i].f;
+    int64:parent = is (f.parent == 0i64) : -1i64 : raw node_of(d, d.nodes[i].window, f.parent);
+    int64:w = raw window_at(d, d.nodes[i].window);
+    AtspiNodeDesc:n = raw node_desc(d.nodes[i].id, is (parent >= 0i64) : d.nodes[is (parent >= 0i64) : parent : 0i64].id : 0i64, raw role_on_bus(f.role, f.state), raw text_of(d.words[i].name[0i64...d.words[i].name.count]));
+    if ((f.role == Role.Window) && (d.words[i].name.count == 0i64) && (w >= 0i64)) { n.name = raw text_of(d.windows[w].title[0i64...d.windows[w].title.count]); }
+    int64:k = 0i64;
+    while (k < d.words[i].children.count) decreases (d.words[i].children.count - k) { int64:c = raw node_for(d, d.nodes[i].window, d.words[i].children[k]); drop list_push(@n.children, d.nodes[c].id); k = k + 1i64; }
+    n.states = raw states_on_bus(f);
+    n.bounds = AtspiRect{ x: f.x, y: f.y, w: f.width, h: f.height };
+    n.window = is (w >= 0i64) : d.windows[is (w >= 0i64) : w : 0i64].root : 0i64;
+    n.on_screen = false;
+    n.can = 0i64;
+    if (((f.state & ACCESS_CAN_PRESS) != 0i64) && !(raw is_text_role(f.role))) {
+        n.can = n.can | CAN_ACTION;
+        drop list_push(@n.actions, AtspiAction{ name: "click", description: "", key: "" });
+        if ((f.state & STATE_CAN_OPEN) != 0i64) { drop list_push(@n.actions, AtspiAction{ name: "expand or contract", description: "", key: "" }); }
+    }
+    if (raw is_text_role(f.role)) {
+        n.can = n.can | CAN_TEXT | (is ((f.state & (STATE_READ_ONLY | ACCESS_OFF)) == 0i64) : CAN_EDIT_TEXT : 0i64);
+        n.text.content = raw text_of(d.words[i].value[0i64...d.words[i].value.count]);
+        n.text.caret = f.number;
+        n.text.selected_from = is (f.least < f.number) : f.least : f.number;
+        n.text.selected_to = is (f.least < f.number) : f.number : f.least;
+        n.text.caret_box = AtspiRect{ x: f.caret.x0, y: f.caret.y0, w: f.caret.x1 - f.caret.x0, h: f.caret.y1 - f.caret.y0 };
+        k = 0i64;
+        while (k < d.words[i].lines.count) decreases (d.words[i].lines.count - k) { AccessLine:l = d.words[i].lines[k]; drop list_push(@n.text.lines, l.at); drop list_push(@n.text.line_boxes, AtspiRect{ x: l.x, y: l.y, w: l.width, h: l.height }); k = k + 1i64; }
+    }
+    else if ((f.role == Role.Slider) || (f.role == Role.ProgressBar) || (f.role == Role.SpinButton) || (f.role == Role.Meter)) {
+        n.can = n.can | CAN_VALUE;
+        n.value.least = raw millionths(f.least);
+        n.value.most = raw millionths(f.most);
+        n.value.now = raw millionths(f.number);
+        n.value.step = 1000000i64;
+        n.value.text = raw text_of(d.words[i].value[0i64...d.words[i].value.count]);
+    }
+    else if (d.words[i].value.count > 0i64) { n.description = raw text_of(d.words[i].value[0i64...d.words[i].value.count]); }
+    if ((f.role == Role.ListBox) || (f.role == Role.Tree) || (f.role == Role.TabList)) { n.can = n.can | CAN_SELECT; }
+    if (f.level > 0i64) { drop attribute(@n, "level", f.level); }
+    if (f.place_in > 0i64) { drop attribute(@n, "posinset", f.place_in); drop attribute(@n, "setsize", f.of_all); }
+    pass move(n);
+};
+func:millionths = int64(int64:v) pure never fails { pass is (v > 9000000000000i64) : 9000000000000000000i64 : (is (v < -9000000000000i64) : -9000000000000000000i64 : v * 1000000i64); };
+// Who has the focus for a screen reader: of a list that has it, the row that is chosen
+func:focus_within = int64(BusDesk->:d, int64:window, int64:key) never fails {
+    int64:i = is (key == 0i64) : -1i64 : raw node_of(d, window, key);
+    if (i < 0i64) { pass 0i64; }
+    Role:r = d.nodes[i].f.role;
+    if ((r == Role.ListBox) || (r == Role.Tree) || (r == Role.Table)) {
+        int64:k = 0i64;
+        while (k < d.words[i].children.count) decreases (d.words[i].children.count - k) {
+            int64:c = raw node_of(d, window, d.words[i].children[k]);
+            if (c >= 0i64) { if ((d.nodes[c].f.state & STATE_CHOSEN) != 0i64) { pass d.nodes[c].id; } }
+            k = k + 1i64;
+        }
+    }
+    pass d.nodes[i].id;
+};
+func:tell_tree = NIL(BusDesk->:d, int64:window, fixed uint8[]:title, AccessUpdate->:a, bool:whole, int64:now) never fails {
+    int64:w = raw window_at(d, window);
+    if (w < 0i64) {
+        w = raw window_at(d, -1i64);
+        BusWindow:n = BusWindow{ number: window, title: raw list_init::<uint8>(32i64), focus: 0i64, active: false, told: false, root: 0i64 };
+        if (w >= 0i64) { d.windows[w] = move(n); } else { w = d.windows.count; drop list_push(@d.windows, move(n)); }
+    }
+    drop list_clear(@d.windows[w].title);
+    drop add_all(@d.windows[w].title, title);
+    AtspiTreeUpdate:u = raw tree_update(whole && (raw is_first(d)), 0i64);
+    List<int64>:changed = raw list_init::<int64>(a.nodes.count + 1i64);
+    bool:was_active = d.windows[w].active;
+    int64:i = 0i64;
+    while (i < a.nodes.count) decreases (a.nodes.count - i) {
+        AccessFacts:f = a.nodes[i];
+        int64:k = raw node_for(d, window, f.key);
+        d.nodes[k].f = f;
+        drop list_clear(@d.words[k].name);
+        drop add_all(@d.words[k].name, a.text[f.name_from...f.name_to]);
+        drop list_clear(@d.words[k].value);
+        drop add_all(@d.words[k].value, a.text[f.value_from...f.value_to]);
+        drop list_clear(@d.words[k].children);
+        int64:c = f.children_from;
+        while (c < f.children_to) decreases (f.children_to - c) { drop list_push(@d.words[k].children, a.children[c]); c = c + 1i64; }
+        drop list_clear(@d.words[k].lines);
+        c = f.lines_from;
+        while (c < f.lines_to) decreases (f.lines_to - c) { drop list_push(@d.words[k].lines, a.lines[c]); c = c + 1i64; }
+        if (f.parent == 0i64) { d.windows[w].root = d.nodes[k].id; d.windows[w].active = (f.state & ACCESS_ACTIVE) != 0i64; }
+        drop list_push(@changed, k);
+        i = i + 1i64;
+    }
+    i = 0i64;
+    while (i < changed.count) decreases (changed.count - i) { AtspiNodeDesc:n = raw on_bus(d, changed[i]); drop list_push(@u.nodes, move(n)); i = i + 1i64; }
+    i = 0i64;
+    while (i < a.moved.count) decreases (a.moved.count - i) {
+        AccessMove:m = a.moved[i];
+        int64:k = raw node_of(d, window, m.key);
+        if (k >= 0i64) { d.nodes[k].f.x = m.x; d.nodes[k].f.y = m.y; d.nodes[k].f.width = m.width; d.nodes[k].f.height = m.height; drop list_push(@u.moved, AtspiMove{ id: d.nodes[k].id, bounds: AtspiRect{ x: m.x, y: m.y, w: m.width, h: m.height } }); }
+        i = i + 1i64;
+    }
+    i = 0i64;
+    while (i < a.gone.count) decreases (a.gone.count - i) { int64:k = raw node_of(d, window, a.gone[i]); if (k >= 0i64) { drop list_push(@u.removed, d.nodes[k].id); drop forget_node(d, k); } i = i + 1i64; }
+    d.windows[w].focus = a.focus;
+    if (!d.windows[w].told) { d.windows[w].told = true; drop list_push(@u.windows, AtspiWindowChange{ window: d.windows[w].root, news: AtspiWindowNews.Created }); }
+    if (d.windows[w].active != was_active) {
+        drop list_push(@u.windows, AtspiWindowChange{ window: d.windows[w].root, news: is (was_active) : AtspiWindowNews.Deactivated : AtspiWindowNews.Activated });
+        // Another one that had the keyboard has lost it with that
+        i = 0i64;
+        while (i < d.windows.count) decreases (d.windows.count - i) { if ((i != w) && !was_active) { d.windows[i].active = false; } i = i + 1i64; }
+    }
+    // The window that has the keyboard says where it is in it
+    d.focus = 0i64;
+    i = 0i64;
+    while (i < d.windows.count) decreases (d.windows.count - i) { if ((d.windows[i].number >= 0i64) && d.windows[i].active) { d.focus = raw focus_within(d, d.windows[i].number, d.windows[i].focus); } i = i + 1i64; }
+    u.focus = d.focus;
+    drop hub_publish_tree(@d.hub, move(u), now);
+    pass NIL;
+};
+// Nothing was told yet since somebody has come: what comes now is all that there is
+func:is_first = bool(BusDesk->:d) never fails { int64:i = 0i64; while (i < d.windows.count) decreases (d.windows.count - i) { if (d.windows[i].told) { pass false; } i = i + 1i64; } pass true; };

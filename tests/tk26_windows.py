@@ -25,8 +25,8 @@ still = suite.Program(suite.ROOT / "tests/ui_player.npk")
 VULKAN = suite.ROOT.parent / "npkvulkan"
 
 
-def decoded(png: bytes) -> tuple[int, int, list[bytes]]:
-    """Width, height and the rows of an opaque picture, as blue, green, red, something"""
+def decoded(png: bytes, most=1 << 30) -> tuple[int, int, list[bytes]]:
+    """Width, height and the rows of an opaque picture, as blue, green and red: the first ones, if there are more than `most`"""
     at, data = 8, b""
     while at < len(png):
         size, = struct.unpack_from(">I", png, at)
@@ -39,7 +39,7 @@ def decoded(png: bytes) -> tuple[int, int, list[bytes]]:
     n = {2: 3, 6: 4}[colour]
     assert depth == 8
     raw, rows, before = zlib.decompress(data), [], bytearray(n * width)
-    for y in range(height):
+    for y in range(min(height, most)):
         line = raw[y * (n * width + 1):(y + 1) * (n * width + 1)]
         how, row = line[0], bytearray(line[1:])
         for i in range(len(row)):
@@ -238,6 +238,17 @@ def keys(path, driver=None):
         else:
             waits.sort()
             assert waits[len(waits) // 2] < 0.1, waits
+            # On a page where nothing moves, and nobody types any more: the caret goes and comes back, and nothing else is done
+            press(w, s, 60, 159)
+            press(w, s, 500, 300)
+            w.settle()
+            seen, commits, end = [], s.commits, time.monotonic() + 3.1
+            while time.monotonic() < end:
+                w.until(seconds=0.02)
+                if s.commits > commits + len(seen):
+                    seen.append(time.monotonic())
+            steps = [b - a for a, b in zip(seen, seen[1:])]
+            assert 4 <= len(seen) <= 7 and all(0.35 < d < 0.7 for d in steps), steps
 
 
 def on_x(path):
@@ -267,6 +278,31 @@ def on_x(path):
         s.x.tell(w, "WM_PROTOCOLS", s.x.atom("WM_DELETE_WINDOW"), 0)
         s.until(lambda: s.player.poll() is not None)
         assert s.player.returncode == 0
+
+
+def each_key(path):
+    """A key that somebody presses is a view for it, another one because something is different, and one picture. That it comes up again is nothing to anybody"""
+    def typed(n: int) -> tuple[int, int]:
+        with tk05_x11.Server() as s:
+            s.player = subprocess.Popen([path, "x11", "gallery"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={**s.env, "NPKGUI_DATA_DIR": os.environ.get("NPKGUI_DATA_DIR", str(suite.ROOT / "assets"))})
+            os.set_blocking(s.player.stdout.fileno(), False)
+            s.until(lambda: s.x.find("npkgui gallery"), seconds=20)
+            w = s.x.find("npkgui gallery")
+            s.settle(0.5)
+            s.tool("windowfocus", "--sync", w)
+            x, y, *_ = s.x.place(w)
+            s.tool("mousemove", x + 60, y + 159, "click", 1)
+            s.settle(0.5)
+            s.tool("mousemove", x + 500, y + 300, "click", 1, "mousemove", x + 899, y + 639)
+            s.settle(0.8)
+            s.tool("type", "--delay", "60", "q" * n)
+            s.settle(0.3)
+            s.x.tell(w, "WM_PROTOCOLS", s.x.atom("WM_DELETE_WINDOW"), 0)
+            frames, views = re.fullmatch(r"(\d+) frames, (\d+) views", s.player.communicate(timeout=20)[0].decode()).groups()
+            return int(frames), int(views)
+    few, many = typed(5), typed(45)
+    frames, views = (many[0] - few[0]) / 40, (many[1] - few[1]) / 40
+    assert 0.8 <= frames <= 1.2 and 1.6 <= views <= 2.3, (frames, views)
 
 
 def driver() -> Path:
@@ -420,7 +456,7 @@ def second(path):
         assert w.player.returncode == 0
 
 
-PARTS = [looks, rests, keys, on_x, with_gpu, handed_over, menus, second]
+PARTS = [looks, rests, keys, each_key, on_x, with_gpu, handed_over, menus, second]
 
 
 def main():

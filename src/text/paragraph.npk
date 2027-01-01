@@ -8,6 +8,7 @@ use "../../../npktext-bidi/src/session/bidi_session.npk".{BidiSession, session_i
 use "../../../npktext-bidi/src/ucd/ucd_lookup.npk".{lookup_bidi_props, lookup_mirror_cp};
 use "../../../npktext-bidi/src/core/implicit_i1_i2.npk".{analyze_paragraph, release_paragraph, paragraph_level, paragraph_flags, paragraph_level_runs};
 use "../../../npktext-bidi/src/security/trojan_hl4.npk".{analyze_code_line, audit_trojan_source};
+use "../../../npkrender-scene/src/scene/scene_builder.npk".{RunGlyph};
 use "../../../npktext-shape/src/contracts/handles.npk".{FaceId, FontId};
 use "../../../npktext-shape/src/contracts/ot_types.npk".{Direction};
 use "../../../npktext-shape/src/contracts/buffer_types.npk".{ShapeProps, ShapeOutcome, ClusterLevel, GlyphInfo, GlyphPos, NO_GLYPH, NO_POSITION, GLYPH_FLAG_UNSAFE_TO_BREAK, Feature, WHOLE_RUN};
@@ -112,7 +113,11 @@ pub struct:Paragraph = {
     List<TextLine>:lines; List<TextRun>:runs; List<TextGlyph>:more;
     int64:width; int64:height;                  // of all lines, in 1/64 of a logical pixel
     bool:cut;                                   // whether something is left out for want of room
+    bool:painted; List<GlyphPiece>:pieces; List<RunGlyph>:placed;       // its glyphs as they were painted last, as long as the lines are the same
 };
+// Glyphs of one font in one colour, on one line: those of `placed` from..to, from where the run begins
+#[derive(Copy)]
+pub struct:GlyphPiece = { int64:line; int64:font; int64:size; int64:style; int64:x; int64:from; int64:to; };
 // Lines, and the runs that they are made of, from left to right. Both are described in text_lines.npk, which makes them
 #[derive(Copy)]
 pub struct:TextLine = {
@@ -137,7 +142,7 @@ pub struct:TextRun = {
 pub func:new_paragraph = Paragraph() never fails {
     pass Paragraph{ text: raw list_init::<uint8>(16i64), spans: raw list_init::<StyleSpan>(1i64), boxes: raw list_init::<InlineBox>(1i64), syntax: raw list_init::<SyntaxSpan>(1i64), style: raw paragraph_style(), epoch: 0i64, marks: raw list_init::<uint8>(16i64),
         segments: raw list_init::<TextSegment>(1i64), items: raw list_init::<TextItem>(2i64), glyphs: raw list_init::<TextGlyph>(16i64), stops: raw list_init::<TextStop>(16i64), wanted: -1i64, lines: raw list_init::<TextLine>(1i64), runs: raw list_init::<TextRun>(2i64),
-        more: raw list_init::<TextGlyph>(1i64), width: 0i64, height: 0i64, cut: false };
+        more: raw list_init::<TextGlyph>(1i64), width: 0i64, height: 0i64, cut: false, painted: false, pieces: raw list_init::<GlyphPiece>(1i64), placed: raw list_init::<RunGlyph>(1i64) };
 };
 // Another text. `spans` say from where on which style holds; the first one holds from the beginning.
 pub func:set_text = NIL(Paragraph->:p, fixed uint8[]:utf8, fixed StyleSpan[]:spans, ParagraphStyle:style) never fails {

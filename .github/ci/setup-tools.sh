@@ -46,8 +46,8 @@ if [[ "${NPKGUI_CI_SKIP_APT:-0}" != "1" ]]; then
     sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends --reinstall --allow-downgrades "${debs[@]}" >/dev/null
     say "installing a C compiler, for the driver of npkvulkan"
     sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gcc libc6-dev fontconfig fonts-dejavu-core >/dev/null
-    say "installing an X server and who uses it, a window manager, and a GPU that is a program"
-    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xvfb xdotool openbox x11-xkb-utils mesa-vulkan-drivers libvulkan1 procps >/dev/null
+    say "installing an X server and who uses it, a window manager, three compositors, and a GPU that is a program"
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xvfb xdotool openbox x11-xkb-utils mesa-vulkan-drivers libvulkan1 procps weston sway labwc >/dev/null
     LLVM_BIN=/usr/lib/llvm-20/bin
 else
     LLVM_BIN="${LLVM_BIN:-/usr/lib/llvm-20/bin}"

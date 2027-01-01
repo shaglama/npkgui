@@ -1,0 +1,63 @@
+mod:run_app;
+
+// Runs a program wherever it is started: in windows of Wayland, else in windows of an X server, else on the bare screen of the console.
+use "../system/os_files.npk".{own_value, same_text, add_all, answer_of};
+use "../host/wayland_host.npk".{WaylandHost, wayland_host};
+use "../host/x11_host.npk".{X11Host, x11_host};
+use "../host/console_host.npk".{ConsoleHost, console_host};
+use "../host/host_types.npk".*;
+use "../ui/ui.npk".*;
+use "../ui/events.npk".*;
+use "./program.npk".*;
+use "./application.npk".*;
+use "./bus_desk.npk".*;
+
+// Beside windows a program has what the desktop offers over D-Bus; on the bare console there is nobody who could show a dialog.
+// Until its last window is closed. What goes wrong before there is a window is in `trouble`. NPKGUI_HOST says which of the three it should be: wayland, x11 or console
+pub async func:run_app<P: Program> = AppEnd(P->:p, AppDesc->:d) {
+    string:asked = raw own_value("NPKGUI_HOST");
+    bool:free = string_bytes(asked).len == 0i64;
+    string:trouble = "";
+    if (free || (raw same_text(string_bytes(asked), string_bytes("wayland")))) {
+        WaylandHost:w = raw wayland_host("");
+        if (w.ok) {
+            // Wayland has input methods of its own
+            BusDesk:b = raw bus_desk(d.title, d.name, false, mono_now());
+            AppEnd:e = relay (await run_with(p, @w, @b, d));
+            pass move(e);
+        }
+        trouble = string_concat(w.trouble, "");
+    }
+    if (free || (raw same_text(string_bytes(asked), string_bytes("x11")))) {
+        X11Host:x = raw x11_host("");
+        if (x.ok) {
+            BusDesk:b = raw bus_desk(d.title, d.name, true, mono_now());
+            AppEnd:e = relay (await run_with(p, @x, @b, d));
+            pass move(e);
+        }
+        trouble = string_concat(x.trouble, "");
+    }
+    if (free || (raw same_text(string_bytes(asked), string_bytes("console")))) {
+        ConsoleHost:c = raw console_host();
+        if (c.ok) {
+            string:why = string_concat(c.trouble, "");                // no seat from logind: the screen may be open to us nevertheless
+            AppEnd:e = relay (await run_on(p, @c, d));
+            if (string_bytes(e.trouble).len == 0i64) { pass move(e); }
+            if (string_bytes(why).len > 0i64) { e.trouble = `&{e.trouble}: &{why}`; }
+            // Somebody in a terminal without a display rather wants to hear of that
+            if (!free) { pass move(e); }
+        }
+        else if (!free) { trouble = string_concat(c.trouble, ""); }
+    }
+    pass AppEnd{ frames: 0i64, views: 0i64, lost: true, trouble: move(trouble) };
+};
+// For who has started it from a terminal: why there is no window
+pub func:tell_trouble = NIL(string:program, string:trouble) never fails {
+    List<uint8>:o = raw list_init::<uint8>(128i64);
+    drop add_all(@o, string_bytes(program));
+    drop add_all(@o, string_bytes(": "));
+    drop add_all(@o, string_bytes(trouble));
+    drop list_push(@o, 10u8);
+    discard(raw answer_of(sys(1i64, 2i64, o[0i64...o.count].ptr, o.count)));
+    pass NIL;
+};

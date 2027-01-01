@@ -1,0 +1,96 @@
+mod:shader_box;
+
+// A thing that a shader draws: a program's own, or one of those in instruments.npk. npkshader makes two things of one source, `npkshaderc --target=npk-spv,npk-refl,npk-cpu-simd`: SPIR-V, which the GPU draws with, and a function that draws the same
+// picture on the processor. Which of the two it is in a frame is nobody's business: the GPU may come late, go in the middle of a frame, and come back.
+use "../../../npkrender-scene/src/contracts/scene.npk".{PictureId, ShaderId};
+use "../../../npkrender-scene/src/assets/pictures.npk".{add_picture, drop_picture};
+use "../../../npkrender-scene/src/assets/shaders.npk".{add_shader, drop_shader};
+use "../system/hash_index.npk".*;
+use "./ui.npk".*;
+use "./ui_paint.npk".{PICTURE_SHADER};
+use "./pictures.npk".{shaded_of};
+
+// How large it is in pixels of the screen, and how many of these there are for 120 logical ones
+#[derive(Copy)]
+pub struct:ShaderRoom = { int64:width; int64:height; int64:scale_120; };
+pub trait:UiShader = {
+    // Another one for each shader of a program
+    func:shader_name = string(Self->:self) never fails;
+    // Its SPIR-V. It is asked for once
+    func:shader_words = NIL(Self->:self, List<uint32>->:out) never fails;
+    // The bytes of the struct that it declares
+    func:shader_params = NIL(Self->:self, ShaderRoom:r, List<uint8>->:out) never fails;
+    // The same by the processor: all of it, blue, green, red and alpha, multiplied by alpha, each row `stride` bytes after the one before. The time is in 1/65536 s. False when it can't
+    func:shade = bool(Self->:self, ShaderRoom:r, int64:time_q16, uint8[]:to, int64:stride) never fails;
+};
+
+fixed int64:LARGEST = 4096i64;                  // pixels each way: nothing larger is drawn
+fixed int64:SLOW_TURN = 50000000i64;            // on the processor what moves does so twenty times a second
+fixed int64:CLOCK_US = 4096000000i64;           // the clock of a shader begins anew after this
+
+// From 64ths of a logical pixel
+pub func:pixels_in = int64(int64:v, int64:scale_120) pure never fails { pass ((v * scale_120) + 3840i64) / 7680i64; };
+pub func:room_in = ShaderRoom(Ui->:ui, int64:width, int64:height) never fails { pass ShaderRoom{ width: raw pixels_in(width, ui.scale_120), height: raw pixels_in(height, ui.scale_120), scale_120: ui.scale_120 }; };
+
+func:known_shader<S: UiShader> = int64(Ui->:ui, S->:s, int64:params) never fails {
+    string:n = raw s.shader_name();
+    int64:name = raw hash_of(string_bytes(n), HASH_START);
+    int64:i = 0i64;
+    while (i < ui.known_shaders.count) decreases (ui.known_shaders.count - i) { if (ui.known_shaders[i].name == name) { pass i; } i = i + 1i64; }
+    List<uint32>:words = raw list_init::<uint32>(1024i64);
+    drop s.shader_words(@words);
+    ShaderId:made = raw add_shader(raw shaders_of(ui), words[0i64...words.count], params);
+    drop list_push(@ui.known_shaders, KnownShader{ name: name, id: made.id, ready: false });
+    pass i;
+};
+// The box `n` shows what the shader draws, in the whole of its inside, which has this size in 64ths of a logical pixel. `moves`: it looks different from one moment to the next, and is drawn again and again, unless somebody has asked for less motion
+pub func:shade_node<S: UiShader> = NIL(Ui->:ui, S->:s, int64:n, int64:width, int64:height, bool:moves) never fails {
+    ShaderRoom:r = raw room_in(ui, width, height);
+    if ((r.width < 1i64) || (r.height < 1i64) || (r.width > LARGEST) || (r.height > LARGEST)) { pass NIL; }
+    bool:runs = moves && !ui.theme.still;
+    int64:time_us = is (runs) : (ui.now / 1000i64) % CLOCK_US : 0i64;
+    int64:from = ui.words.count;
+    drop s.shader_params(r, @ui.words);
+    ShownShader:show = ShownShader{ id: 0i64, picture: 0i64, from: from, to: ui.words.count, time_us: time_us, width: r.width, height: r.height };
+    int64:k = raw known_shader(ui, s, show.to - from);
+    ui.nodes[n].picture = ui.shown_shaders.count;
+    ui.nodes[n].picture_kind = PICTURE_SHADER;
+    if (ui.known_shaders[k].ready) {
+        show.id = ui.known_shaders[k].id;
+        drop list_push(@ui.shown_shaders, show);
+        if (runs) { drop wake_by(ui, ui.now); }
+        pass NIL;
+    }
+    if (runs) { time_us = time_us - (time_us % (SLOW_TURN / 1000i64)); drop wake_by(ui, ui.now + SLOW_TURN); }
+    int64:hash = raw mixed(raw mixed(raw hash_of(ui.words[from...show.to], HASH_START), ui.known_shaders[k].name), time_us);
+    int64:i = raw shaded_of(ui, ui.nodes[n].key);
+    ui.shaded[i].used = ui.view;
+    if ((ui.shaded[i].hash != hash) || (ui.shaded[i].width != r.width) || (ui.shaded[i].height != r.height)) {
+        int64:size = r.width * r.height * 4i64;
+        buffer:b = buffer_new(size);
+        if (raw s.shade(r, (time_us * 65536i64) / 1000000i64, b[0i64...size], r.width * 4i64)) {
+            drop drop_picture(raw pictures_of(ui), PictureId{ id: ui.shaded[i].picture });
+            PictureId:p = raw add_picture(raw pictures_of(ui), r.width, r.height, b[0i64...size], r.width * 4i64);
+            ui.shaded[i].picture = p.id;
+            ui.shaded[i].hash = hash;
+            ui.shaded[i].width = r.width;
+            ui.shaded[i].height = r.height;
+        }
+    }
+    show.picture = ui.shaded[i].picture;
+    drop list_push(@ui.shown_shaders, show);
+    pass NIL;
+};
+// Whether something in this view is there only if the GPU draws it
+pub func:is_shaded = bool(Ui->:ui) never fails { int64:i = 0i64; while (i < ui.shown_shaders.count) decreases (ui.shown_shaders.count - i) { if (ui.shown_shaders[i].id != 0i64) { pass true; } i = i + 1i64; } pass false; };
+// The window is gone, and with it what was kept for its shaders
+pub func:end_shaders = NIL(Ui->:ui) never fails {
+    int64:i = 0i64;
+    while (i < ui.shaded.count) decreases (ui.shaded.count - i) { drop drop_picture(raw pictures_of(ui), PictureId{ id: ui.shaded[i].picture }); i = i + 1i64; }
+    i = 0i64;
+    while (i < ui.known_shaders.count) decreases (ui.known_shaders.count - i) { drop drop_shader(raw shaders_of(ui), ShaderId{ id: ui.known_shaders[i].id }); i = i + 1i64; }
+    drop list_clear(@ui.shaded);
+    drop list_clear(@ui.known_shaders);
+    drop list_clear(@ui.shown_shaders);
+    pass NIL;
+};

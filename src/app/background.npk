@@ -397,8 +397,12 @@ pub func:tend_background = bool(Background->:b, int64:until) never fails {
         news = true;
     }
     if (b.records.count > 0i64) { drop hand_over(b); }
-    buffer:p = buffer_new(65536i64);
+    // Most of the time nothing is on its way
+    bool:open = false;
     int64:i = 0i64;
+    while (i < b.going.count) decreases (b.going.count - i) { if ((b.going[i].id > 0i64) && (b.going[i].file >= 0i64)) { open = true; } i = i + 1i64; }
+    buffer:p = buffer_new(is (open) : 65536i64 : 1i64);
+    i = 0i64;
     while (i < b.going.count) decreases (b.going.count - i) {
         if (b.going[i].id > 0i64) {
             int64:came = 0i64;
