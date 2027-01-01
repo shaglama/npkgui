@@ -1144,6 +1144,7 @@ impl:WaylandHost:Host = {
         }
         pass move(d);
     };
+    func:sized = bool(Self->:_~self, int64:_~window, int64:_~width, int64:_~height, HostEvents->:_~out) never fails { pass true; };
     func:show = NIL(Self->:self, int64:window, FrameBuffer:picture, GpuDmaBufImage:image, fixed PixelBox[]:damage) never fails {
         if (!(raw window_ok(self, window)) || self.wire.line.gone) { pass NIL; }
         WlWindow:w = self.windows[window];

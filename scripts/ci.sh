@@ -51,6 +51,8 @@ fi
 step "WP-TK-13, 15, 18..21, 38 the gallery is used (AT-TK-15, 17, 20, 21, 28)" python3 -B tests/tk19_use.py
 step "WP-TK-03, 04, 14, 16, 31 windows of Wayland (AT-TK-04..06, 14, 16, 31)" python3 -B tests/tk03_wayland.py
 step "WP-TK-05, 14, 16 windows of X (AT-TK-07, 14, 16)" python3 -B tests/tk05_x11.py
+step "WP-TK-06 devices of the console (AT-TK-08)" python3 -B tests/tk06_console.py
+step "WP-TK-06 the console of a real kernel, where there is one to be had (AT-TK-08)" python3 -B tests/vm_console.py
 step "WP-TK-30 what window systems say isn't trusted (AT-TK-03..07)" python3 -B tests/tk30_packets.py
 step "WP-TK-25, 26, 29 a program in windows, and a GPU that goes (AT-TK-05, 24, 25)" python3 -B tests/tk26_windows.py
 step "WP-TK-08..10, 12 boxes next to two browsers (AT-TK-10..12)" python3 -B tests/tk09_boxes.py

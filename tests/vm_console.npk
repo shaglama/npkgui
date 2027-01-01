@@ -1,0 +1,97 @@
+mod:vm_console;
+
+// The only program of a virtual machine that tests/vm_console.py starts with a real kernel: it mounts what it needs, loads the drivers of the graphics card and the input devices, and is the gallery on the screen, with a terminal of its own,
+// until somebody ends it. What it says goes to the serial line.
+use "../tools/files.npk".*;
+use "../src/app/application.npk".*;
+use "../src/app/gallery.npk".*;
+use "../src/fonts/fonts.npk".{FontPolicy};
+use "../src/host/console_host.npk".{console_host, ConsoleHost};
+use "../src/system/os_files.npk".{answer_of, close_it};
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+fixed int64:HERE = -100i64;
+func:path_of = buffer(string:s) never fails { fixed uint8[]:t = string_bytes(s); buffer:b = buffer_new(t.len + 1i64); int64:i = 0i64; while (i < t.len) decreases (t.len - i) { b[i] = t[i]; i = i + 1i64; } pass move(b); };
+func:open_it = int64(string:s, int64:flags) never fails { buffer:p = raw path_of(s); pass (raw answer_of(sys(257i64, HERE, p[0i64...p.len].ptr, flags, 420i64))); };
+func:mount_it = NIL(string:kind, string:place) never fails {
+    buffer:k = raw path_of(kind);
+    buffer:p = raw path_of(place);
+    discard(raw answer_of(sys(258i64, HERE, p[0i64...p.len].ptr, 493i64)));
+    discard(raw answer_of(sys(165i64, k[0i64...k.len].ptr, p[0i64...p.len].ptr, k[0i64...k.len].ptr, 0i64, 0i64)));
+    pass NIL;
+};
+func:end_machine = NIL() never fails { discard(raw answer_of(sys(162i64))); discard(raw answer_of(sys(169i64, 4276215469i64, 672274793i64, 19088743i64, 0i64))); pass NIL; };
+async func:main = int32(cstring[]:argv) {
+    // Anywhere else than as the first program of a machine it does nothing
+    if ((raw answer_of(sys(39i64))) != 1i64) { exit 0i32; }
+    drop mount_it("proc", "/proc");
+    drop mount_it("sysfs", "/sys");
+    drop mount_it("devtmpfs", "/dev");
+    int64:line = raw open_it("/dev/ttyS0", 2i64);
+    discard(raw answer_of(sys(33i64, line, 1i64)));
+    discard(raw answer_of(sys(33i64, line, 2i64)));
+    int64:n = 0i64;
+    while (n < 8i64) decreases (8i64 - n) {
+        int64:f = raw open_it(`/driver&{n}`, 0i64);
+        if (f < 0i64) { break; }
+        uint8[1]:none = [0u8];
+        int64:r = raw answer_of(sys(313i64, f, none[0i64...1i64].ptr, 4i64));
+        string:s = `driver &{r}`;
+        drop say(1i64, s);
+        drop close_it(f);
+        n = n + 1i64;
+    }
+    // A session with the first terminal, as somebody has who has logged in there
+    discard(raw answer_of(sys(112i64)));
+    int64:tty = raw open_it("/dev/tty1", 2i64);
+    discard(raw answer_of(sys(16i64, tty, 21518i64, 1i64)));
+    AppDesc:d = raw app_desc("npkgui gallery", "npkgui.gallery");
+    d.fonts = FontPolicy.BundledOnly;
+    Gallery:g = raw new_gallery();
+    ConsoleHost:h = raw console_host();
+    string:seen = `devices &{h.devices.count} watch &{h.watch} terminal &{h.terminal}`;
+    drop say(1i64, seen);
+    n = 0i64;
+    while (n < h.devices.count) decreases (h.devices.count - n) { string:s = `device &{h.devices[n].number} has &{h.devices[n].has} &{h.devices[n].x.least}..&{h.devices[n].x.most}`; drop say(1i64, s); n = n + 1i64; }
+    drop say(1i64, "READY");
+    Result<AppEnd>:e = await run_on(@g, @h, @d);
+    if (e.is_error) { drop say(1i64, "FAILED"); }
+    else { string:s = `ENDED &{e.value.frames} &{e.value.views} &{is (e.value.lost) : 1i64 : 0i64} &{e.value.trouble}`; drop say(1i64, s); }
+    // Until somebody has looked at what the terminal is like now
+    uint8[1]:b = [0u8];
+    discard(raw answer_of(sys(0i64, line, b[0i64...1i64].ptr, 1i64)));
+    drop end_machine();
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

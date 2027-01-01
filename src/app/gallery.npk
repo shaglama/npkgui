@@ -95,6 +95,7 @@ impl:Gallery:Program = {
             }
         drop close_box(ui);
         if (raw shortcut(ui, "Alt+Z")) { self.wrap = !self.wrap; }
+        if (raw shortcut(ui, "Ctrl+Q")) { drop wish(ui, WishKind.Close, string_bytes(""), 0i64); }
         if (raw shortcut(ui, "F1")) { self.about = true; }
         if (raw shortcut(ui, "Ctrl+Shift+P")) { self.palette = true; }
         drop divider(ui);

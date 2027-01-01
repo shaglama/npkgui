@@ -7,6 +7,7 @@ use "../src/app/application.npk".*;
 use "../src/app/gallery.npk".*;
 use "../src/host/wayland_host.npk".*;
 use "../src/host/x11_host.npk".{x11_host, X11Host};
+use "../src/host/console_host.npk".{console_host, ConsoleHost};
 use "../src/host/host_types.npk".*;
 use "../src/fonts/fonts.npk".{FontPolicy};
 use "../src/system/os_files.npk".{same_text};
@@ -29,6 +30,14 @@ async func:main = int32(cstring[]:argv) {
         Result<AppEnd>:e = await run_on(@g, @x, @d);
         if (e.is_error) { exit 2i32; }
         string:o = `&{e.value.frames} frames, &{e.value.views} views`;
+        discard(raw write_full(STDOUT, string_bytes(o)));
+        exit 0i32;
+    }
+    if (raw same_text(string_bytes(kind), string_bytes("console"))) {
+        ConsoleHost:x = raw console_host();
+        Result<AppEnd>:e = await run_on(@g, @x, @d);
+        if (e.is_error) { exit 2i32; }
+        string:o = `&{e.value.frames} frames, &{e.value.views} views &{e.value.trouble}`;
         discard(raw write_full(STDOUT, string_bytes(o)));
         exit 0i32;
     }

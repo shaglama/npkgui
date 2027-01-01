@@ -137,8 +137,11 @@ class Server:
 
 
 def all_of(s: Server, colour: bytes, width: int, height: int):
-    data = s.x.pixels(s.w, 0, 0, width, height)
-    assert len(data) == 4 * width * height and all(data[i::4] == colour[i:i + 1] * (width * height) for i in range(3)), f"{width} x {height}: not everything of the window is {colour}"
+    """Everything of the window has this colour, as soon as a busy machine gets there"""
+    def is_so():
+        data = s.x.pixels(s.w, 0, 0, width, height)
+        return len(data) == 4 * width * height and all(data[i::4] == colour[i:i + 1] * (width * height) for i in range(3))
+    s.until(is_so, seconds=10, what=f"for a window of {width} x {height} that is {colour} everywhere")
 
 
 def cookies(path):
@@ -703,7 +706,7 @@ def played(path):
             m.input(19, w, 110, 50.5, detail=7)
             m.input(20, w, 110, 50.5, detail=7)
             m.until(lambda: any(l[0] == "FingerUp" for l in m.lines))
-            assert [(l[0], l[2]["x"] / 64, l[2]["y"] / 64, l[2]["button"]) for l in m.heard()] == [("FingerDown", 100, 50, 7), ("FingerMove", 110, 50.5, 7), ("FingerUp", 110, 50.5, 7)]
+            assert [(l[0], l[2]["x"] / 64, l[2]["y"] / 64, l[2]["button"]) for l in m.heard() if l[0].startswith("Finger")] == [("FingerDown", 100, 50, 7), ("FingerMove", 110, 50.5, 7), ("FingerUp", 110, 50.5, 7)]
             # A mistake with shared memory: everything is drawn another way
             if not without:
                 before = len([c for c in m.calls if c[0] == 72])

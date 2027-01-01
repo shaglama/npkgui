@@ -1,0 +1,261 @@
+mod:console_host;
+
+// A screen without a window system: one window that fills it, with keyboards, mice and touch screens straight from the kernel. On a virtual terminal it makes room when somebody switches to another one, and leaves the text there as it was.
+use "../../../npkrender-scene/src/contracts/renderer_types.npk".{FrameBuffer, SurfaceDesc, SurfaceKind, surface_desc};
+use "../../../npkrender-scene/src/contracts/geometry.npk".{PixelBox};
+use "../../../npkrender-gpu/src/contracts/gpu_types.npk".{GpuDmaBufImage};
+use "../system/os_files.npk".{add_all, answer_of, close_it, open_to_read, own_folder, own_value, path_bytes, read_folder, Folder, read_whole, WholeFile, same_text};
+use "../ui/events.npk".*;
+use "./evdev.npk".*;
+use "./host_types.npk".*;
+use "./keyboard.npk".*;
+use "./keymap.npk".{read_keymap, Keymap, KeyMods, MOST_TEXT, REAL_LOCK};
+use "./waiting.npk".*;
+
+pub struct:ConsoleHost = {
+    bool:ok; string:trouble;
+    List<InputDevice>:devices; int64:watch;     // and a file that says when there are others
+    InputScreen:screen; Keyboard:keyboard; uint32:lit;
+    int64:scale_120; int64:width; int64:height; bool:open; bool:sized; bool:may;       // logical
+    List<uint8>:screen_path; int64:card;        // which of /dev/dri is tried
+    int64:terminal; int64:signals; int64:old_mode; bool:away; bool:lets_go; bool:left;             // `lets_go`: it has to be said that the screen is free
+    List<uint8>:clip_text; List<uint8>:chosen_text;
+};
+fixed int64:SYS_IOCTL = 16i64;
+fixed int64:LEAVES = 10i64;                     // SIGUSR1 and SIGUSR2: what the terminal says when it goes and comes
+fixed int64:COMES = 12i64;
+func:terminal_says = int64(int64:file, int64:what, int64:v) never fails { pass (raw answer_of(sys(SYS_IOCTL, file, what, v))); };
+func:set_switching = NIL(int64:file, bool:ours) never fails {
+    // struct vt_mode: who decides, and the two signals
+    buffer:b = buffer_new(8i64);
+    if (ours) { b[0i64] = 1u8; b[2i64] = LEAVES =>! uint8; b[4i64] = COMES =>! uint8; }
+    discard(raw answer_of(sys(SYS_IOCTL, file, 22018i64, b[0i64...8i64].ptr)));
+    pass NIL;
+};
+// The terminal as it usually is: text, and keys that reach it. For a program's failsafe, too: nobody can type on a terminal that a program has left without this
+pub func:restore_terminal = NIL() never fails {
+    int64:f = raw open_to_read(string_bytes("/dev/tty"));
+    if (f < 0i64) { pass NIL; }
+    drop set_switching(f, false);
+    discard(raw terminal_says(f, 19269i64, 3i64));
+    discard(raw terminal_says(f, 19258i64, 0i64));
+    drop close_it(f);
+    pass NIL;
+};
+func:take_terminal = NIL(ConsoleHost->:h) never fails {
+    int64:f = raw open_to_read(string_bytes("/dev/tty"));
+    if (f < 0i64) { pass NIL; }
+    // Only a virtual terminal of this machine has such a mode
+    buffer:b = buffer_new(8i64);
+    if ((raw answer_of(sys(SYS_IOCTL, f, 19268i64, b[0i64...8i64].ptr))) < 0i64) { drop close_it(f); pass NIL; }
+    h.terminal = f;
+    h.old_mode = b[0i64] => int64;
+    // The signals come as something to read, and no longer as an interruption
+    int64:mask = (1i64 << (LEAVES - 1i64)) | (1i64 << (COMES - 1i64));
+    int64[1]:m = [mask];
+    discard(raw answer_of(sys(14i64, 0i64, m[0i64...1i64].ptr, 0i64, 8i64)));
+    h.signals = raw answer_of(sys(289i64, -1i64, m[0i64...1i64].ptr, 8i64, 526336i64));
+    discard(raw terminal_says(f, 19258i64, 1i64));
+    discard(raw terminal_says(f, 19269i64, 4i64));
+    drop set_switching(f, true);
+    pass NIL;
+};
+func:text_of_number = NIL(List<uint8>->:o, int64:v) never fails { if (v >= 10i64) { drop text_of_number(o, v / 10i64); } drop list_push(o, (48i64 + (v % 10i64)) =>! uint8); pass NIL; };
+// Opens what is there in /dev/input and isn't open yet
+func:find_devices = NIL(ConsoleHost->:h) never fails {
+    Folder:f = raw read_folder(string_bytes("/dev/input"), 1024i64);
+    int64:i = 0i64;
+    while (i < f.entries.count) decreases (f.entries.count - i) {
+        fixed uint8[]:name = f.text[f.entries[i].from...f.entries[i].to];
+        i = i + 1i64;
+        if (name.len < 6i64) { continue; }
+        if (!(raw same_text(name[0i64...5i64], string_bytes("event")))) { continue; }
+        int64:n = 0i64;
+        int64:k = 5i64;
+        while (k < name.len) decreases (name.len - k) { n = is ((name[k] < 48u8) || (name[k] > 57u8) || (n > 1000000i64)) : 1000000i64 : (n * 10i64) + ((name[k] => int64) - 48i64); k = k + 1i64; }
+        bool:known = n >= 1000000i64;
+        k = 0i64;
+        while (k < h.devices.count) decreases (h.devices.count - k) { if ((h.devices[k].file >= 0i64) && (h.devices[k].number == n)) { known = true; } k = k + 1i64; }
+        if (known || (h.devices.count >= 256i64)) { continue; }
+        List<uint8>:path = raw list_init::<uint8>(32i64);
+        drop add_all(@path, string_bytes("/dev/input/event"));
+        drop text_of_number(@path, n);
+        drop list_push(@path, 0u8);
+        // Lights of a keyboard are written, where one may
+        int64:file = raw answer_of(sys(257i64, -100i64, path[0i64...path.count].ptr, 526338i64, 0i64));
+        if (file < 0i64) { file = raw answer_of(sys(257i64, -100i64, path[0i64...path.count].ptr, 526336i64, 0i64)); }
+        if (file < 0i64) { continue; }
+        InputDevice:d = raw device_of_file(file);
+        d.number = n;
+        if (d.file >= 0i64) { drop add_device(h, move(d)); }
+    }
+    h.lit = 4294967295u32;
+    pass NIL;
+};
+// One that somebody else has opened: a session that owns them, or a test
+pub func:add_device = NIL(ConsoleHost->:h, move InputDevice:d) never fails {
+    int64:k = 0i64;
+    while (k < h.devices.count) decreases (h.devices.count - k) { if (h.devices[k].file < 0i64) { h.devices[k] = move(d); pass NIL; } k = k + 1i64; }
+    drop list_push(@h.devices, move(d));
+    pass NIL;
+};
+func:scale_said = int64() never fails {
+    // NPKGUI_SCALE: 1.5, or 150 for the same in hundredths
+    string:s = raw own_value("NPKGUI_SCALE");
+    fixed uint8[]:t = string_bytes(s);
+    int64:v = 0i64;
+    int64:behind = -1i64;
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) { if (t[i] == 46u8) { behind = 0i64; } else if ((t[i] < 48u8) || (t[i] > 57u8) || (v > 100000i64)) { pass 120i64; } else if (behind < 2i64) { v = (v * 10i64) + ((t[i] => int64) - 48i64); if (behind >= 0i64) { behind = behind + 1i64; } } i = i + 1i64; }
+    if (v == 0i64) { pass 120i64; }
+    if (behind < 0i64) { v = is (v < 20i64) : v * 100i64 : v; } else if (behind == 1i64) { v = v * 10i64; } else if (behind == 0i64) { v = v * 100i64; }
+    int64:r = ((v * 120i64) + 50i64) / 100i64;
+    pass is (r < 60i64) : 60i64 : (is (r > 960i64) : 960i64 : r);
+};
+func:empty_console = ConsoleHost() never fails {
+    pass ConsoleHost{ ok: true, trouble: "", devices: raw list_init::<InputDevice>(8i64), watch: -1i64, screen: InputScreen{ width: 0i64, height: 0i64, x: 0i64, y: 0i64, known: false, shortcut: 0i64 }, keyboard: raw keyboard(), lit: 4294967295u32, scale_120: raw scale_said(), width: 0i64, height: 0i64,
+                      open: false, sized: false, may: false, screen_path: raw list_init::<uint8>(32i64), card: 0i64, terminal: -1i64, signals: -1i64, old_mode: 3i64, away: false, lets_go: false, left: false, clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64) };
+};
+// What the keys mean: a keymap in XKB's text form that NPKGUI_KEYMAP names, or the American one that comes with the program
+func:load_keys = NIL(ConsoleHost->:h) never fails {
+    string:path = raw own_value("NPKGUI_KEYMAP");
+    int64:turn = 0i64;
+    while (turn < 2i64) decreases (2i64 - turn) {
+        if (turn == 1i64) { string:folder = raw own_value("NPKGUI_DATA_DIR"); if (string_bytes(folder).len == 0i64) { string:own = raw own_folder(); folder = string_concat(own, "/assets"); } path = string_concat(folder, "/keymaps/us.xkb"); }
+        if (string_bytes(path).len > 0i64) { WholeFile:f = raw read_whole(string_bytes(path), MOST_TEXT); if (f.good && (f.bytes.len > 0i64)) { Keymap:m = raw read_keymap(f.bytes[0i64...f.bytes.len]); if (m.ok) { h.keyboard.map = move(m); pass NIL; } } }
+        turn = turn + 1i64;
+    }
+    pass NIL;
+};
+pub func:console_host = ConsoleHost() never fails {
+    ConsoleHost:h = raw empty_console();
+    drop load_keys(@h);
+    drop take_terminal(@h);
+    h.watch = raw answer_of(sys(294i64, 526336i64));
+    buffer:folder = raw path_bytes(string_bytes("/dev/input"));
+    discard(raw answer_of(sys(254i64, h.watch, folder[0i64...folder.len].ptr, 772i64)));          // made, changed in who may use it, or gone
+    drop find_devices(@h);
+    pass move(h);
+};
+// Without the kernel's devices and terminal: with those that add_device is given
+pub func:bare_console = ConsoleHost() never fails { ConsoleHost:h = raw empty_console(); drop load_keys(@h); pass move(h); };
+
+func:tell_console = NIL(ConsoleHost->:h, HostEvents->:out) never fails {
+    if (!h.open || !h.sized) { pass NIL; }
+    HostEvent:e = raw host_event(HostEventKind.Resized, 0i64);
+    e.a = h.width;
+    e.b = h.height;
+    e.c = h.scale_120;
+    e.d = WINDOW_FULL | WINDOW_ACTIVE | (is (h.away) : WINDOW_ASLEEP : 0i64);
+    List<uint8>:none = raw list_init::<uint8>(1i64);
+    drop put_host(out, e, none[0i64...0i64]);
+    if (!h.away) { drop put_host(out, raw host_event(HostEventKind.MayDraw, 0i64), none[0i64...0i64]); }
+    pass NIL;
+};
+func:switched = NIL(ConsoleHost->:h, bool:away, int64:now, HostEvents->:out) never fails {
+    if (h.away == away) { pass NIL; }
+    h.away = away;
+    int64:i = 0i64;
+    while (i < h.devices.count) decreases (h.devices.count - i) { if (h.devices[i].file >= 0i64) { if (away) { drop release_all(@h.devices[i], @h.screen, @h.keyboard, now, out); } drop let_device(@h.devices[i], !away); } i = i + 1i64; }
+    h.keyboard.own = KeyMods{ pressed: 0u32, latched: 0u32, locked: h.keyboard.own.locked, group: h.keyboard.own.group, other_group: 0u32 };
+    h.keyboard.mods = h.keyboard.own.locked;
+    drop tell_console(h, out);
+    pass NIL;
+};
+
+impl:ConsoleHost:Host = {
+    func:files_of = NIL(Self->:self, List<WaitFile>->:out) never fails {
+        int64:i = 0i64;
+        while (i < self.devices.count) decreases (self.devices.count - i) { if (self.devices[i].file >= 0i64) { drop list_push(out, WaitFile{ file: self.devices[i].file, reads: true, writes: false }); } i = i + 1i64; }
+        if (self.watch >= 0i64) { drop list_push(out, WaitFile{ file: self.watch, reads: true, writes: false }); }
+        if (self.signals >= 0i64) { drop list_push(out, WaitFile{ file: self.signals, reads: true, writes: false }); }
+        pass NIL;
+    };
+    func:next_moment = int64(Self->:self) never fails { pass self.keyboard.again_at; };
+    func:take_in = NIL(Self->:self, int64:now, HostEvents->:out) never fails {
+        buffer:b = buffer_new(4096i64);
+        // Who switches to another terminal, and back
+        int64:turns = 16i64;
+        while ((self.signals >= 0i64) && (turns > 0i64)) decreases turns {
+            turns = turns - 1i64;
+            if ((raw answer_of(sys(0i64, self.signals, b[0i64...128i64].ptr, 128i64))) < 128i64) { break; }
+            if ((b[0i64] => int64) == LEAVES) { drop switched(self, true, now, out); self.lets_go = true; }
+            else { discard(raw terminal_says(self.terminal, 22021i64, 2i64)); self.lets_go = false; drop switched(self, false, now, out); }
+        }
+        if (self.watch >= 0i64) { if ((raw answer_of(sys(0i64, self.watch, b[0i64...4096i64].ptr, 4096i64))) > 0i64) { drop find_devices(self); } }
+        if (self.open && self.sized && (self.keyboard.window < 0i64)) { drop give_keyboard(@self.keyboard, 0i64, now, out); }
+        int64:i = 0i64;
+        while ((i < self.devices.count) && self.sized && !self.away) decreases (self.devices.count - i) {
+            if (self.devices[i].file >= 0i64) {
+                if (!(raw read_device(@self.devices[i], @self.screen, @self.keyboard, now, out))) { drop release_all(@self.devices[i], @self.screen, @self.keyboard, now, out); drop close_it(self.devices[i].file); self.devices[i].file = -1i64; }
+            }
+            i = i + 1i64;
+        }
+        if (self.screen.shortcut != 0i64) { if (self.terminal >= 0i64) { discard(raw terminal_says(self.terminal, 22022i64, self.screen.shortcut)); } self.screen.shortcut = 0i64; }
+        drop repeat_keys(@self.keyboard, now, out);
+        uint32:lit = self.keyboard.own.locked;
+        if ((lit != self.lit) && !self.away) {
+            self.lit = lit;
+            i = 0i64;
+            while (i < self.devices.count) decreases (self.devices.count - i) { if (self.devices[i].file >= 0i64) { drop light_keys(@self.devices[i], (self.keyboard.map.num != 0u32) && ((lit & self.keyboard.map.num) != 0u32), (lit & REAL_LOCK) != 0u32); } i = i + 1i64; }
+        }
+        pass NIL;
+    };
+    // The program has stopped drawing by now: the other terminal may have the screen
+    func:write_out = NIL(Self->:self) never fails { if (self.lets_go) { self.lets_go = false; discard(raw terminal_says(self.terminal, 22021i64, 1i64)); } pass NIL; };
+    func:open_window = int64(Self->:self, WindowWish->:_~w) never fails { if (self.open) { pass -1i64; } self.open = true; pass 0i64; };
+    func:open_popup = int64(Self->:_~self, int64:_~parent, PopupWish:_~w) never fails { pass -1i64; };
+    func:close_window = NIL(Self->:self, int64:_~window) never fails { self.open = false; pass NIL; };
+    // NPKGUI_SCREEN names a device; else the first that has a screen
+    func:surface_of = SurfaceDesc(Self->:self, int64:_~window, bool:_~gpu) never fails {
+        SurfaceDesc:d = raw surface_desc(SurfaceKind.Screen, 0i64, 0i64);
+        string:said = raw own_value("NPKGUI_SCREEN");
+        if (string_bytes(said).len > 0i64) { d.screen_path = is (self.card == 0i64) : move(said) : ""; }
+        else { int64:n = self.card; d.screen_path = `/dev/dri/card&{n}`; }
+        pass move(d);
+    };
+    func:sized = bool(Self->:self, int64:_~window, int64:width, int64:height, HostEvents->:out) never fails {
+        if ((width <= 0i64) || (height <= 0i64)) { self.card = self.card + 1i64; pass self.card < 8i64; }
+        self.width = raw sane_size((width * 120i64) / self.scale_120);
+        self.height = raw sane_size((height * 120i64) / self.scale_120);
+        self.screen.width = self.width << 6i64;
+        self.screen.height = self.height << 6i64;
+        if (!self.screen.known) { self.screen.x = self.screen.width / 2i64; self.screen.y = self.screen.height / 2i64; }
+        self.sized = true;
+        drop tell_console(self, out);
+        pass true;
+    };
+    func:show = NIL(Self->:_~self, int64:_~window, FrameBuffer:_~picture, GpuDmaBufImage:_~image, fixed PixelBox[]:_~damage) never fails { pass NIL; };
+    func:do_wish = NIL(Self->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, int64:now, HostEvents->:out) never fails {
+        // There is nobody else to copy for
+        pick (wish.kind) {
+            (WishKind.Copy) { drop list_clear(@self.clip_text); drop add_all(@self.clip_text, bytes); },
+            (WishKind.CopyChosen) { drop list_clear(@self.chosen_text); drop add_all(@self.chosen_text, bytes); },
+            (WishKind.Paste) { UiEvent:e = raw ui_event(UiEventKind.Paste); e.time_ns = now; drop put_input(out, window, e, self.clip_text[0i64...self.clip_text.count]); },
+            (WishKind.PasteChosen) { UiEvent:e = raw ui_event(UiEventKind.Paste); e.time_ns = now; drop put_input(out, window, e, self.chosen_text[0i64...self.chosen_text.count]); },
+            (WishKind.Token) { drop put_host(out, raw host_event(HostEventKind.Token, window), bytes[0i64...0i64]); },
+            (*) { }
+        }
+        pass NIL;
+    };
+    func:set_pointer = NIL(Self->:_~self, int64:_~window, Pointer:_~p) never fails { pass NIL; };
+    func:set_typing = NIL(Self->:_~self, int64:_~window, TypingState:_~t, fixed uint8[]:_~around) never fails { pass NIL; };
+    func:end_host = NIL(Self->:self) never fails {
+        int64:i = 0i64;
+        while (i < self.devices.count) decreases (self.devices.count - i) { drop close_it(self.devices[i].file); self.devices[i].file = -1i64; i = i + 1i64; }
+        drop close_it(self.watch);
+        self.watch = -1i64;
+        if (self.terminal >= 0i64) {
+            drop set_switching(self.terminal, false);
+            discard(raw terminal_says(self.terminal, 19269i64, self.old_mode));
+            discard(raw terminal_says(self.terminal, 19258i64, 0i64));
+            drop close_it(self.terminal);
+            self.terminal = -1i64;
+        }
+        drop close_it(self.signals);
+        self.signals = -1i64;
+        pass NIL;
+    };
+};
+// Where its pointer is, in logical pixels with 6 fractional bits, and whether anything has moved it yet
+pub func:console_pointer = InputScreen(ConsoleHost->:h) never fails { pass InputScreen{ width: h.screen.width, height: h.screen.height, x: h.screen.x, y: h.screen.y, known: h.screen.known, shortcut: 0i64 }; };

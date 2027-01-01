@@ -1,12 +1,12 @@
 mod:application;
 
 // Runs a program in windows: what happens goes to it, what it describes is drawn when the screen can show it, and in between everything sleeps. One thread does all of this and never waits for anything in particular.
-use "../../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS, Scene, new_scene, end_scene, SurfaceId, NO_SURFACE, SurfaceDesc, SurfaceKind, FrameBuffer, BufferKind, NO_BUFFER, FrameEnd, FrameResult, open_surface, close_surface, resize_surface, draw_scene, end_renderer, surface_shown, surface_released, surface_image, work_ahead, use_gpu, gpu_setup};
+use "../../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS, Scene, new_scene, end_scene, SurfaceId, NO_SURFACE, SurfaceDesc, SurfaceKind, FrameBuffer, BufferKind, NO_BUFFER, FrameEnd, FrameResult, open_surface, close_surface, resize_surface, surface_size, screen_file, screen_events, pause_screen, resume_screen, PictureId, add_picture, draw_picture, PLAIN_PICTURE, PointQ6, BoxQ6, draw_scene, end_renderer, surface_shown, surface_released, surface_image, work_ahead, use_gpu, gpu_setup};
 use "../../../npkrender-gpu/src/contracts/gpu_types.npk".{GpuDmaBufImage};
 use "../../../npkrender-scene/src/contracts/geometry.npk".{PixelBox};
 use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
 use "../fonts/fonts.npk".{FontPolicy};
-use "../system/os_files.npk".{add_all, own_value, same_text, close_it, open_to_read, answer_of};
+use "../system/os_files.npk".{add_all, own_value, same_text, close_it, open_to_read, own_folder};
 use "../text/paragraph.npk".{TextEngine, text_engine};
 use "../ui/theme.npk".*;
 use "../ui/events.npk".*;
@@ -15,6 +15,7 @@ use "../ui/ui.npk".*;
 use "../ui/ui_paint.npk".*;
 use "../ui/shell.npk".{edge_under, pointer_of_edge};
 use "../host/host_types.npk".*;
+use "../host/cursor_pictures.npk".*;
 use "../host/waiting.npk".*;
 use "./program.npk".*;
 
@@ -37,14 +38,16 @@ struct:AppWindow = {
     int64:width; int64:height;                  // logical
     int64:not_before;                           // for what moves without anything being different: no more often than a screen shows it
     bool:shut;
+    bool:screen; bool:turning; bool:paused; int64:turned_by; int64:pixels_w; int64:pixels_h;     // a screen without a window system; a picture is on its way to it, and there by `turned_by`, whether the screen says so or not; it belongs to somebody else just now
 };
 pub struct:AppEnd = { int64:frames; int64:views; bool:lost; string:trouble; };             // `lost`: the window system went away
 fixed int64:SHORTEST_FRAME = 4000000i64;
+fixed int64:LONGEST_TURN = 50000000i64;         // a screen has shown a picture after this, if it says nothing of it
 fixed int64:BLINK_HALF = 530000000i64;
 fixed int64:BLINK_LASTS = 10000000000i64;
 
 func:app_window = AppWindow(UiTools:tools, Theme:theme, int64:host, int64:number) never fails {
-    AppWindow:w = AppWindow{ ui: raw new_ui(tools, theme), events: raw ui_events(), scene: raw new_scene(), host: host, surface: NO_SURFACE, open: true, opened: false, dirty: true, may_draw: false, asleep: false, late: false, lost_picture: false, width: 0i64, height: 0i64, not_before: 0i64, shut: false };
+    AppWindow:w = AppWindow{ ui: raw new_ui(tools, theme), events: raw ui_events(), scene: raw new_scene(), host: host, surface: NO_SURFACE, open: true, opened: false, dirty: true, may_draw: false, asleep: false, late: false, lost_picture: false, width: 0i64, height: 0i64, not_before: 0i64, shut: false, screen: false, turning: false, paused: false, turned_by: 0i64, pixels_w: 0i64, pixels_h: 0i64 };
     w.ui.window = number;
     w.ui.now = mono_now();
     pass move(w);
@@ -115,8 +118,8 @@ func:take_all<P: Program, H: Host> = int64(P->:p, H->:h, AppWindow->:w, int64:no
     pass views;
 };
 // One step of a program with its windows: what has come, what it is time for, and a picture where one is due. The answer is when there is something to do next, in ns, or -1
-pub struct:Running = { List<AppWindow>:windows; HostEvents:news; int64:frames; int64:views; bool:lost; int64:next; bool:ended; };
-pub func:running = Running() never fails { pass Running{ windows: raw list_init::<AppWindow>(2i64), news: raw host_events(), frames: 0i64, views: 0i64, lost: false, next: -1i64, ended: false }; };
+pub struct:Running = { List<AppWindow>:windows; HostEvents:news; int64:frames; int64:views; bool:lost; int64:next; bool:ended; List<PictureId>:pointers; };
+pub func:running = Running() never fails { pass Running{ windows: raw list_init::<AppWindow>(2i64), news: raw host_events(), frames: 0i64, views: 0i64, lost: false, next: -1i64, ended: false, pointers: raw list_init::<PictureId>(10i64) }; };
 pub async func:run_step<P: Program, H: Host> = int64(P->:p, H->:h, SceneRenderer->:r, Running->:u, int64:now, bool:gpu) {
     drop h.take_in(now, @u.news);
     int64:turns = 1000i64;
@@ -137,6 +140,15 @@ pub async func:run_step<P: Program, H: Host> = int64(P->:p, H->:h, SceneRenderer
     int64:next = raw h.next_moment();
     int64:i = 0i64;
     while (i < u.windows.count) decreases (u.windows.count - i) {
+        if (u.windows[i].screen && u.windows[i].open) {
+            if (u.windows[i].asleep != u.windows[i].paused) {
+                u.windows[i].paused = u.windows[i].asleep;
+                u.windows[i].turning = false;
+                if (u.windows[i].paused) { drop pause_screen(r, u.windows[i].surface); } else { drop resume_screen(r, u.windows[i].surface); u.windows[i].dirty = true; }
+            }
+            if (raw is_ready(raw screen_file(r, u.windows[i].surface))) { drop screen_events(r, u.windows[i].surface); u.windows[i].turning = false; u.windows[i].late = false; }
+            if ((u.windows[i].turning || u.windows[i].late) && (now >= u.windows[i].turned_by)) { u.windows[i].turning = false; u.windows[i].late = false; }
+        }
         if (u.windows[i].shut && u.windows[i].open) {
             relay (await close_surface(r, u.windows[i].surface));
             drop h.close_window(u.windows[i].host);
@@ -152,7 +164,8 @@ pub async func:run_step<P: Program, H: Host> = int64(P->:p, H->:h, SceneRenderer
 // When a window wants to be looked at again, if nothing comes
 func:next_of = int64(AppWindow->:w, int64:now) never fails {
     // Without the window system's word nothing is drawn, and nothing has to move
-    if (!w.may_draw || w.asleep || w.late) { pass -1i64; }
+    if (w.screen && (w.turning || w.late) && !w.asleep) { pass w.turned_by; }
+    if (!w.may_draw || w.asleep || w.late || w.turning) { pass -1i64; }
     if (w.dirty) { pass now; }
     int64:t = raw next_blink(@w.ui, now);
     int64:rests = raw finger_until(@w.ui);
@@ -161,7 +174,7 @@ func:next_of = int64(AppWindow->:w, int64:now) never fails {
     pass is ((t >= 0i64) && (t < w.not_before)) : w.not_before : t;
 };
 async func:draw_due<P: Program, H: Host> = NIL(P->:p, H->:h, SceneRenderer->:r, Running->:u, int64:i, int64:now, bool:gpu) {
-    if (!u.windows[i].may_draw || u.windows[i].asleep || u.windows[i].late) { pass NIL; }
+    if (!u.windows[i].may_draw || u.windows[i].asleep || u.windows[i].late || u.windows[i].turning) { pass NIL; }
     int64:rested = raw finger_rests(p, raw apart(@u.windows[i].ui), now);
     if (rested > 0i64) { u.views = u.views + rested; u.windows[i].dirty = true; drop do_wishes(h, @u.windows[i], now, @u.news); }
     bool:moves = (u.windows[i].ui.wake_at >= 0i64) && (u.windows[i].ui.wake_at <= now) && (now >= u.windows[i].not_before);
@@ -170,10 +183,22 @@ async func:draw_due<P: Program, H: Host> = NIL(P->:p, H->:h, SceneRenderer->:r, 
         // Once more, for what has come of time alone
         u.views = u.views + (raw describe(p, raw apart(@u.windows[i].ui)));
         drop do_wishes(h, @u.windows[i], now, @u.news);
-        drop paint_window(@u.windows[i], raw shadow_of(u.windows[i].ui.states));
-        int64:edge = raw edge_under(@u.windows[i].ui);
-        drop h.set_pointer(u.windows[i].host, is (edge != 0i64) : raw pointer_of_edge(edge) : u.windows[i].ui.pointer);
+        if (u.windows[i].screen) { PictureId:mark = raw pointer_picture(r, u, i); drop paint_screen(@u.windows[i], mark); }
+        else {
+            drop paint_window(@u.windows[i], raw shadow_of(u.windows[i].ui.states));
+            int64:edge = raw edge_under(@u.windows[i].ui);
+            drop h.set_pointer(u.windows[i].host, is (edge != 0i64) : raw pointer_of_edge(edge) : u.windows[i].ui.pointer);
+        }
         drop say_typing(h, @u.windows[i]);
+    }
+    if (u.windows[i].screen) {
+        FrameResult:f = relay (await draw_scene(r, u.windows[i].surface, @u.windows[i].scene, now));
+        u.windows[i].dirty = f.became == FrameEnd.Busy;
+        u.windows[i].late = f.became == FrameEnd.Busy;
+        u.windows[i].not_before = now + SHORTEST_FRAME;
+        u.windows[i].turned_by = now + LONGEST_TURN;
+        if (f.became == FrameEnd.Shown) { u.frames = u.frames + 1i64; u.windows[i].turning = true; }
+        pass NIL;
     }
     if (u.windows[i].lost_picture) { relay (await close_surface(r, u.windows[i].surface)); u.windows[i].surface = NO_SURFACE; u.windows[i].lost_picture = false; }
     SurfaceDesc:d = raw h.surface_of(u.windows[i].host, gpu);
@@ -190,6 +215,29 @@ async func:draw_due<P: Program, H: Host> = NIL(P->:p, H->:h, SceneRenderer->:r, 
         u.windows[i].may_draw = false;
     }
     else if (q.became == FrameEnd.Busy) { u.windows[i].late = true; u.windows[i].dirty = true; }
+    pass NIL;
+};
+// The pointer as a picture, where nobody else draws it. All of them are made when the first is asked for
+func:pointer_picture = PictureId(SceneRenderer->:r, Running->:u, int64:i) never fails {
+    int64:scale = is (u.windows[i].ui.scale_120 > 150i64) : (u.windows[i].ui.scale_120 + 60i64) / 120i64 : 1i64;
+    if (u.pointers.count == 0i64) {
+        CursorSheet:s = raw cursor_sheet(scale);
+        int64:side = CURSOR_SIDE * scale;
+        int64:n = 0i64;
+        while (n < CURSORS) decreases (CURSORS - n) { List<uint8>:b = raw file_bytes(s.file, n * side * side * 4i64, side * side * 4i64); drop list_push(@u.pointers, raw add_picture(@r.assets.pictures, side, side, b[0i64...b.count], side * 4i64)); n = n + 1i64; }
+        drop close_it(s.file);
+    }
+    pass u.pointers[(raw cursor_of(u.windows[i].ui.pointer)).picture];
+};
+func:paint_screen = NIL(AppWindow->:w, PictureId:mark) never fails {
+    drop paint_ui(@w.ui, @w.scene, w.pixels_w, w.pixels_h);
+    if (w.ui.pointer_in && (w.ui.pointer != Pointer.Hidden)) {
+        CursorPlace:c = raw cursor_of(w.ui.pointer);
+        int64:x = w.ui.pointer_x - (c.x << 6i64);
+        int64:y = w.ui.pointer_y - (c.y << 6i64);
+        drop draw_picture(@w.scene, mark, BoxQ6{ x0: x, y0: y, x1: x + (CURSOR_SIDE << 6i64), y1: y + (CURSOR_SIDE << 6i64) }, PLAIN_PICTURE);
+    }
+    discard(raw end_scene(@w.scene));
     pass NIL;
 };
 func:paint_window = NIL(AppWindow->:w, int64:margin) never fails {
@@ -209,13 +257,8 @@ func:driver_of = string(AppDesc->:d) never fails {
     if (string_bytes(d.driver).len > 0i64) { pass string_concat(d.driver, ""); }
     string:said = raw own_value("NPKGUI_DRIVER");
     if (string_bytes(said).len > 0i64) { pass move(said); }
-    buffer:b = buffer_new(4096i64);
-    string:own = "/proc/self/exe";
-    int64:n = raw answer_of(sys(89i64, (string_bytes(own).ptr) =>! uint8->, b[0i64...4096i64].ptr, 4096i64));
-    while (n > 0i64) decreases n { if (b[n - 1i64] == 47u8) { break; } n = n - 1i64; }
-    if (n <= 0i64) { pass ""; }
-    fixed uint8[]:folder = b[0i64...n];
-    string:beside = string_concat(string_from_bytes(folder.ptr, folder.len), "npkvk_drv");
+    string:folder = raw own_folder();
+    string:beside = string_concat(folder, "/npkvk_drv");
     pass is (raw is_there(beside)) : string_concat(beside, "") : "";
 };
 // Runs the program with a host until its last window is closed, or the window system is gone
@@ -234,6 +277,19 @@ pub async func:run_on<P: Program, H: Host> = AppEnd(P->:p, H->:h, AppDesc->:d) {
     int64:host = raw h.open_window(@w);
     if (host < 0i64) { pass AppEnd{ frames: 0i64, views: 0i64, lost: true, trouble: "no window" }; }
     drop list_push(@u.windows, raw app_window(tools, raw theme_of(d.scheme, true, false), host, 0i64));
+    SurfaceDesc:first = raw h.surface_of(host, false);
+    bool:screen = first.kind == SurfaceKind.Screen;
+    u.windows[0i64].screen = screen;
+    int64:tries = 16i64;
+    while (screen && (tries > 0i64)) decreases tries {
+        tries = tries - 1i64;
+        SurfaceDesc:d1 = raw h.surface_of(host, false);
+        SurfaceId:s1 = relay (await open_surface(@r, move(d1)));
+        PointQ6:size = raw surface_size(@r, s1);
+        bool:more = raw h.sized(host, size.x, size.y, @u.news);
+        if (size.x > 0i64) { u.windows[0i64].surface = s1; u.windows[0i64].pixels_w = size.x; u.windows[0i64].pixels_h = size.y; break; }
+        if (!more) { drop h.end_host(); pass AppEnd{ frames: 0i64, views: 0i64, lost: true, trouble: "no screen" }; }
+    }
     List<WaitFile>:files = raw list_init::<WaitFile>(8i64);
     int64:most = 9223372036854775807i64;
     while (!u.ended && (most > 0i64)) decreases most {
@@ -248,6 +304,7 @@ pub async func:run_on<P: Program, H: Host> = AppEnd(P->:p, H->:h, AppDesc->:d) {
         if (more || ((u.next >= 0i64) && (u.next <= now))) { continue; }
         drop list_clear(@files);
         drop h.files_of(@files);
+        if (screen) { int64:turns = raw screen_file(@r, u.windows[0i64].surface); if (turns >= 0i64) { drop list_push(@files, WaitFile{ file: turns, reads: true, writes: false }); } }
         if (d.waker >= 0i64) { drop list_push(@files, WaitFile{ file: d.waker, reads: true, writes: false }); }
         drop wait_for(files[0i64...files.count], u.next);
     }

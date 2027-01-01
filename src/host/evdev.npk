@@ -1,0 +1,291 @@
+mod:evdev;
+
+// Keyboards, mice, touch screens and touchpads as the kernel has them in /dev/input, each a file with events of 24 bytes. What a device can do is asked once, and what happens to it is made into events for a window here.
+use "../system/os_files.npk".{answer_of, close_it};
+use "../ui/events.npk".*;
+use "./host_types.npk".*;
+use "./keyboard.npk".*;
+
+pub fixed int64:HAS_KEYS = 1i64;
+pub fixed int64:HAS_MOUSE = 2i64;
+pub fixed int64:HAS_TOUCH = 4i64;               // on the screen itself
+pub fixed int64:HAS_PAD = 8i64;                 // beside it
+pub fixed int64:HAS_PLACE = 16i64;              // a pointer that says where it is: the tablets of virtual machines
+#[derive(Copy)]
+pub struct:AxisRange = { int64:least; int64:most; int64:per_mm; };
+#[derive(Copy)]
+struct:Slot = { bool:there; bool:is_new; bool:gone; bool:moved; int64:x; int64:y; };
+pub struct:InputDevice = {
+    int64:file; int64:number; int64:has; AxisRange:x; AxisRange:y;
+    int64:dx; int64:dy; int64:wheel; int64:across; bool:fine_wheel; bool:fine_across;      // since the last whole event. A wheel in 1/120 of a step
+    bool:placed; int64:at_x; int64:at_y;
+    List<Slot>:slots; int64:slot; bool:slotted; int64:scrolled_x; int64:scrolled_y; bool:scrolling;
+    bool:lost;                                  // the kernel had no room for everything: until the next whole event nothing is believed
+    List<int64>:down;                           // the keys that are held
+};
+pub fixed AxisRange:NO_RANGE = AxisRange{ least: 0i64, most: 0i64, per_mm: 0i64 };
+pub func:input_device = InputDevice(int64:file, int64:has, AxisRange:x, AxisRange:y) never fails {
+    InputDevice:d = InputDevice{ file: file, number: -1i64, has: has, x: x, y: y, dx: 0i64, dy: 0i64, wheel: 0i64, across: 0i64, fine_wheel: false, fine_across: false, placed: false, at_x: 0i64, at_y: 0i64, slots: raw list_init::<Slot>(10i64), slot: 0i64, slotted: false,
+                                 scrolled_x: 0i64, scrolled_y: 0i64, scrolling: false, lost: false, down: raw list_init::<int64>(8i64) };
+    int64:i = 0i64;
+    while (i < 10i64) decreases (10i64 - i) { drop list_push(@d.slots, Slot{ there: false, is_new: false, gone: false, moved: false, x: 0i64, y: 0i64 }); i = i + 1i64; }
+    pass move(d);
+};
+
+// --- What a device is
+fixed int64:SYS_IOCTL = 16i64;
+func:ask = int64(int64:file, int64:what, int64:bytes, uint8[]:into) never fails { pass (raw answer_of(sys(SYS_IOCTL, file, 2147501312i64 | (bytes << 16i64) | what, into.ptr))); };
+func:tell = NIL(int64:file, int64:what, int64:v) never fails { int32[1]:n = [v =>! int32]; discard(raw answer_of(sys(SYS_IOCTL, file, 1074021632i64 | what, n[0i64...1i64].ptr))); pass NIL; };
+// This one takes its number itself, and no place where it is
+func:grab = NIL(int64:file, int64:v) never fails { discard(raw answer_of(sys(SYS_IOCTL, file, 1074021776i64, v))); pass NIL; };
+func:bit = bool(uint8[]:b, int64:n) never fails { pass ((b[n >> 3i64] => int64) & (1i64 << (n & 7i64))) != 0i64; };
+func:n32 = int64(uint8[]:b, int64:at) never fails { int64:v = (b[at] => int64) | ((b[at + 1i64] => int64) << 8i64) | ((b[at + 2i64] => int64) << 16i64) | ((b[at + 3i64] => int64) << 24i64); pass is (v >= 2147483648i64) : v - 4294967296i64 : v; };
+func:range_of = AxisRange(int64:file, int64:axis) never fails {
+    buffer:b = buffer_new(24i64);
+    if ((raw ask(file, 64i64 + axis, 24i64, b[0i64...24i64])) < 0i64) { pass NO_RANGE; }
+    pass AxisRange{ least: raw n32(b[0i64...24i64], 4i64), most: raw n32(b[0i64...24i64], 8i64), per_mm: raw n32(b[0i64...24i64], 20i64) };
+};
+// An open file of /dev/input as a device, and the file's owner it is then. One that has nothing for us is closed, and has the file -1
+pub func:device_of_file = InputDevice(int64:file) never fails {
+    buffer:k = buffer_new(96i64);
+    buffer:r = buffer_new(8i64);
+    buffer:a = buffer_new(8i64);
+    buffer:p = buffer_new(8i64);
+    int64:has = 0i64;
+    AxisRange:x = NO_RANGE;
+    AxisRange:y = NO_RANGE;
+    if ((raw ask(file, 33i64, 96i64, k[0i64...96i64])) >= 0i64) {
+        discard(raw ask(file, 34i64, 8i64, r[0i64...8i64]));
+        discard(raw ask(file, 35i64, 8i64, a[0i64...8i64]));
+        discard(raw ask(file, 9i64, 8i64, p[0i64...8i64]));
+        uint8[]:keys = k[0i64...96i64];
+        // Letters make a keyboard; buttons for power and volume have some keys, too, and are one all the same
+        if ((raw bit(keys, 16i64)) || (raw bit(keys, 28i64)) || (raw bit(keys, 113i64)) || (raw bit(keys, 116i64))) { has = has | HAS_KEYS; }
+        if ((raw bit(r[0i64...8i64], 0i64)) && (raw bit(keys, 272i64))) { has = has | HAS_MOUSE; }
+        if (raw bit(a[0i64...8i64], 53i64)) { has = has | (is ((raw bit(p[0i64...8i64], 1i64)) || !(raw bit(keys, 325i64))) : HAS_TOUCH : HAS_PAD); x = raw range_of(file, 53i64); y = raw range_of(file, 54i64); }
+        else if (raw bit(a[0i64...8i64], 0i64)) {
+            x = raw range_of(file, 0i64);
+            y = raw range_of(file, 1i64);
+            if (raw bit(keys, 325i64)) { has = has | HAS_PAD; } else if (raw bit(keys, 272i64)) { has = has | HAS_PLACE; } else if (raw bit(keys, 330i64)) { has = has | HAS_TOUCH; }
+        }
+    }
+    if (has == 0i64) { drop close_it(file); pass (raw input_device(-1i64, 0i64, NO_RANGE, NO_RANGE)); }
+    // Times of the clock that everything else here has, and nobody else gets what is typed here
+    drop tell(file, 160i64, 1i64);
+    drop grab(file, 1i64);
+    pass (raw input_device(file, has, x, y));
+};
+pub func:let_device = NIL(InputDevice->:d, bool:ours) never fails { if (d.file >= 0i64) { drop grab(d.file, is (ours) : 1i64 : 0i64); } pass NIL; };
+
+// --- What happens
+// Where the pointer is, and how large the screen: logical, in 1/64 pixels
+pub struct:InputScreen = { int64:width; int64:height; int64:x; int64:y; bool:known; int64:shortcut; };        // `shortcut`: Ctrl+Alt+F1 and so on, until somebody has taken it
+fixed int64:NOTCH = 54i64;
+fixed int64:PER_MM = 768i64;                    // twelve pixels for each millimetre on a touchpad
+func:placed_at = int64(AxisRange:r, int64:v, int64:room) pure never fails {
+    int64:all = r.most - r.least;
+    if (all <= 0i64) { pass 0i64; }
+    int64:p = ((v - r.least) * room) / (all + 1i64);
+    pass is (p < 0i64) : 0i64 : (is (p >= room) : room - 1i64 : p);
+};
+func:kept_in = int64(int64:v, int64:room) pure never fails { pass is (v < 0i64) : 0i64 : (is (v >= room) : room - 1i64 : v); };
+func:input_event = UiEvent(InputScreen->:s, Keyboard->:k, UiEventKind:kind, int64:time) never fails { UiEvent:e = raw ui_event(kind); e.x = s.x; e.y = s.y; e.mods = raw event_mods(k); e.time_ns = time; pass e; };
+func:put_plainly = NIL(HostEvents->:out, UiEvent:e) never fails { List<uint8>:none = raw list_init::<uint8>(1i64); drop put_input(out, 0i64, e, none[0i64...0i64]); pass NIL; };
+func:holds = int64(InputDevice->:d, int64:code) never fails { int64:i = 0i64; while (i < d.down.count) decreases (d.down.count - i) { if (d.down[i] == code) { pass i; } i = i + 1i64; } pass -1i64; };
+func:button_of = int64(int64:code) pure never fails {
+    pick (code) { (272i64) { pass 1i64; }, (273i64) { pass 3i64; }, (274i64) { pass 2i64; }, (275i64) { pass 8i64; }, (276i64) { pass 9i64; }, (277i64) { pass 9i64; }, (278i64) { pass 8i64; }, (*) { pass 0i64; } }
+};
+func:press_key = NIL(InputDevice->:d, InputScreen->:s, Keyboard->:k, int64:code, bool:down, int64:time, int64:now, HostEvents->:out) never fails {
+    int64:i = raw holds(d, code);
+    if (down == (i >= 0i64)) { pass NIL; }
+    if (down) { if (d.down.count >= 64i64) { pass NIL; } drop list_push(@d.down, code); } else { d.down[i] = d.down[d.down.count - 1i64]; discard(raw list_pop(@d.down)); }
+    if ((code >= 272i64) && (code < 288i64)) {
+        int64:b = raw button_of(code);
+        // Two fingers on a touchpad that is pressed are the other button
+        if (((d.has & HAS_PAD) != 0i64) && (b == 1i64) && ((raw fingers_on(d)) == 2i64)) { b = 3i64; }
+        if (b == 0i64) { pass NIL; }
+        UiEvent:e = raw input_event(s, k, is (down) : UiEventKind.ButtonDown : UiEventKind.ButtonUp, time);
+        e.button = b;
+        drop put_plainly(out, e);
+        pass NIL;
+    }
+    if (code >= 256i64) { pass NIL; }
+    if (down && ((raw event_mods(k)) == (MOD_CTRL | MOD_ALT))) {
+        int64:f = is ((code >= 59i64) && (code <= 68i64)) : code - 58i64 : (is ((code == 87i64) || (code == 88i64)) : code - 76i64 : 0i64);
+        if (f > 0i64) { s.shortcut = f; pass NIL; }
+    }
+    drop own_key_moved(k, code + 8i64, down, time, now, out);
+    pass NIL;
+};
+func:fingers_on = int64(InputDevice->:d) never fails { int64:n = 0i64; int64:i = 0i64; while (i < d.slots.count) decreases (d.slots.count - i) { if (d.slots[i].there) { n = n + 1i64; } i = i + 1i64; } pass n; };
+func:touched = NIL(InputDevice->:d, InputScreen->:s, Keyboard->:k, int64:time, HostEvents->:out) never fails {
+    int64:i = 0i64;
+    while (i < d.slots.count) decreases (d.slots.count - i) {
+        Slot:q = d.slots[i];
+        if (q.is_new || q.gone || q.moved) {
+            UiEvent:e = raw input_event(s, k, is (q.gone) : UiEventKind.FingerUp : (is (q.is_new) : UiEventKind.FingerDown : UiEventKind.FingerMove), time);
+            e.x = raw placed_at(d.x, q.x, s.width);
+            e.y = raw placed_at(d.y, q.y, s.height);
+            e.button = i;
+            // One that came and went between two events was there all the same
+            if (q.gone && q.is_new) { UiEvent:b = e; b.kind = UiEventKind.FingerDown; drop put_plainly(out, b); }
+            drop put_plainly(out, e);
+            d.slots[i].is_new = false;
+            d.slots[i].moved = false;
+            if (q.gone) { d.slots[i].gone = false; d.slots[i].there = false; }
+        }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+// The way of the first finger moves the pointer, and that of two scrolls
+func:padded = NIL(InputDevice->:d, InputScreen->:s, Keyboard->:k, int64:time, HostEvents->:out) never fails {
+    int64:first = -1i64;
+    int64:i = 0i64;
+    while (i < d.slots.count) decreases (d.slots.count - i) { if (d.slots[i].gone) { d.slots[i].gone = false; d.slots[i].there = false; } else if (d.slots[i].there && (first < 0i64)) { first = i; } i = i + 1i64; }
+    int64:n = raw fingers_on(d);
+    if (d.scrolling && (n < 2i64)) { d.scrolling = false; drop put_plainly(out, raw input_event(s, k, UiEventKind.WheelEnd, time)); d.placed = false; }
+    if (first < 0i64) { d.placed = false; pass NIL; }
+    Slot:q = d.slots[first];
+    i = 0i64;
+    while (i < d.slots.count) decreases (d.slots.count - i) { if (d.slots[i].is_new) { d.placed = false; d.slots[i].is_new = false; } d.slots[i].moved = false; i = i + 1i64; }
+    int64:per_x = is (d.x.per_mm > 0i64) : d.x.per_mm : raw at_least(((d.x.most - d.x.least) + 50i64) / 100i64);
+    int64:per_y = is (d.y.per_mm > 0i64) : d.y.per_mm : raw at_least(((d.y.most - d.y.least) + 30i64) / 60i64);
+    if (d.placed) {
+        int64:mx = ((q.x - d.at_x) * PER_MM) / per_x;
+        int64:my = ((q.y - d.at_y) * PER_MM) / per_y;
+        if ((mx != 0i64) || (my != 0i64)) {
+            if (n >= 2i64) { d.scrolling = true; UiEvent:e = raw input_event(s, k, UiEventKind.Wheel, time); e.dx = mx; e.dy = my; e.fine = true; drop put_plainly(out, e); }
+            else { s.x = raw kept_in(s.x + mx, s.width); s.y = raw kept_in(s.y + my, s.height); s.known = true; drop put_plainly(out, raw input_event(s, k, UiEventKind.PointerMove, time)); }
+            // What was too little to count stays for the next time
+            d.at_x = d.at_x + ((mx * per_x) / PER_MM);
+            d.at_y = d.at_y + ((my * per_y) / PER_MM);
+        }
+    }
+    else { d.at_x = q.x; d.at_y = q.y; d.placed = true; }
+    pass NIL;
+};
+func:at_least = int64(int64:v) pure never fails { pass is (v < 1i64) : 1i64 : v; };
+// An event is whole
+func:whole_event = NIL(InputDevice->:d, InputScreen->:s, Keyboard->:k, int64:time, HostEvents->:out) never fails {
+    if ((d.dx != 0i64) || (d.dy != 0i64)) { s.x = raw kept_in(s.x + (d.dx * 64i64), s.width); s.y = raw kept_in(s.y + (d.dy * 64i64), s.height); s.known = true; drop put_plainly(out, raw input_event(s, k, UiEventKind.PointerMove, time)); }
+    if ((d.wheel != 0i64) || (d.across != 0i64)) {
+        UiEvent:e = raw input_event(s, k, UiEventKind.Wheel, time);
+        e.dx = 0i64 - ((d.across * NOTCH * 64i64) / 120i64);
+        e.dy = (d.wheel * NOTCH * 64i64) / 120i64;
+        drop put_plainly(out, e);
+    }
+    d.dx = 0i64;
+    d.dy = 0i64;
+    d.wheel = 0i64;
+    d.across = 0i64;
+    if (((d.has & HAS_PLACE) != 0i64) && d.placed) { d.placed = false; s.x = raw placed_at(d.x, d.at_x, s.width); s.y = raw placed_at(d.y, d.at_y, s.height); s.known = true; drop put_plainly(out, raw input_event(s, k, UiEventKind.PointerMove, time)); }
+    if ((d.has & HAS_TOUCH) != 0i64) { drop touched(d, s, k, time, out); }
+    if ((d.has & HAS_PAD) != 0i64) { drop padded(d, s, k, time, out); }
+    pass NIL;
+};
+// After a loss the kernel is asked which keys are down
+func:ask_again = NIL(InputDevice->:d, InputScreen->:s, Keyboard->:k, int64:time, int64:now, HostEvents->:out) never fails {
+    buffer:b = buffer_new(96i64);
+    if ((raw ask(d.file, 24i64, 96i64, b[0i64...96i64])) < 0i64) { pass NIL; }
+    int64:i = d.down.count;
+    while (i > 0i64) decreases i { i = i - 1i64; if (i < d.down.count) { int64:c = d.down[i]; if (!(raw bit(b[0i64...96i64], c))) { drop press_key(d, s, k, c, false, time, now, out); } } }
+    i = 1i64;
+    while (i < 288i64) decreases (288i64 - i) { if ((raw bit(b[0i64...96i64], i)) && ((raw holds(d, i)) < 0i64)) { drop press_key(d, s, k, i, true, time, now, out); } i = i + 1i64; }
+    i = 0i64;
+    while (i < d.slots.count) decreases (d.slots.count - i) { if (d.slots[i].there) { d.slots[i].gone = true; } i = i + 1i64; }
+    drop touched(d, s, k, time, out);
+    pass NIL;
+};
+pub func:take_input = NIL(InputDevice->:d, InputScreen->:s, Keyboard->:k, int64:kind, int64:code, int64:v, int64:time, int64:now, HostEvents->:out) never fails {
+    if (kind == 0i64) {
+        if (code == 3i64) { d.lost = true; d.dx = 0i64; d.dy = 0i64; d.wheel = 0i64; d.across = 0i64; pass NIL; }
+        if (code != 0i64) { pass NIL; }
+        if (d.lost) { d.lost = false; drop ask_again(d, s, k, time, now, out); pass NIL; }
+        drop whole_event(d, s, k, time, out);
+        pass NIL;
+    }
+    if (d.lost) { pass NIL; }
+    if (kind == 1i64) {
+        // The kernel's own repeating isn't ours
+        if (v == 2i64) { pass NIL; }
+        if (((d.has & HAS_TOUCH) != 0i64) && (code == 330i64) && !d.slotted) { if (v == 0i64) { if (d.slots[0i64].there) { d.slots[0i64].gone = true; } } else { d.slots[0i64].there = true; d.slots[0i64].is_new = true; } pass NIL; }
+        // What was moved before a button counts before it
+        if (code >= 272i64) { if ((d.dx != 0i64) || (d.dy != 0i64) || (((d.has & HAS_PLACE) != 0i64) && d.placed)) { drop whole_event(d, s, k, time, out); } }
+        drop press_key(d, s, k, code, v != 0i64, time, now, out);
+        pass NIL;
+    }
+    if (kind == 2i64) {
+        int64:n = raw sane(v);
+        pick (code) {
+            (0i64) { d.dx = raw sane(d.dx + n); },
+            (1i64) { d.dy = raw sane(d.dy + n); },
+            // The finer numbers come beside the whole ones, and count instead of them
+            (8i64) { if (!d.fine_wheel) { d.wheel = raw sane(d.wheel + (n * 120i64)); } },
+            (6i64) { if (!d.fine_across) { d.across = raw sane(d.across + (n * 120i64)); } },
+            (11i64) { if (!d.fine_wheel) { d.fine_wheel = true; d.wheel = 0i64; } d.wheel = raw sane(d.wheel + n); },
+            (12i64) { if (!d.fine_across) { d.fine_across = true; d.across = 0i64; } d.across = raw sane(d.across + n); },
+            (*) { }
+        }
+        pass NIL;
+    }
+    if (kind == 3i64) {
+        pick (code) {
+            (47i64) { d.slot = v; d.slotted = true; },
+            (57i64) {
+                d.slotted = true;
+                if ((d.slot < 0i64) || (d.slot >= d.slots.count)) { pass NIL; }
+                if (v < 0i64) { if (d.slots[d.slot].there) { d.slots[d.slot].gone = true; } }
+                else { d.slots[d.slot].there = true; d.slots[d.slot].is_new = true; d.slots[d.slot].gone = false; }
+            },
+            (53i64) { if ((d.slot >= 0i64) && (d.slot < d.slots.count)) { d.slots[d.slot].x = v; d.slots[d.slot].moved = true; } },
+            (54i64) { if ((d.slot >= 0i64) && (d.slot < d.slots.count)) { d.slots[d.slot].y = v; d.slots[d.slot].moved = true; } },
+            (0i64) { if ((d.has & HAS_PLACE) != 0i64) { d.at_x = v; d.placed = true; } else if (!d.slotted) { d.slots[0i64].x = v; d.slots[0i64].moved = d.slots[0i64].there; } },
+            (1i64) { if ((d.has & HAS_PLACE) != 0i64) { d.at_y = v; d.placed = true; } else if (!d.slotted) { d.slots[0i64].y = v; d.slots[0i64].moved = d.slots[0i64].there; } },
+            (*) { }
+        }
+    }
+    pass NIL;
+};
+func:sane = int64(int64:v) pure never fails { pass is (v > 1000000i64) : 1000000i64 : (is (v < -1000000i64) : -1000000i64 : v); };
+// Everything that has come. False when the device is gone
+pub func:read_device = bool(InputDevice->:d, InputScreen->:s, Keyboard->:k, int64:now, HostEvents->:out) never fails {
+    buffer:b = buffer_new(1536i64);
+    int64:turns = 256i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        Result<int64>:r = sys(0i64, d.file, b[0i64...1536i64].ptr, 1536i64);
+        if (r.is_error) { if (r.err == WouldBlock) { pass true; } if (r.err == Interrupted) { continue; } pass false; }
+        if (r.value == 0i64) { pass false; }
+        int64:at = 0i64;
+        while (at + 24i64 <= r.value) decreases (r.value - at) {
+            uint8[]:e = b[0i64...1536i64];
+            int64:time = ((raw n32(e, at)) * 1000000000i64) + ((raw n32(e, at + 8i64)) * 1000i64);
+            // A time that can't be is now
+            if ((time > now) || (time < now - 1000000000i64)) { time = now; }
+            drop take_input(d, s, k, (e[at + 16i64] => int64) | ((e[at + 17i64] => int64) << 8i64), (e[at + 18i64] => int64) | ((e[at + 19i64] => int64) << 8i64), raw n32(e, at + 20i64), time, now, out);
+            at = at + 24i64;
+        }
+        if (r.value < 1536i64) { pass true; }
+    }
+    pass true;
+};
+// A device that is gone, or that belongs to somebody else for a while, holds nothing down any more
+pub func:release_all = NIL(InputDevice->:d, InputScreen->:s, Keyboard->:k, int64:now, HostEvents->:out) never fails {
+    while (d.down.count > 0i64) decreases d.down.count { drop press_key(d, s, k, d.down[d.down.count - 1i64], false, now, now, out); }
+    int64:i = 0i64;
+    bool:some = false;
+    while (i < d.slots.count) decreases (d.slots.count - i) { if (d.slots[i].there) { some = true; } d.slots[i] = Slot{ there: false, is_new: false, gone: false, moved: false, x: 0i64, y: 0i64 }; i = i + 1i64; }
+    if (some && ((d.has & HAS_TOUCH) != 0i64)) { drop put_plainly(out, raw input_event(s, k, UiEventKind.FingersGone, now)); }
+    d.placed = false;
+    pass NIL;
+};
+// The lights of a keyboard
+pub func:light_keys = NIL(InputDevice->:d, bool:num, bool:caps) never fails {
+    if ((d.has & HAS_KEYS) == 0i64) { pass NIL; }
+    buffer:b = buffer_new(72i64);
+    b[16i64] = 17u8; b[18i64] = 0u8; b[20i64] = is (num) : 1u8 : 0u8;
+    b[40i64] = 17u8; b[42i64] = 1u8; b[44i64] = is (caps) : 1u8 : 0u8;
+    discard(raw answer_of(sys(1i64, d.file, b[0i64...72i64].ptr, 72i64)));
+    pass NIL;
+};

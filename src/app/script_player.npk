@@ -3,6 +3,7 @@ mod:script_player;
 // Plays a program without a window: a script says what somebody does, a clock of its own says when, and pictures and what a screen reader would be told go to files. The same script gives the same pictures on every machine.
 //
 //     size 800 600 120        logical pixels, and how many pixels of the screen for 120 of them
+//     full                    the window fills a screen, and has no frame
 //     theme dark              or light, contrast
 //     move 20 30              the pointer
 //     down 1 / up 1           a button
@@ -88,6 +89,7 @@ pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
             if (scale > 0i64) { ui.scale_120 = scale; }
             dirty = true;
         }
+        else if (raw begins(l, "full")) { ui.states = WINDOW_ACTIVE | WINDOW_FULL; dirty = true; }
         else if (raw begins(l, "theme ")) { ui.theme = is (raw begins(rest, "light")) : raw light_theme() : (is (raw begins(rest, "contrast")) : raw contrast_theme() : raw dark_theme()); dirty = true; }
         else {
             if (dirty) { so_far.views = so_far.views + (raw describe(p, @ui)); dirty = false; }

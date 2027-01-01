@@ -77,6 +77,7 @@ pub trait:Host = {
     func:open_popup = int64(Self->:self, int64:parent, PopupWish:w) never fails;        // the same; -1 where a menu has to stay in its window
     func:close_window = NIL(Self->:self, int64:window) never fails;
     func:surface_of = SurfaceDesc(Self->:self, int64:window, bool:gpu) never fails;     // where pictures for it go
+    func:sized = bool(Self->:self, int64:window, int64:width, int64:height, HostEvents->:out) never fails;      // a screen says itself how large it is, when it is opened: then the host hears it, or that it couldn't be opened, with 0. Whether to go on
     func:show = NIL(Self->:self, int64:window, FrameBuffer:picture, GpuDmaBufImage:image, fixed PixelBox[]:damage) never fails;
     func:do_wish = NIL(Self->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, int64:now, HostEvents->:out) never fails;
     func:set_pointer = NIL(Self->:self, int64:window, Pointer:p) never fails;

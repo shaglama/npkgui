@@ -1,0 +1,103 @@
+mod:evdev_player;
+
+// The console host with devices that are pipes: evdev_player FILE. A case: what the device has, its greatest x and y, units in each millimetre, width and height of the screen, and then its events as the kernel writes them. The answer is
+// what the host makes of them: kind, x, y, dx, dy, button, key, mods, whether it is fine or again, and how many bytes of text, each a number of eight bytes, and the text.
+use "./batch.npk".*;
+use "./words.npk".{Out, out_make, put64};
+use "../src/host/console_host.npk".*;
+use "../src/host/evdev.npk".*;
+use "../src/host/host_types.npk".*;
+use "../src/host/transfers.npk".{new_pipe, PipeEnds};
+use "../src/host/waiting.npk".*;
+use "../src/system/os_files.npk".{answer_of, close_it};
+use "../src/ui/events.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+func:kind_number = int64(UiEventKind:k) never fails {
+    fixed UiEventKind[20]:ALL = [UiEventKind.None, UiEventKind.PointerMove, UiEventKind.ButtonDown, UiEventKind.ButtonUp, UiEventKind.Wheel, UiEventKind.WheelEnd, UiEventKind.KeyDown, UiEventKind.KeyUp, UiEventKind.FingerDown, UiEventKind.FingerMove, UiEventKind.FingerUp, UiEventKind.FingersGone, UiEventKind.FocusIn, UiEventKind.FocusOut,
+                                 UiEventKind.Text, UiEventKind.Paste, UiEventKind.PointerLeave, UiEventKind.Wake, UiEventKind.Preedit, UiEventKind.Dropped];
+    int64:i = 0i64;
+    while (i < 20i64) decreases (20i64 - i) { if (ALL[i] == k) { pass i; } i = i + 1i64; }
+    pass -1i64;
+};
+func:collected = int64(HostEvents->:q, Out->:o) never fails {
+    int64:n = 0i64;
+    while (raw has_host(q)) decreases ((<-q).list.count - (<-q).next) {
+        HostEvent:e = raw take_host(q);
+        if (e.kind != HostEventKind.Input) { continue; }
+        n = n + 1i64;
+        drop put64(o, raw kind_number(e.e.kind));
+        drop put64(o, e.e.x); drop put64(o, e.e.y); drop put64(o, e.e.dx); drop put64(o, e.e.dy); drop put64(o, e.e.button); drop put64(o, e.e.key); drop put64(o, e.e.mods);
+        drop put64(o, (is (e.e.fine) : 1i64 : 0i64) | (is (e.e.repeat) : 2i64 : 0i64));
+        drop put64(o, e.to - e.from);
+        int64:i = e.from;
+        while (i < e.to) decreases (e.to - i) { drop put64(o, (<-q).bytes[i] => int64); i = i + 1i64; }
+    }
+    pass n;
+};
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    int64:at = 0i64;
+    while (at < file.bytes.len) decreases (file.bytes.len - at) {
+        Case:c = raw case_at(file.bytes[0i64...file.bytes.len], at);
+        at = c.to;
+        ConsoleHost:h = raw bare_console();
+        PipeEnds:p = raw new_pipe();
+        drop quick_file(p.writes);
+        drop add_device(@h, raw input_device(p.reads, c.n[0i64], AxisRange{ least: 0i64, most: c.n[1i64], per_mm: c.n[3i64] }, AxisRange{ least: 0i64, most: c.n[2i64], per_mm: c.n[3i64] }));
+        WindowWish:w = WindowWish{ title: "", name: "", width: 1i64, height: 1i64, least_w: 0i64, least_h: 0i64, full: true, framed: false };
+        discard(raw h.open_window(@w));
+        HostEvents:q = raw host_events();
+        discard(raw h.sized(0i64, c.n[4i64], c.n[5i64], @q));
+        Out:o = raw out_make();
+        int64:n = 0i64;
+        int64:from = c.from;
+        while (from <= c.to) decreases (c.to + 1i64 - from) {
+            int64:to = is (c.to - from > 24000i64) : from + 24000i64 : c.to;
+            if (to > from) { discard(raw answer_of(sys(1i64, p.writes, file.bytes[from...to].ptr, to - from))); }
+            drop h.take_in(raw monotonic_ns(), @q);
+            n = n + (raw collected(@q, @o));
+            if (to == from) { break; }
+            from = to;
+        }
+        drop close_it(p.writes);
+        drop h.take_in(raw monotonic_ns(), @q);
+        n = n + (raw collected(@q, @o));
+        drop answer(n, h.devices[0i64].file, 0i64, 0i64, o.bytes[0i64...o.n]);
+        drop h.end_host();
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

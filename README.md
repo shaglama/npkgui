@@ -3,7 +3,7 @@
 [![CI](https://github.com/shaglama/npkgui/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shaglama/npkgui/actions/workflows/ci.yml)
 
 A GUI toolkit for Linux, in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick), without C libraries underneath: its own text, images, compositing, Vulkan binding and desktop
-services. **In development.** The libraries it stands on are done, its text, its layout, its widgets and its windows are here; the console without a window system and screen readers come next. This repository also holds the plan for all of them.
+services. **In development.** The libraries it stands on are done, its text, its layout, its widgets and its windows are here; the services of a desktop come next. This repository also holds the plan for all of them.
 
 What it's meant to be good at:
 
@@ -30,8 +30,8 @@ What it's meant to be good at:
 | [npkvideo](https://github.com/shaglama/npkvideo) | Video | Planned |
 | **npkgui** | Fonts and text layout | Done |
 | | Layout, widgets, input, themes, a code editor | Done |
-| | Windows of Wayland and X11, clipboards, input methods, drag and drop | Done |
-| | The console, screen readers | Next |
+| | Windows of Wayland and X11 and the bare console, clipboards, input methods, drag and drop | Done |
+| | Screen readers and the other services of a desktop | Next |
 | [npkterm](https://github.com/shaglama/npkterm), [npkdocview](https://github.com/shaglama/npkdocview), [npktest-ui](https://github.com/shaglama/npktest-ui), [npkforge](https://github.com/shaglama/npkforge) | Terminal, documents, UI tests, IDE parts | Planned |
 
 ## The plan
@@ -111,4 +111,4 @@ It needs Linux on x86-64, LLVM 20.1.8, a C compiler, Python 3.14, and [Nitpick](
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE). `assets/fonts` has Inter and JetBrains Mono, under the SIL Open Font License 1.1, which is beside them; a part of Inter is in the program itself (`src/fonts/embedded_font.npk`).
+Apache-2.0. See [LICENSE](LICENSE). `assets/fonts` has Inter and JetBrains Mono, under the SIL Open Font License 1.1, which is beside them; a part of Inter is in the program itself (`src/fonts/embedded_font.npk`). `assets/keymaps/us.xkb` comes from xkeyboard-config, under the licenses of X11.

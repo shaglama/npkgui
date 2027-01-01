@@ -1,7 +1,7 @@
 mod:cursor_pictures;
 
 // Pointers for a compositor that draws none for its windows. Each is a shape in black with a white edge, described by its corners in tenths of a pixel.
-use "../system/os_files.npk".{answer_of, close_it};
+use "../system/os_files.npk".{answer_of, close_it, path_bytes};
 use "../ui/events.npk".{Pointer};
 
 pub fixed int64:CURSORS = 10i64;
@@ -117,8 +117,8 @@ pub func:cursor_sheet = CursorSheet(int64:scale) never fails {
         }
         n = n + 1i64;
     }
-    string:name = "pointers";
-    int64:file = raw answer_of(sys(319i64, (string_bytes(name).ptr) =>! uint8->, 1i64));
+    buffer:name = raw path_bytes(string_bytes("pointers"));
+    int64:file = raw answer_of(sys(319i64, name[0i64...name.len].ptr, 1i64));
     int64:at = 0i64;
     while ((file >= 0i64) && (at < all * 4i64)) decreases ((all * 4i64) - at) {
         int64:w = raw answer_of(sys(1i64, file, b[at...all * 4i64].ptr, (all * 4i64) - at));

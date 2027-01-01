@@ -21,7 +21,7 @@ fixed int64:STAT_BYTES = 144i64;
 
 pub func:answer_of = int64(Result<int64>:r) never fails { if (r.is_error) { pass -1i64; } pass r.value; };
 // A text with a 0 behind it, as the kernel wants a path
-func:path_bytes = buffer(fixed uint8[]:name) never fails {
+pub func:path_bytes = buffer(fixed uint8[]:name) never fails {
     buffer:p = buffer_new(name.len + 1i64);
     int64:i = 0i64;
     while (i < name.len) decreases (name.len - i) { p[i] = name[i]; i = i + 1i64; }

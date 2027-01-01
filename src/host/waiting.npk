@@ -37,6 +37,14 @@ pub func:wait_for = NIL(fixed WaitFile[]:files, int64:until) never fails {
     else { discard(raw answer_of(sys(SYS_PPOLL, b[0i64...bytes + 8i64].ptr, files.len, 0i64, 0i64, 8i64))); }
     pass NIL;
 };
+// Whether there is something to read, without waiting
+pub func:is_ready = bool(int64:file) never fails {
+    if (file < 0i64) { pass false; }
+    uint32:f = (file & 4294967295i64) =>! uint32;
+    uint8[8]:b = [(f & 255u32) =>! uint8, ((f >> 8u32) & 255u32) =>! uint8, ((f >> 16u32) & 255u32) =>! uint8, ((f >> 24u32) & 255u32) =>! uint8, 1u8, 0u8, 0u8, 0u8];
+    int64[2]:t = [0i64, 0i64];
+    pass (raw answer_of(sys(SYS_PPOLL, b[0i64...8i64].ptr, 1i64, t[0i64...2i64].ptr, 0i64, 8i64))) > 0i64;
+};
 // A file that others can make ready, from any thread, to wake the program
 pub func:wake_file = int64() never fails { pass (raw answer_of(sys(SYS_EVENTFD, 0i64, 526336i64))); };
 pub func:ring = NIL(int64:file) never fails { int64[1]:one = [1i64]; if (file >= 0i64) { discard(raw answer_of(sys(SYS_WRITE, file, one[0i64...1i64].ptr, 8i64))); } pass NIL; };

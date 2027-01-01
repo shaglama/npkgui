@@ -1466,6 +1466,7 @@ impl:X11Host:Host = {
         if (gpu && there) { d.way = GpuWay.XWindow; d.x_window = self.windows[window].id; }
         pass move(d);
     };
+    func:sized = bool(Self->:_~self, int64:_~window, int64:_~width, int64:_~height, HostEvents->:_~out) never fails { pass true; };
     func:show = NIL(Self->:self, int64:window, FrameBuffer:picture, GpuDmaBufImage:_~image, fixed PixelBox[]:damage) never fails {
         if (!(raw x_ok(self, window)) || self.wire.line.gone) { pass NIL; }
         XWindow:w = self.windows[window];
