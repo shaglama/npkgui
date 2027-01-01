@@ -1,0 +1,272 @@
+mod:host_player;
+
+// One kind of host by itself, for the tests: host_player wayland|x11|console. Commands come by the standard input, a line each, and everything that happens goes to the standard output, a line each:
+//
+//     open WIDTH HEIGHT [full] [framed]    its number is the answer
+//     popup PARENT X Y W H WIDTH HEIGHT [beside] [grabs]
+//     close WINDOW
+//     wish WINDOW NAME N TEXT
+//     pointer WINDOW NUMBER
+//     typing WINDOW ON SECRET MANY X0 Y0 X1 Y1 AT ANCHOR TEXT
+//     colour WINDOW NUMBER                 what its pictures show from now on
+//     draw WINDOW                          a picture, when it may be
+//     quit
+// A window is drawn whenever it may be and has another size. In a picture the first pixels are its colour.
+use "./batch.npk".*;
+use "../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS, Scene, new_scene, begin_scene, end_scene, draw_quad, filled, SurfaceId, NO_SURFACE, SurfaceDesc, FrameBuffer, BufferKind, NO_BUFFER, FrameEnd, FrameResult, open_surface, close_surface, resize_surface, draw_scene, end_renderer, surface_shown, surface_released, surface_image};
+use "../../npkrender-gpu/src/contracts/gpu_types.npk".{GpuDmaBufImage};
+use "../../npkrender-scene/src/contracts/geometry.npk".{PixelBox, BoxQ6};
+use "../src/host/wayland_host.npk".*;
+use "../src/host/x11_host.npk".{x11_host, X11Host, x_mistakes};
+use "../src/host/host_types.npk".*;
+use "../src/host/waiting.npk".*;
+use "../src/system/os_files.npk".{same_text, add_all, answer_of};
+use "../src/ui/events.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+use "../../npkbus/src/contracts/types_errors.npk".{EBusAddressTooLong, EBusNoBus};
+
+func:kind_name = string(UiEventKind:k) never fails {
+    pick (k) {
+        (UiEventKind.None) { pass "None"; }, (UiEventKind.PointerMove) { pass "PointerMove"; }, (UiEventKind.PointerLeave) { pass "PointerLeave"; }, (UiEventKind.ButtonDown) { pass "ButtonDown"; }, (UiEventKind.ButtonUp) { pass "ButtonUp"; },
+        (UiEventKind.Wheel) { pass "Wheel"; }, (UiEventKind.WheelEnd) { pass "WheelEnd"; }, (UiEventKind.KeyDown) { pass "KeyDown"; }, (UiEventKind.KeyUp) { pass "KeyUp"; }, (UiEventKind.Text) { pass "Text"; }, (UiEventKind.Preedit) { pass "Preedit"; },
+        (UiEventKind.DeleteAround) { pass "DeleteAround"; }, (UiEventKind.FingerDown) { pass "FingerDown"; }, (UiEventKind.FingerMove) { pass "FingerMove"; }, (UiEventKind.FingerUp) { pass "FingerUp"; }, (UiEventKind.FingersGone) { pass "FingersGone"; },
+        (UiEventKind.FocusIn) { pass "FocusIn"; }, (UiEventKind.FocusOut) { pass "FocusOut"; }, (UiEventKind.Paste) { pass "Paste"; }, (UiEventKind.DragOver) { pass "DragOver"; }, (UiEventKind.DragLeft) { pass "DragLeft"; }, (UiEventKind.Dropped) { pass "Dropped"; },
+        (*) { pass "Other"; }
+    }
+};
+func:host_name = string(HostEventKind:k) never fails {
+    pick (k) {
+        (HostEventKind.Input) { pass "Input"; }, (HostEventKind.Resized) { pass "Resized"; }, (HostEventKind.MayDraw) { pass "MayDraw"; }, (HostEventKind.Released) { pass "Released"; }, (HostEventKind.CloseAsked) { pass "CloseAsked"; },
+        (HostEventKind.Lost) { pass "Lost"; }, (HostEventKind.Token) { pass "Token"; }, (HostEventKind.KnownAs) { pass "KnownAs"; }, (HostEventKind.Look) { pass "Look"; }, (HostEventKind.DrawAll) { pass "DrawAll"; }
+    }
+};
+// A text in one line, with everything but plain letters as %XX
+func:put_plain = NIL(List<uint8>->:o, fixed uint8[]:t) never fails {
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) {
+        uint8:c = t[i];
+        if ((c > 32u8) && (c < 127u8) && (c != 37u8)) { drop list_push(o, c); }
+        else { drop list_push(o, 37u8); int64:h = (c => int64) >> 4i64; int64:l = (c => int64) & 15i64; drop list_push(o, (is (h < 10i64) : 48i64 + h : 87i64 + h) =>! uint8); drop list_push(o, (is (l < 10i64) : 48i64 + l : 87i64 + l) =>! uint8); }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+func:say_all = NIL(fixed uint8[]:t) never fails { int64:at = 0i64; while (at < t.len) decreases (t.len - at) { int64:n = raw answer_of(sys(1i64, 1i64, (t[at...t.len].ptr) =>! uint8->, t.len - at)); if (n <= 0i64) { break; } at = at + n; } pass NIL; };
+func:tell = NIL(HostEvents->:q, HostEvent:e) never fails {
+    List<uint8>:o = raw list_init::<uint8>(128i64);
+    string:head = is (e.kind == HostEventKind.Input) : raw kind_name(e.e.kind) : raw host_name(e.kind);
+    UiEvent:u = e.e;
+    string:more = is (e.kind == HostEventKind.Input) : ` &{e.window} x=&{u.x} y=&{u.y} dx=&{u.dx} dy=&{u.dy} fine=&{is (u.fine) : 1i64 : 0i64} button=&{u.button} key=&{u.key} base=&{u.base_key} mods=&{u.mods} again=&{is (u.repeat) : 1i64 : 0i64} from=&{u.from} to=&{u.to} text=` :
+                       ` &{e.window} a=&{e.a} b=&{e.b} c=&{e.c} d=&{e.d} text=`;
+    drop add_all(@o, string_bytes(head));
+    drop add_all(@o, string_bytes(more));
+    drop put_plain(@o, q.bytes[e.from...e.to]);
+    drop list_push(@o, 10u8);
+    drop say_all(o[0i64...o.count]);
+    pass NIL;
+};
+func:opened = NIL(int64:i) never fails { string:o = `opened &{i}`; drop say_all(string_bytes(o)); drop say_all(string_bytes("\n")); pass NIL; };
+struct:Shown = { bool:there; SurfaceId:surface; bool:may; bool:wants; int64:width; int64:height; int64:scale; int64:states; int64:colour; };
+func:word_at = int64(fixed uint8[]:l, int64:which) never fails { int64:i = 0i64; int64:n = which; while ((i < l.len) && (n > 0i64)) decreases (l.len - i) { if (l[i] == 32u8) { n = n - 1i64; } i = i + 1i64; } pass i; };
+func:number_of = int64(fixed uint8[]:l, int64:which) never fails {
+    int64:i = raw word_at(l, which);
+    int64:v = 0i64;
+    bool:below = false;
+    while (i < l.len) decreases (l.len - i) { if (l[i] == 45u8) { below = true; } else if ((l[i] < 48u8) || (l[i] > 57u8)) { break; } else { v = (v * 10i64) + ((l[i] => int64) - 48i64); } i = i + 1i64; }
+    pass is (below) : -v : v;
+};
+func:word_is = bool(fixed uint8[]:l, int64:which, string:w) never fails {
+    int64:i = raw word_at(l, which);
+    int64:to = i;
+    while (to < l.len) decreases (l.len - to) { if (l[to] == 32u8) { break; } to = to + 1i64; }
+    pass (raw same_text(l[i...to], string_bytes(w)));
+};
+// %XX back
+func:plain_from = List<uint8>(fixed uint8[]:l, int64:which) never fails {
+    List<uint8>:o = raw list_init::<uint8>(64i64);
+    int64:i = raw word_at(l, which);
+    while (i < l.len) decreases (l.len - i) {
+        if ((l[i] == 37u8) && (i + 2i64 < l.len)) {
+            int64:h = l[i + 1i64] => int64;
+            int64:k = l[i + 2i64] => int64;
+            drop list_push(@o, (((is (h > 57i64) : h - 87i64 : h - 48i64) << 4i64) | (is (k > 57i64) : k - 87i64 : k - 48i64)) =>! uint8);
+            i = i + 3i64;
+        }
+        else { drop list_push(@o, l[i]); i = i + 1i64; }
+    }
+    pass move(o);
+};
+func:wish_named = WishKind(fixed uint8[]:l, int64:which) never fails {
+    if (raw word_is(l, which, "copy")) { pass WishKind.Copy; }
+    if (raw word_is(l, which, "paste")) { pass WishKind.Paste; }
+    if (raw word_is(l, which, "copy_chosen")) { pass WishKind.CopyChosen; }
+    if (raw word_is(l, which, "paste_chosen")) { pass WishKind.PasteChosen; }
+    if (raw word_is(l, which, "title")) { pass WishKind.Title; }
+    if (raw word_is(l, which, "minimize")) { pass WishKind.Minimize; }
+    if (raw word_is(l, which, "maximize")) { pass WishKind.Maximize; }
+    if (raw word_is(l, which, "full")) { pass WishKind.FullScreen; }
+    if (raw word_is(l, which, "move")) { pass WishKind.Move; }
+    if (raw word_is(l, which, "resize")) { pass WishKind.Resize; }
+    if (raw word_is(l, which, "menu")) { pass WishKind.WindowMenu; }
+    if (raw word_is(l, which, "raise")) { pass WishKind.Raise; }
+    if (raw word_is(l, which, "token")) { pass WishKind.Token; }
+    pass WishKind.Say;
+};
+func:pointer_numbered = Pointer(int64:n) never fails {
+    fixed Pointer[14]:P = [Pointer.Arrow, Pointer.Hand, Pointer.Text, Pointer.Wait, Pointer.Cross, Pointer.Move, Pointer.NotAllowed, Pointer.Grab, Pointer.Grabbing, Pointer.ResizeX, Pointer.ResizeY, Pointer.ResizeDown, Pointer.ResizeUp, Pointer.Hidden];
+    pass P[n % 14i64];
+};
+func:nothing_shown = Shown() never fails { pass Shown{ there: true, surface: NO_SURFACE, may: false, wants: true, width: 0i64, height: 0i64, scale: 120i64, states: 0i64, colour: 4281541137i64 }; };
+func:room_for = NIL(List<Shown>->:l, int64:w) never fails { while ((<-l).count <= w) decreases (w + 1i64 - (<-l).count) { drop list_push(l, raw nothing_shown()); } (<-l)[w] = raw nothing_shown(); pass NIL; };
+func:colour_from = uint32(int64:c) never fails { pass (c & 4294967295i64) =>! uint32; };
+async func:play<H: Host> = NIL(H->:h) {
+    SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
+    Scene:s = raw new_scene();
+    HostEvents:q = raw host_events();
+    List<Shown>:windows = raw list_init::<Shown>(4i64);
+    List<uint8>:input = raw list_init::<uint8>(256i64);
+    List<WaitFile>:files = raw list_init::<WaitFile>(4i64);
+    buffer:b = buffer_new(65536i64);
+    drop quick_file(0i64);
+    int64:turns = 1000000000i64;
+    bool:over = false;
+    while ((turns > 0i64) && !over) decreases turns {
+        turns = turns - 1i64;
+        int64:now = mono_now();
+        drop h.take_in(now, @q);
+        while (raw has_host(@q)) decreases (q.list.count - q.next) {
+            HostEvent:e = raw take_host(@q);
+            drop tell(@q, e);
+            if (e.kind == HostEventKind.Lost) { over = true; }
+            if ((e.window < 0i64) || (e.window >= windows.count)) { continue; }
+            int64:w = e.window;
+            if (e.kind == HostEventKind.Resized) { windows[w].width = e.a; windows[w].height = e.b; windows[w].scale = e.c; windows[w].states = e.d; windows[w].wants = true; }
+            if (e.kind == HostEventKind.DrawAll) { relay (await close_surface(@r, windows[w].surface)); windows[w].surface = NO_SURFACE; windows[w].wants = true; }
+            if (e.kind == HostEventKind.MayDraw) { windows[w].may = true; }
+            if (e.kind == HostEventKind.Released) { FrameBuffer:x = NO_BUFFER; x.kind = BufferKind.Shared; x.slot = e.a; x.turn = e.b; drop surface_released(@r, windows[w].surface, x); }
+        }
+        int64:w = 0i64;
+        while (w < windows.count) decreases (windows.count - w) {
+            if (windows[w].there && windows[w].may && windows[w].wants && (windows[w].width > 0i64)) {
+                SurfaceDesc:d = raw h.surface_of(w, false);
+                int64:dw = d.width;
+                int64:dh = d.height;
+                if (windows[w].surface.id == NO_SURFACE.id) { SurfaceId:n = relay (await open_surface(@r, move(d))); windows[w].surface = n; } else { discard(raw resize_surface(@r, windows[w].surface, dw, dh)); }
+                drop begin_scene(@s, dw, dh, 120i64, raw colour_from(windows[w].colour));
+                discard(raw end_scene(@s));
+                FrameResult:f = relay (await draw_scene(@r, windows[w].surface, @s, now));
+                if (f.became == FrameEnd.Shown) {
+                    GpuDmaBufImage:image = raw surface_image(@r, windows[w].surface, f.picture);
+                    drop h.show(w, f.picture, image, r.damage[0i64...r.damage.count]);
+                    drop surface_shown(@r, windows[w].surface, f.picture);
+                    windows[w].may = false;
+                }
+                if (f.became != FrameEnd.Busy) { windows[w].wants = false; }
+            }
+            w = w + 1i64;
+        }
+        // Commands
+        int64:n = raw answer_of(sys(0i64, 0i64, b[0i64...65536i64].ptr, 65536i64));
+        if (n == 0i64) { over = true; }
+        if (n > 0i64) { drop add_all(@input, b[0i64...n]); }
+        int64:from = 0i64;
+        int64:at = 0i64;
+        while (at < input.count) decreases (input.count - at) {
+            if (input[at] == 10u8) {
+                fixed uint8[]:l = input[from...at];
+                from = at + 1i64;
+                if (raw word_is(l, 0i64, "quit")) { over = true; }
+                else if (raw word_is(l, 0i64, "open")) {
+                    WindowWish:k = WindowWish{ title: "Host player", name: "npkgui.host_player", width: raw number_of(l, 1i64), height: raw number_of(l, 2i64), least_w: 100i64, least_h: 80i64, full: raw word_is(l, 3i64, "full"), framed: (raw word_is(l, 3i64, "framed")) || (raw word_is(l, 4i64, "framed")) };
+                    int64:i = raw h.open_window(@k);
+                    if (i >= 0i64) { drop room_for(@windows, i); }
+                    drop opened(i);
+                }
+                else if (raw word_is(l, 0i64, "popup")) {
+                    PopupWish:k = PopupWish{ x: raw number_of(l, 2i64), y: raw number_of(l, 3i64), w: raw number_of(l, 4i64), h: raw number_of(l, 5i64), width: raw number_of(l, 6i64), height: raw number_of(l, 7i64), beside: raw word_is(l, 8i64, "beside"), grabs: (raw word_is(l, 8i64, "grabs")) || (raw word_is(l, 9i64, "grabs")) };
+                    int64:i = raw h.open_popup(raw number_of(l, 1i64), k);
+                    if (i >= 0i64) { drop room_for(@windows, i); }
+                    drop opened(i);
+                }
+                else {
+                    int64:i = raw number_of(l, 1i64);
+                    if (i < windows.count) {
+                        if (raw word_is(l, 0i64, "close")) { relay (await close_surface(@r, windows[i].surface)); windows[i].there = false; drop h.close_window(i); }
+                        else if (raw word_is(l, 0i64, "wish")) { List<uint8>:t = raw plain_from(l, 4i64); drop h.do_wish(i, UiWish{ kind: raw wish_named(l, 2i64), from: 0i64, to: 0i64, n: raw number_of(l, 3i64) }, t[0i64...t.count], now, @q); }
+                        else if (raw word_is(l, 0i64, "pointer")) { drop h.set_pointer(i, raw pointer_numbered(raw number_of(l, 2i64))); }
+                        else if (raw word_is(l, 0i64, "typing")) {
+                            List<uint8>:t = raw plain_from(l, 11i64);
+                            TypingState:y = TypingState{ typing: (raw number_of(l, 2i64)) == 1i64, secret: (raw number_of(l, 3i64)) == 1i64, many_lines: (raw number_of(l, 4i64)) == 1i64, caret: BoxQ6{ x0: raw number_of(l, 5i64), y0: raw number_of(l, 6i64), x1: raw number_of(l, 7i64), y1: raw number_of(l, 8i64) }, at: raw number_of(l, 9i64), anchor: raw number_of(l, 10i64) };
+                            drop h.set_typing(i, y, t[0i64...t.count]);
+                        }
+                        else if (raw word_is(l, 0i64, "colour")) { windows[i].colour = raw number_of(l, 2i64); windows[i].wants = true; }
+                        else if (raw word_is(l, 0i64, "draw")) { windows[i].wants = true; }
+                    }
+                }
+            }
+            at = at + 1i64;
+        }
+        if (from > 0i64) { List<uint8>:left = raw list_init::<uint8>(256i64); drop add_all(@left, input[from...input.count]); input = move(left); }
+        if (over || (raw has_host(@q)) || (from > 0i64)) { drop h.write_out(); continue; }
+        drop h.write_out();
+        drop list_clear(@files);
+        drop h.files_of(@files);
+        drop list_push(@files, WaitFile{ file: 0i64, reads: true, writes: false });
+        drop wait_for(files[0i64...files.count], raw h.next_moment());
+    }
+    drop h.end_host();
+    relay (await end_renderer(@r));
+    pass NIL;
+};
+async func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    string:kind = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
+    if (raw same_text(string_bytes(kind), string_bytes("x11"))) {
+        X11Host:x = raw x11_host("");
+        if (!x.ok) { string:o = `no host: &{x.trouble}`; drop say_all(string_bytes(o)); drop say_all(string_bytes("\n")); exit 3i32; }
+        Result<NIL>:e = await play(@x);
+        int64:wrong = raw x_mistakes(@x);
+        string:n = `mistakes 0 a=&{wrong}`;
+        drop say_all(string_bytes(n));
+        drop say_all(string_bytes("\n"));
+        exit (is (e.is_error) : 2i32 : 0i32);
+    }
+    WaylandHost:h = raw wayland_host("");
+    if (!h.ok) { string:o = `no host: &{h.trouble}`; drop say_all(string_bytes(o)); drop say_all(string_bytes("\n")); exit 3i32; }
+    Result<NIL>:e = await play(@h);
+    exit (is (e.is_error) : 2i32 : 0i32);
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (EBusAddressTooLong) { exit 90i32; },
+        (EBusNoBus) { exit 90i32; },
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

@@ -492,7 +492,7 @@ pub func:text_input = FieldUsed(Ui->:ui, string:name, fixed uint8[]:empty, List<
     }
     drop name_node(ui, n, string_bytes(name));
     if (!l.secret) { drop value_node(ui, n, (<-text)[0i64...(raw lower((<-text).count, 4096i64))]); }
-    if (focused && l.can && !l.read_only) { ui.typing = true; }
+    if (focused && l.can && !l.read_only) { drop typing_in(ui, (<-text)[0i64...(<-text).count], s.at, s.anchor, l.secret, l.lines > 0i64); }
     if (focused && l.can && ui.active) { ui.caret_since = ui.memos[m].n[N_SINCE]; }
     pass FieldUsed{ changed: s.changed, entered: s.entered, focused: focused, key: key };
 };

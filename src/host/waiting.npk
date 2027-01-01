@@ -1,0 +1,55 @@
+mod:waiting;
+
+// Time, and sleeping until a file has something or the time has come. This is the only place where the program stands still.
+use "../system/os_files.npk".{answer_of, read_at};
+use "./host_types.npk".{WaitFile};
+
+fixed int64:SYS_READ = 0i64;
+fixed int64:SYS_WRITE = 1i64;
+fixed int64:SYS_FCNTL = 72i64;
+fixed int64:SYS_CLOCK = 228i64;
+fixed int64:SYS_PPOLL = 271i64;
+fixed int64:SYS_EVENTFD = 290i64;
+pub func:monotonic_ns = int64() never fails {
+    int64[2]:t = [0i64, 0i64];
+    discard(raw answer_of(sys(SYS_CLOCK, 1i64, t[0i64...2i64].ptr)));
+    pass (t[0i64] * 1000000000i64) + t[1i64];
+};
+// Sleeps until `until` in ns of that clock, or for ever with -1, and no longer than one of the files wants
+pub func:wait_for = NIL(fixed WaitFile[]:files, int64:until) never fails {
+    int64:bytes = 8i64 * files.len;
+    buffer:b = buffer_new(bytes + 8i64);
+    int64:i = 0i64;
+    while (i < files.len) decreases (files.len - i) {
+        uint32:f = (files[i].file & 4294967295i64) =>! uint32;
+        int64:k = 0i64;
+        while (k < 4i64) decreases (4i64 - k) { b[(8i64 * i) + k] = ((f >> ((8i64 * k) =>! uint32)) & 255u32) =>! uint8; k = k + 1i64; }
+        b[(8i64 * i) + 4i64] = (is (files[i].reads) : 1u8 : 0u8) | (is (files[i].writes) : 4u8 : 0u8);
+        i = i + 1i64;
+    }
+    int64[2]:t = [0i64, 0i64];
+    if (until >= 0i64) {
+        int64:left = until - (raw monotonic_ns());
+        if (left < 0i64) { left = 0i64; }
+        t = [left / 1000000000i64, left % 1000000000i64];
+        discard(raw answer_of(sys(SYS_PPOLL, b[0i64...bytes + 8i64].ptr, files.len, t[0i64...2i64].ptr, 0i64, 8i64)));
+    }
+    else { discard(raw answer_of(sys(SYS_PPOLL, b[0i64...bytes + 8i64].ptr, files.len, 0i64, 0i64, 8i64))); }
+    pass NIL;
+};
+// A file that others can make ready, from any thread, to wake the program
+pub func:wake_file = int64() never fails { pass (raw answer_of(sys(SYS_EVENTFD, 0i64, 526336i64))); };
+pub func:ring = NIL(int64:file) never fails { int64[1]:one = [1i64]; if (file >= 0i64) { discard(raw answer_of(sys(SYS_WRITE, file, one[0i64...1i64].ptr, 8i64))); } pass NIL; };
+// Whether it was made ready since
+pub func:was_rung = bool(int64:file) never fails { int64[1]:n = [0i64]; if (file < 0i64) { pass false; } pass (raw answer_of(sys(SYS_READ, file, n[0i64...1i64].ptr, 8i64))) == 8i64; };
+// Never waited for, and not left to programs that this one starts
+pub func:quick_file = NIL(int64:file) never fails { if (file >= 0i64) { discard(raw answer_of(sys(SYS_FCNTL, file, 4i64, 2048i64))); discard(raw answer_of(sys(SYS_FCNTL, file, 2i64, 1i64))); } pass NIL; };
+// So many bytes of a file that somebody has handed over, or as many as it has
+pub func:file_bytes = List<uint8>(int64:file, int64:from, int64:bytes) never fails {
+    buffer:b = buffer_new(is (bytes < 1i64) : 1i64 : bytes);
+    int64:n = raw read_at(file, from, b[0i64...(is (bytes < 1i64) : 1i64 : bytes)]);
+    List<uint8>:o = raw list_init::<uint8>(is (n < 1i64) : 1i64 : n);
+    int64:i = 0i64;
+    while (i < n) decreases (n - i) { drop list_push(@o, b[i]); i = i + 1i64; }
+    pass move(o);
+};

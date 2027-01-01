@@ -26,14 +26,14 @@ pub struct:Gallery = {
     int64:page; int64:pressed; bool:wrap; bool:spell; bool:sync; int64:size; int64:volume;
     List<uint8>:name; List<uint8>:word; List<uint8>:notes; List<uint8>:mail; bool:about; int64:font;
     int64:row; int64:sorted; bool:down; int64:side; int64:entry; Shelf:shelf; int64:list_tab;
-    bool:palette; List<uint8>:asked; FrameState:frame;
+    bool:palette; List<uint8>:asked; bool:framed;
     CodeBuffer:code; CodeView:code_view; NitpickSource:source; FindBar:find;
 };
 func:text_of = List<uint8>(string:s) never fails { List<uint8>:l = raw list_init::<uint8>(64i64); drop add_all(@l, string_bytes(s)); pass move(l); };
 pub func:new_gallery = Gallery() never fails {
     Gallery:g = Gallery{ page: 0i64, pressed: 0i64, wrap: true, spell: false, sync: true, size: 2i64, volume: 40i64, name: raw text_of("Ada Lovelace"), word: raw text_of("sesame"),
         notes: raw text_of("The engine weaves algebraic patterns.\nIt does so wherever there is room for them."), mail: raw text_of(""), about: false, font: 1i64, row: 3i64, sorted: 0i64, down: true, side: 200i64, entry: 0i64,
-        shelf: Shelf{ entries: raw list_init::<int64>(16i64), open: raw list_init::<int64>(4i64) }, list_tab: 0i64, palette: false, asked: raw text_of(""), frame: FrameState{ own: true, maximized: false, can_minimize: true, can_maximize: true }, code: raw code_buffer(), code_view: raw code_view(), source: raw nitpick_source(4291640890u32), find: raw find_bar_state() };
+        shelf: Shelf{ entries: raw list_init::<int64>(16i64), open: raw list_init::<int64>(4i64) }, list_tab: 0i64, palette: false, asked: raw text_of(""), framed: false, code: raw code_buffer(), code_view: raw code_view(), source: raw nitpick_source(4291640890u32), find: raw find_bar_state() };
     drop list_push(@g.shelf.open, 8i64);
     drop list_push(@g.shelf.open, 65i64);
     drop fill_shelf(@g.shelf);
@@ -69,7 +69,7 @@ func:turn_entry = NIL(Shelf->:s, int64:e) never fails {
 };
 impl:Gallery:Program = {
     func:view = NIL(Gallery->:self, Ui->:ui) never fails {
-        drop title_bar(ui, "npkgui gallery", self.frame);
+        drop title_bar(ui, "npkgui gallery", raw frame_of(ui));
         drop menu_bar(ui);
             if (raw open_menu(ui, "File")) {
                 if (raw menu_item(ui, "file", "New", "Ctrl+N")) { self.pressed = 1000i64; }
@@ -165,6 +165,7 @@ func:controls_page = NIL(Gallery->:self, Ui->:ui) never fails {
     drop heading(ui, "Controls", 1i64);
     drop hint(ui, "Each of these is one call, and what it shows belongs to the program.");
     drop row(ui, 10i64);
+        ui.tree.nodes[raw open_node(ui)].style.wrap = true;
         if (raw main_button(ui, "Save changes")) { self.pressed = self.pressed + 1i64; }
         if (raw button(ui, "Preview")) { self.pressed = self.pressed + 1i64; }
         if (raw danger_button(ui, "Delete")) { self.pressed = 0i64; }
@@ -172,9 +173,11 @@ func:controls_page = NIL(Gallery->:self, Ui->:ui) never fails {
         discard(raw button_of(ui, string_bytes(""), string_bytes("Not now"), string_bytes(""), ButtonKind.Plain, false, false));
         discard(raw icon_button(ui, "settings", "Settings"));
         discard(raw icon_button(ui, "search", "Search"));
-        drop label(ui, `Pressed &{self.pressed} times`);
+        drop line_label(ui, `Pressed &{self.pressed} times`);
     drop close_box(ui);
-    drop row(ui, 32i64);
+    drop row(ui, 20i64);
+        ui.tree.nodes[raw open_node(ui)].style.across = Place.Start;
+        ui.tree.nodes[raw open_node(ui)].style.wrap = true;
         drop card(ui, 12i64, 16i64);
             drop heading(ui, "Editing", 3i64);
             discard(raw check_box(ui, "Wrap long lines", @self.wrap));
@@ -192,7 +195,7 @@ func:controls_page = NIL(Gallery->:self, Ui->:ui) never fails {
             drop row(ui, 10i64);
                 drop icon(ui, "volume", 20i64, ui.theme.soft);
                 discard(raw slider(ui, "Volume", @self.volume, 0i64, 100i64, 1i64));
-                drop label(ui, `&{self.volume} %`);
+                drop line_label(ui, `&{self.volume} %`);
             drop close_box(ui);
             drop progress(ui, "Copying", self.volume, 100i64);
             drop progress(ui, "Searching", 0i64, 0i64);

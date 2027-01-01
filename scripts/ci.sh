@@ -49,6 +49,10 @@ else
     step "Phase-0 seeds, without NIKOS (AT-GUI-01)" bash scripts/verify_seed.sh
 fi
 step "WP-TK-13, 15, 18..21, 38 the gallery is used (AT-TK-15, 17, 20, 21, 28)" python3 -B tests/tk19_use.py
+step "WP-TK-03, 04, 14, 16, 31 windows of Wayland (AT-TK-04..06, 14, 16, 31)" python3 -B tests/tk03_wayland.py
+step "WP-TK-05, 14, 16 windows of X (AT-TK-07, 14, 16)" python3 -B tests/tk05_x11.py
+step "WP-TK-30 what window systems say isn't trusted (AT-TK-03..07)" python3 -B tests/tk30_packets.py
+step "WP-TK-25, 26, 29 a program in windows, and a GPU that goes (AT-TK-05, 24, 25)" python3 -B tests/tk26_windows.py
 step "WP-TK-08..10, 12 boxes next to two browsers (AT-TK-10..12)" python3 -B tests/tk09_boxes.py
 step "WP-TK-23, 24 the code editor next to a model, and a million rows (AT-TK-13, 22, 23, 32, 33)" python3 -B tests/tk23_editor.py
 step "WP-TK-22 a text of any size (AT-TK-22)" python3 -B tests/tk22_rope.py

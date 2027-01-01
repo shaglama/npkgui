@@ -1,0 +1,338 @@
+mod:wayland_table;
+
+// Made by tools/gen_wayland_table.py from the descriptions of Wayland's protocols. Kinds of objects: what the library speaks.
+pub fixed int64:OF_WL_DISPLAY = 1i64;                                        // up to version 1
+pub fixed int64:OF_WL_REGISTRY = 2i64;                                       // up to version 1
+pub fixed int64:OF_WL_CALLBACK = 3i64;                                       // up to version 1
+pub fixed int64:OF_WL_COMPOSITOR = 4i64;                                     // up to version 6
+pub fixed int64:OF_WL_SHM = 5i64;                                            // up to version 1
+pub fixed int64:OF_WL_SHM_POOL = 6i64;                                       // up to version 1
+pub fixed int64:OF_WL_BUFFER = 7i64;                                         // up to version 1
+pub fixed int64:OF_WL_SURFACE = 8i64;                                        // up to version 6
+pub fixed int64:OF_WL_REGION = 9i64;                                         // up to version 1
+pub fixed int64:OF_WL_SEAT = 10i64;                                           // up to version 9
+pub fixed int64:OF_WL_POINTER = 11i64;                                        // up to version 9
+pub fixed int64:OF_WL_KEYBOARD = 12i64;                                       // up to version 9
+pub fixed int64:OF_WL_TOUCH = 13i64;                                          // up to version 9
+pub fixed int64:OF_WL_OUTPUT = 14i64;                                         // up to version 4
+pub fixed int64:OF_WL_DATA_DEVICE_MANAGER = 15i64;                            // up to version 3
+pub fixed int64:OF_WL_DATA_DEVICE = 16i64;                                    // up to version 3
+pub fixed int64:OF_WL_DATA_SOURCE = 17i64;                                    // up to version 3
+pub fixed int64:OF_WL_DATA_OFFER = 18i64;                                     // up to version 3
+pub fixed int64:OF_XDG_WM_BASE = 19i64;                                       // up to version 6
+pub fixed int64:OF_XDG_SURFACE = 20i64;                                       // up to version 6
+pub fixed int64:OF_XDG_TOPLEVEL = 21i64;                                      // up to version 6
+pub fixed int64:OF_XDG_POSITIONER = 22i64;                                    // up to version 6
+pub fixed int64:OF_XDG_POPUP = 23i64;                                         // up to version 6
+pub fixed int64:OF_WP_VIEWPORTER = 24i64;                                     // up to version 1
+pub fixed int64:OF_WP_VIEWPORT = 25i64;                                       // up to version 1
+pub fixed int64:OF_WP_FRACTIONAL_SCALE_MANAGER_V1 = 26i64;                    // up to version 1
+pub fixed int64:OF_WP_FRACTIONAL_SCALE_V1 = 27i64;                            // up to version 1
+pub fixed int64:OF_WP_CURSOR_SHAPE_MANAGER_V1 = 28i64;                        // up to version 1
+pub fixed int64:OF_WP_CURSOR_SHAPE_DEVICE_V1 = 29i64;                         // up to version 1
+pub fixed int64:OF_ZXDG_DECORATION_MANAGER_V1 = 30i64;                        // up to version 1
+pub fixed int64:OF_ZXDG_TOPLEVEL_DECORATION_V1 = 31i64;                       // up to version 1
+pub fixed int64:OF_XDG_ACTIVATION_V1 = 32i64;                                 // up to version 1
+pub fixed int64:OF_XDG_ACTIVATION_TOKEN_V1 = 33i64;                           // up to version 1
+pub fixed int64:OF_ZXDG_EXPORTER_V2 = 34i64;                                  // up to version 1
+pub fixed int64:OF_ZXDG_EXPORTED_V2 = 35i64;                                  // up to version 1
+pub fixed int64:OF_ZWP_TEXT_INPUT_MANAGER_V3 = 36i64;                         // up to version 1
+pub fixed int64:OF_ZWP_TEXT_INPUT_V3 = 37i64;                                 // up to version 1
+pub fixed int64:OF_ZWP_PRIMARY_SELECTION_DEVICE_MANAGER_V1 = 38i64;           // up to version 1
+pub fixed int64:OF_ZWP_PRIMARY_SELECTION_DEVICE_V1 = 39i64;                   // up to version 1
+pub fixed int64:OF_ZWP_PRIMARY_SELECTION_SOURCE_V1 = 40i64;                   // up to version 1
+pub fixed int64:OF_ZWP_PRIMARY_SELECTION_OFFER_V1 = 41i64;                    // up to version 1
+pub fixed int64:OF_ZWP_LINUX_DMABUF_V1 = 42i64;                               // up to version 5
+pub fixed int64:OF_ZWP_LINUX_BUFFER_PARAMS_V1 = 43i64;                        // up to version 5
+pub fixed int64:OF_ZWP_LINUX_DMABUF_FEEDBACK_V1 = 44i64;                      // up to version 5
+pub func:interface_name = string(int64:kind) pure never fails {
+    pick (kind) {
+        (1i64) { pass "wl_display"; },
+        (2i64) { pass "wl_registry"; },
+        (3i64) { pass "wl_callback"; },
+        (4i64) { pass "wl_compositor"; },
+        (5i64) { pass "wl_shm"; },
+        (6i64) { pass "wl_shm_pool"; },
+        (7i64) { pass "wl_buffer"; },
+        (8i64) { pass "wl_surface"; },
+        (9i64) { pass "wl_region"; },
+        (10i64) { pass "wl_seat"; },
+        (11i64) { pass "wl_pointer"; },
+        (12i64) { pass "wl_keyboard"; },
+        (13i64) { pass "wl_touch"; },
+        (14i64) { pass "wl_output"; },
+        (15i64) { pass "wl_data_device_manager"; },
+        (16i64) { pass "wl_data_device"; },
+        (17i64) { pass "wl_data_source"; },
+        (18i64) { pass "wl_data_offer"; },
+        (19i64) { pass "xdg_wm_base"; },
+        (20i64) { pass "xdg_surface"; },
+        (21i64) { pass "xdg_toplevel"; },
+        (22i64) { pass "xdg_positioner"; },
+        (23i64) { pass "xdg_popup"; },
+        (24i64) { pass "wp_viewporter"; },
+        (25i64) { pass "wp_viewport"; },
+        (26i64) { pass "wp_fractional_scale_manager_v1"; },
+        (27i64) { pass "wp_fractional_scale_v1"; },
+        (28i64) { pass "wp_cursor_shape_manager_v1"; },
+        (29i64) { pass "wp_cursor_shape_device_v1"; },
+        (30i64) { pass "zxdg_decoration_manager_v1"; },
+        (31i64) { pass "zxdg_toplevel_decoration_v1"; },
+        (32i64) { pass "xdg_activation_v1"; },
+        (33i64) { pass "xdg_activation_token_v1"; },
+        (34i64) { pass "zxdg_exporter_v2"; },
+        (35i64) { pass "zxdg_exported_v2"; },
+        (36i64) { pass "zwp_text_input_manager_v3"; },
+        (37i64) { pass "zwp_text_input_v3"; },
+        (38i64) { pass "zwp_primary_selection_device_manager_v1"; },
+        (39i64) { pass "zwp_primary_selection_device_v1"; },
+        (40i64) { pass "zwp_primary_selection_source_v1"; },
+        (41i64) { pass "zwp_primary_selection_offer_v1"; },
+        (42i64) { pass "zwp_linux_dmabuf_v1"; },
+        (43i64) { pass "zwp_linux_buffer_params_v1"; },
+        (44i64) { pass "zwp_linux_dmabuf_feedback_v1"; },
+        (*) { pass ""; }
+    }
+};
+pub func:highest_version = int64(int64:kind) pure never fails { fixed int64[44]:V = [1i64, 1i64, 1i64, 6i64, 1i64, 1i64, 1i64, 6i64, 1i64, 9i64, 9i64, 9i64, 9i64, 4i64, 3i64, 3i64, 3i64, 3i64, 6i64, 6i64, 6i64, 6i64, 6i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 5i64, 5i64, 5i64]; pass (is ((kind >= 1i64) && (kind <= 44i64)) : V[kind - 1i64] : 0i64); };
+pub fixed int64:KINDS = 44i64;
+
+// The numbers of requests
+pub fixed int64:RQ_WL_DISPLAY_SYNC = 0i64;
+pub fixed int64:RQ_WL_DISPLAY_GET_REGISTRY = 1i64;
+pub fixed int64:RQ_WL_REGISTRY_BIND = 0i64;
+pub fixed int64:RQ_WL_COMPOSITOR_CREATE_SURFACE = 0i64;
+pub fixed int64:RQ_WL_COMPOSITOR_CREATE_REGION = 1i64;
+pub fixed int64:RQ_WL_SHM_CREATE_POOL = 0i64;
+pub fixed int64:RQ_WL_SHM_POOL_CREATE_BUFFER = 0i64;
+pub fixed int64:RQ_WL_SHM_POOL_DESTROY = 1i64;
+pub fixed int64:RQ_WL_SHM_POOL_RESIZE = 2i64;
+pub fixed int64:RQ_WL_BUFFER_DESTROY = 0i64;
+pub fixed int64:RQ_WL_SURFACE_DESTROY = 0i64;
+pub fixed int64:RQ_WL_SURFACE_ATTACH = 1i64;
+pub fixed int64:RQ_WL_SURFACE_DAMAGE = 2i64;
+pub fixed int64:RQ_WL_SURFACE_FRAME = 3i64;
+pub fixed int64:RQ_WL_SURFACE_SET_OPAQUE_REGION = 4i64;
+pub fixed int64:RQ_WL_SURFACE_SET_INPUT_REGION = 5i64;
+pub fixed int64:RQ_WL_SURFACE_COMMIT = 6i64;
+pub fixed int64:RQ_WL_SURFACE_SET_BUFFER_TRANSFORM = 7i64;
+pub fixed int64:RQ_WL_SURFACE_SET_BUFFER_SCALE = 8i64;
+pub fixed int64:RQ_WL_SURFACE_DAMAGE_BUFFER = 9i64;
+pub fixed int64:RQ_WL_SURFACE_OFFSET = 10i64;
+pub fixed int64:RQ_WL_REGION_DESTROY = 0i64;
+pub fixed int64:RQ_WL_REGION_ADD = 1i64;
+pub fixed int64:RQ_WL_REGION_SUBTRACT = 2i64;
+pub fixed int64:RQ_WL_SEAT_GET_POINTER = 0i64;
+pub fixed int64:RQ_WL_SEAT_GET_KEYBOARD = 1i64;
+pub fixed int64:RQ_WL_SEAT_GET_TOUCH = 2i64;
+pub fixed int64:RQ_WL_SEAT_RELEASE = 3i64;
+pub fixed int64:RQ_WL_POINTER_SET_CURSOR = 0i64;
+pub fixed int64:RQ_WL_POINTER_RELEASE = 1i64;
+pub fixed int64:RQ_WL_KEYBOARD_RELEASE = 0i64;
+pub fixed int64:RQ_WL_TOUCH_RELEASE = 0i64;
+pub fixed int64:RQ_WL_OUTPUT_RELEASE = 0i64;
+pub fixed int64:RQ_WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE = 0i64;
+pub fixed int64:RQ_WL_DATA_DEVICE_MANAGER_GET_DATA_DEVICE = 1i64;
+pub fixed int64:RQ_WL_DATA_DEVICE_START_DRAG = 0i64;
+pub fixed int64:RQ_WL_DATA_DEVICE_SET_SELECTION = 1i64;
+pub fixed int64:RQ_WL_DATA_DEVICE_RELEASE = 2i64;
+pub fixed int64:RQ_WL_DATA_SOURCE_OFFER = 0i64;
+pub fixed int64:RQ_WL_DATA_SOURCE_DESTROY = 1i64;
+pub fixed int64:RQ_WL_DATA_SOURCE_SET_ACTIONS = 2i64;
+pub fixed int64:RQ_WL_DATA_OFFER_ACCEPT = 0i64;
+pub fixed int64:RQ_WL_DATA_OFFER_RECEIVE = 1i64;
+pub fixed int64:RQ_WL_DATA_OFFER_DESTROY = 2i64;
+pub fixed int64:RQ_WL_DATA_OFFER_FINISH = 3i64;
+pub fixed int64:RQ_WL_DATA_OFFER_SET_ACTIONS = 4i64;
+pub fixed int64:RQ_XDG_WM_BASE_DESTROY = 0i64;
+pub fixed int64:RQ_XDG_WM_BASE_CREATE_POSITIONER = 1i64;
+pub fixed int64:RQ_XDG_WM_BASE_GET_XDG_SURFACE = 2i64;
+pub fixed int64:RQ_XDG_WM_BASE_PONG = 3i64;
+pub fixed int64:RQ_XDG_SURFACE_DESTROY = 0i64;
+pub fixed int64:RQ_XDG_SURFACE_GET_TOPLEVEL = 1i64;
+pub fixed int64:RQ_XDG_SURFACE_GET_POPUP = 2i64;
+pub fixed int64:RQ_XDG_SURFACE_SET_WINDOW_GEOMETRY = 3i64;
+pub fixed int64:RQ_XDG_SURFACE_ACK_CONFIGURE = 4i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_DESTROY = 0i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_SET_PARENT = 1i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_SET_TITLE = 2i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_SET_APP_ID = 3i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_SHOW_WINDOW_MENU = 4i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_MOVE = 5i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_RESIZE = 6i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_SET_MAX_SIZE = 7i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_SET_MIN_SIZE = 8i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_SET_MAXIMIZED = 9i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_UNSET_MAXIMIZED = 10i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_SET_FULLSCREEN = 11i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_UNSET_FULLSCREEN = 12i64;
+pub fixed int64:RQ_XDG_TOPLEVEL_SET_MINIMIZED = 13i64;
+pub fixed int64:RQ_XDG_POSITIONER_DESTROY = 0i64;
+pub fixed int64:RQ_XDG_POSITIONER_SET_SIZE = 1i64;
+pub fixed int64:RQ_XDG_POSITIONER_SET_ANCHOR_RECT = 2i64;
+pub fixed int64:RQ_XDG_POSITIONER_SET_ANCHOR = 3i64;
+pub fixed int64:RQ_XDG_POSITIONER_SET_GRAVITY = 4i64;
+pub fixed int64:RQ_XDG_POSITIONER_SET_CONSTRAINT_ADJUSTMENT = 5i64;
+pub fixed int64:RQ_XDG_POSITIONER_SET_OFFSET = 6i64;
+pub fixed int64:RQ_XDG_POSITIONER_SET_REACTIVE = 7i64;
+pub fixed int64:RQ_XDG_POSITIONER_SET_PARENT_SIZE = 8i64;
+pub fixed int64:RQ_XDG_POSITIONER_SET_PARENT_CONFIGURE = 9i64;
+pub fixed int64:RQ_XDG_POPUP_DESTROY = 0i64;
+pub fixed int64:RQ_XDG_POPUP_GRAB = 1i64;
+pub fixed int64:RQ_XDG_POPUP_REPOSITION = 2i64;
+pub fixed int64:RQ_WP_VIEWPORTER_DESTROY = 0i64;
+pub fixed int64:RQ_WP_VIEWPORTER_GET_VIEWPORT = 1i64;
+pub fixed int64:RQ_WP_VIEWPORT_DESTROY = 0i64;
+pub fixed int64:RQ_WP_VIEWPORT_SET_SOURCE = 1i64;
+pub fixed int64:RQ_WP_VIEWPORT_SET_DESTINATION = 2i64;
+pub fixed int64:RQ_WP_FRACTIONAL_SCALE_MANAGER_V1_DESTROY = 0i64;
+pub fixed int64:RQ_WP_FRACTIONAL_SCALE_MANAGER_V1_GET_FRACTIONAL_SCALE = 1i64;
+pub fixed int64:RQ_WP_FRACTIONAL_SCALE_V1_DESTROY = 0i64;
+pub fixed int64:RQ_WP_CURSOR_SHAPE_MANAGER_V1_DESTROY = 0i64;
+pub fixed int64:RQ_WP_CURSOR_SHAPE_MANAGER_V1_GET_POINTER = 1i64;
+pub fixed int64:RQ_WP_CURSOR_SHAPE_MANAGER_V1_GET_TABLET_TOOL_V2 = 2i64;
+pub fixed int64:RQ_WP_CURSOR_SHAPE_DEVICE_V1_DESTROY = 0i64;
+pub fixed int64:RQ_WP_CURSOR_SHAPE_DEVICE_V1_SET_SHAPE = 1i64;
+pub fixed int64:RQ_ZXDG_DECORATION_MANAGER_V1_DESTROY = 0i64;
+pub fixed int64:RQ_ZXDG_DECORATION_MANAGER_V1_GET_TOPLEVEL_DECORATION = 1i64;
+pub fixed int64:RQ_ZXDG_TOPLEVEL_DECORATION_V1_DESTROY = 0i64;
+pub fixed int64:RQ_ZXDG_TOPLEVEL_DECORATION_V1_SET_MODE = 1i64;
+pub fixed int64:RQ_ZXDG_TOPLEVEL_DECORATION_V1_UNSET_MODE = 2i64;
+pub fixed int64:RQ_XDG_ACTIVATION_V1_DESTROY = 0i64;
+pub fixed int64:RQ_XDG_ACTIVATION_V1_GET_ACTIVATION_TOKEN = 1i64;
+pub fixed int64:RQ_XDG_ACTIVATION_V1_ACTIVATE = 2i64;
+pub fixed int64:RQ_XDG_ACTIVATION_TOKEN_V1_SET_SERIAL = 0i64;
+pub fixed int64:RQ_XDG_ACTIVATION_TOKEN_V1_SET_APP_ID = 1i64;
+pub fixed int64:RQ_XDG_ACTIVATION_TOKEN_V1_SET_SURFACE = 2i64;
+pub fixed int64:RQ_XDG_ACTIVATION_TOKEN_V1_COMMIT = 3i64;
+pub fixed int64:RQ_XDG_ACTIVATION_TOKEN_V1_DESTROY = 4i64;
+pub fixed int64:RQ_ZXDG_EXPORTER_V2_DESTROY = 0i64;
+pub fixed int64:RQ_ZXDG_EXPORTER_V2_EXPORT_TOPLEVEL = 1i64;
+pub fixed int64:RQ_ZXDG_EXPORTED_V2_DESTROY = 0i64;
+pub fixed int64:RQ_ZWP_TEXT_INPUT_MANAGER_V3_DESTROY = 0i64;
+pub fixed int64:RQ_ZWP_TEXT_INPUT_MANAGER_V3_GET_TEXT_INPUT = 1i64;
+pub fixed int64:RQ_ZWP_TEXT_INPUT_V3_DESTROY = 0i64;
+pub fixed int64:RQ_ZWP_TEXT_INPUT_V3_ENABLE = 1i64;
+pub fixed int64:RQ_ZWP_TEXT_INPUT_V3_DISABLE = 2i64;
+pub fixed int64:RQ_ZWP_TEXT_INPUT_V3_SET_SURROUNDING_TEXT = 3i64;
+pub fixed int64:RQ_ZWP_TEXT_INPUT_V3_SET_TEXT_CHANGE_CAUSE = 4i64;
+pub fixed int64:RQ_ZWP_TEXT_INPUT_V3_SET_CONTENT_TYPE = 5i64;
+pub fixed int64:RQ_ZWP_TEXT_INPUT_V3_SET_CURSOR_RECTANGLE = 6i64;
+pub fixed int64:RQ_ZWP_TEXT_INPUT_V3_COMMIT = 7i64;
+pub fixed int64:RQ_ZWP_PRIMARY_SELECTION_DEVICE_MANAGER_V1_CREATE_SOURCE = 0i64;
+pub fixed int64:RQ_ZWP_PRIMARY_SELECTION_DEVICE_MANAGER_V1_GET_DEVICE = 1i64;
+pub fixed int64:RQ_ZWP_PRIMARY_SELECTION_DEVICE_MANAGER_V1_DESTROY = 2i64;
+pub fixed int64:RQ_ZWP_PRIMARY_SELECTION_DEVICE_V1_SET_SELECTION = 0i64;
+pub fixed int64:RQ_ZWP_PRIMARY_SELECTION_DEVICE_V1_DESTROY = 1i64;
+pub fixed int64:RQ_ZWP_PRIMARY_SELECTION_SOURCE_V1_OFFER = 0i64;
+pub fixed int64:RQ_ZWP_PRIMARY_SELECTION_SOURCE_V1_DESTROY = 1i64;
+pub fixed int64:RQ_ZWP_PRIMARY_SELECTION_OFFER_V1_RECEIVE = 0i64;
+pub fixed int64:RQ_ZWP_PRIMARY_SELECTION_OFFER_V1_DESTROY = 1i64;
+pub fixed int64:RQ_ZWP_LINUX_DMABUF_V1_DESTROY = 0i64;
+pub fixed int64:RQ_ZWP_LINUX_DMABUF_V1_CREATE_PARAMS = 1i64;
+pub fixed int64:RQ_ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK = 2i64;
+pub fixed int64:RQ_ZWP_LINUX_DMABUF_V1_GET_SURFACE_FEEDBACK = 3i64;
+pub fixed int64:RQ_ZWP_LINUX_BUFFER_PARAMS_V1_DESTROY = 0i64;
+pub fixed int64:RQ_ZWP_LINUX_BUFFER_PARAMS_V1_ADD = 1i64;
+pub fixed int64:RQ_ZWP_LINUX_BUFFER_PARAMS_V1_CREATE = 2i64;
+pub fixed int64:RQ_ZWP_LINUX_BUFFER_PARAMS_V1_CREATE_IMMED = 3i64;
+pub fixed int64:RQ_ZWP_LINUX_DMABUF_FEEDBACK_V1_DESTROY = 0i64;
+
+// And those of events
+pub fixed int64:EV_WL_DISPLAY_ERROR = 0i64;
+pub fixed int64:EV_WL_DISPLAY_DELETE_ID = 1i64;
+pub fixed int64:EV_WL_REGISTRY_GLOBAL = 0i64;
+pub fixed int64:EV_WL_REGISTRY_GLOBAL_REMOVE = 1i64;
+pub fixed int64:EV_WL_CALLBACK_DONE = 0i64;
+pub fixed int64:EV_WL_SHM_FORMAT = 0i64;
+pub fixed int64:EV_WL_BUFFER_RELEASE = 0i64;
+pub fixed int64:EV_WL_SURFACE_ENTER = 0i64;
+pub fixed int64:EV_WL_SURFACE_LEAVE = 1i64;
+pub fixed int64:EV_WL_SURFACE_PREFERRED_BUFFER_SCALE = 2i64;
+pub fixed int64:EV_WL_SURFACE_PREFERRED_BUFFER_TRANSFORM = 3i64;
+pub fixed int64:EV_WL_SEAT_CAPABILITIES = 0i64;
+pub fixed int64:EV_WL_SEAT_NAME = 1i64;
+pub fixed int64:EV_WL_POINTER_ENTER = 0i64;
+pub fixed int64:EV_WL_POINTER_LEAVE = 1i64;
+pub fixed int64:EV_WL_POINTER_MOTION = 2i64;
+pub fixed int64:EV_WL_POINTER_BUTTON = 3i64;
+pub fixed int64:EV_WL_POINTER_AXIS = 4i64;
+pub fixed int64:EV_WL_POINTER_FRAME = 5i64;
+pub fixed int64:EV_WL_POINTER_AXIS_SOURCE = 6i64;
+pub fixed int64:EV_WL_POINTER_AXIS_STOP = 7i64;
+pub fixed int64:EV_WL_POINTER_AXIS_DISCRETE = 8i64;
+pub fixed int64:EV_WL_POINTER_AXIS_VALUE120 = 9i64;
+pub fixed int64:EV_WL_POINTER_AXIS_RELATIVE_DIRECTION = 10i64;
+pub fixed int64:EV_WL_KEYBOARD_KEYMAP = 0i64;
+pub fixed int64:EV_WL_KEYBOARD_ENTER = 1i64;
+pub fixed int64:EV_WL_KEYBOARD_LEAVE = 2i64;
+pub fixed int64:EV_WL_KEYBOARD_KEY = 3i64;
+pub fixed int64:EV_WL_KEYBOARD_MODIFIERS = 4i64;
+pub fixed int64:EV_WL_KEYBOARD_REPEAT_INFO = 5i64;
+pub fixed int64:EV_WL_TOUCH_DOWN = 0i64;
+pub fixed int64:EV_WL_TOUCH_UP = 1i64;
+pub fixed int64:EV_WL_TOUCH_MOTION = 2i64;
+pub fixed int64:EV_WL_TOUCH_FRAME = 3i64;
+pub fixed int64:EV_WL_TOUCH_CANCEL = 4i64;
+pub fixed int64:EV_WL_TOUCH_SHAPE = 5i64;
+pub fixed int64:EV_WL_TOUCH_ORIENTATION = 6i64;
+pub fixed int64:EV_WL_OUTPUT_GEOMETRY = 0i64;
+pub fixed int64:EV_WL_OUTPUT_MODE = 1i64;
+pub fixed int64:EV_WL_OUTPUT_DONE = 2i64;
+pub fixed int64:EV_WL_OUTPUT_SCALE = 3i64;
+pub fixed int64:EV_WL_OUTPUT_NAME = 4i64;
+pub fixed int64:EV_WL_OUTPUT_DESCRIPTION = 5i64;
+pub fixed int64:EV_WL_DATA_DEVICE_DATA_OFFER = 0i64;
+pub fixed int64:EV_WL_DATA_DEVICE_ENTER = 1i64;
+pub fixed int64:EV_WL_DATA_DEVICE_LEAVE = 2i64;
+pub fixed int64:EV_WL_DATA_DEVICE_MOTION = 3i64;
+pub fixed int64:EV_WL_DATA_DEVICE_DROP = 4i64;
+pub fixed int64:EV_WL_DATA_DEVICE_SELECTION = 5i64;
+pub fixed int64:EV_WL_DATA_SOURCE_TARGET = 0i64;
+pub fixed int64:EV_WL_DATA_SOURCE_SEND = 1i64;
+pub fixed int64:EV_WL_DATA_SOURCE_CANCELLED = 2i64;
+pub fixed int64:EV_WL_DATA_SOURCE_DND_DROP_PERFORMED = 3i64;
+pub fixed int64:EV_WL_DATA_SOURCE_DND_FINISHED = 4i64;
+pub fixed int64:EV_WL_DATA_SOURCE_ACTION = 5i64;
+pub fixed int64:EV_WL_DATA_OFFER_OFFER = 0i64;
+pub fixed int64:EV_WL_DATA_OFFER_SOURCE_ACTIONS = 1i64;
+pub fixed int64:EV_WL_DATA_OFFER_ACTION = 2i64;
+pub fixed int64:EV_XDG_WM_BASE_PING = 0i64;
+pub fixed int64:EV_XDG_SURFACE_CONFIGURE = 0i64;
+pub fixed int64:EV_XDG_TOPLEVEL_CONFIGURE = 0i64;
+pub fixed int64:EV_XDG_TOPLEVEL_CLOSE = 1i64;
+pub fixed int64:EV_XDG_TOPLEVEL_CONFIGURE_BOUNDS = 2i64;
+pub fixed int64:EV_XDG_TOPLEVEL_WM_CAPABILITIES = 3i64;
+pub fixed int64:EV_XDG_POPUP_CONFIGURE = 0i64;
+pub fixed int64:EV_XDG_POPUP_POPUP_DONE = 1i64;
+pub fixed int64:EV_XDG_POPUP_REPOSITIONED = 2i64;
+pub fixed int64:EV_WP_FRACTIONAL_SCALE_V1_PREFERRED_SCALE = 0i64;
+pub fixed int64:EV_ZXDG_TOPLEVEL_DECORATION_V1_CONFIGURE = 0i64;
+pub fixed int64:EV_XDG_ACTIVATION_TOKEN_V1_DONE = 0i64;
+pub fixed int64:EV_ZXDG_EXPORTED_V2_HANDLE = 0i64;
+pub fixed int64:EV_ZWP_TEXT_INPUT_V3_ENTER = 0i64;
+pub fixed int64:EV_ZWP_TEXT_INPUT_V3_LEAVE = 1i64;
+pub fixed int64:EV_ZWP_TEXT_INPUT_V3_PREEDIT_STRING = 2i64;
+pub fixed int64:EV_ZWP_TEXT_INPUT_V3_COMMIT_STRING = 3i64;
+pub fixed int64:EV_ZWP_TEXT_INPUT_V3_DELETE_SURROUNDING_TEXT = 4i64;
+pub fixed int64:EV_ZWP_TEXT_INPUT_V3_DONE = 5i64;
+pub fixed int64:EV_ZWP_PRIMARY_SELECTION_DEVICE_V1_DATA_OFFER = 0i64;
+pub fixed int64:EV_ZWP_PRIMARY_SELECTION_DEVICE_V1_SELECTION = 1i64;
+pub fixed int64:EV_ZWP_PRIMARY_SELECTION_SOURCE_V1_SEND = 0i64;
+pub fixed int64:EV_ZWP_PRIMARY_SELECTION_SOURCE_V1_CANCELLED = 1i64;
+pub fixed int64:EV_ZWP_PRIMARY_SELECTION_OFFER_V1_OFFER = 0i64;
+pub fixed int64:EV_ZWP_LINUX_DMABUF_V1_FORMAT = 0i64;
+pub fixed int64:EV_ZWP_LINUX_DMABUF_V1_MODIFIER = 1i64;
+pub fixed int64:EV_ZWP_LINUX_BUFFER_PARAMS_V1_CREATED = 0i64;
+pub fixed int64:EV_ZWP_LINUX_BUFFER_PARAMS_V1_FAILED = 1i64;
+pub fixed int64:EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_DONE = 0i64;
+pub fixed int64:EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_FORMAT_TABLE = 1i64;
+pub fixed int64:EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_MAIN_DEVICE = 2i64;
+pub fixed int64:EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_DONE = 3i64;
+pub fixed int64:EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_TARGET_DEVICE = 4i64;
+pub fixed int64:EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FORMATS = 5i64;
+pub fixed int64:EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FLAGS = 6i64;
+
+// What an event brings: i and u are numbers, f a number with 8 fractional bits, s a text, o and n objects, a an array, h a file. Those of a kind begin where EVENT_ROWS says, and each ends with a space
+pub func:event_letters = string() pure never fails { pass "ous u usu u u u  o o i u u s uoff uo uff uuuu uuf  u uu ui ui uu uhu uoa uo uuuu uuuuu ii uuoiff uui uiff   iff if iiiiissi uiii  i s s n uoffo  uff  o s sh    u s u u u u iia  ii a iiii  u u u s s o o sii s uu u n o sh  s u uuu n   hu a  a a u "; };
+pub fixed int64[45]:EVENT_ROWS = [0i64, 2i64, 4i64, 5i64, 5i64, 6i64, 6i64, 7i64, 11i64, 11i64, 13i64, 24i64, 30i64, 37i64, 43i64, 43i64, 49i64, 55i64, 58i64, 59i64, 60i64, 64i64, 64i64, 67i64, 67i64, 67i64, 67i64, 68i64, 68i64, 68i64, 68i64, 69i64, 69i64, 70i64, 70i64, 71i64, 71i64, 77i64, 77i64, 79i64, 81i64, 82i64, 84i64, 86i64, 93i64];

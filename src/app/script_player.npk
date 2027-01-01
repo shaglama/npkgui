@@ -8,6 +8,7 @@ mod:script_player;
 //     down 1 / up 1           a button
 //     click 20 30             or: click "Save", what is named so and can be used
 //     wheel 0 -120            how far what is there should move
+//     finger 1 20 30          a finger on the screen, or where it is now; "lift 1" takes it away
 //     key Ctrl+S
 //     type Hello              the rest of the line
 //     wait 250                milliseconds
@@ -65,6 +66,7 @@ pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
     int64:wide = 800i64;
     int64:high = 600i64;
     ui.now = 1000000000i64;
+    ui.states = WINDOW_ACTIVE | WINDOW_OWN_FRAME | WINDOW_MAY_MINIMIZE | WINDOW_MAY_MAXIMIZE;
     Played:so_far = Played{ lines: 0i64, wrong: 0i64, views: 0i64, frames: 0i64 };
     int64:from = 0i64;
     bool:dirty = true;
@@ -91,6 +93,12 @@ pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
             if (dirty) { so_far.views = so_far.views + (raw describe(p, @ui)); dirty = false; }
             if (raw begins(l, "move ")) { UiEvent:e = raw ui_event(UiEventKind.PointerMove); e.x = (raw number_in(l, 1i64)) << 6i64; e.y = (raw number_in(l, 2i64)) << 6i64; e.time_ns = ui.now; drop put_event(@q, e, string_bytes("")); }
             else if (raw begins(l, "down")) { drop put_event(@q, raw button_event(@ui, UiEventKind.ButtonDown, raw higher_of(raw number_in(l, 1i64), 1i64)), string_bytes("")); }
+            else if (raw begins(l, "finger ")) {
+                UiEvent:e = raw ui_event(is (ui.finger.way == FingerWay.None) : UiEventKind.FingerDown : UiEventKind.FingerMove);
+                e.button = raw number_in(l, 1i64); e.x = (raw number_in(l, 2i64)) << 6i64; e.y = (raw number_in(l, 3i64)) << 6i64; e.time_ns = ui.now;
+                drop put_event(@q, e, string_bytes(""));
+            }
+            else if (raw begins(l, "lift ")) { UiEvent:e = raw ui_event(UiEventKind.FingerUp); e.button = raw number_in(l, 1i64); e.x = ui.finger.last_x; e.y = ui.finger.last_y; e.time_ns = ui.now; drop put_event(@q, e, string_bytes("")); }
             else if (raw begins(l, "up")) { drop put_event(@q, raw button_event(@ui, UiEventKind.ButtonUp, raw higher_of(raw number_in(l, 1i64), 1i64)), string_bytes("")); }
             else if (raw begins(l, "click ")) {
                 int64:x = (raw number_in(l, 1i64)) << 6i64;
@@ -138,6 +146,7 @@ pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
                 while (ui.now < goal) decreases (goal - ui.now) {
                     int64:step = is ((ui.wake_at >= 0i64) && (ui.wake_at <= ui.now)) : 16000000i64 : (is (ui.wake_at > ui.now) : ui.wake_at - ui.now : goal - ui.now);
                     ui.now = raw lower_of(ui.now + step, goal);
+                    so_far.views = so_far.views + (raw finger_rests(p, @ui, ui.now));
                     so_far.views = so_far.views + (raw describe(p, @ui));
                 }
             }

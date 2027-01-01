@@ -54,6 +54,8 @@ pub func:divider = NIL(Ui->:ui) never fails {
 
 // --- Text
 pub func:label = NIL(Ui->:ui, string:text) never fails { discard(raw put_text(ui, string_bytes(text), raw text_look(ui))); pass NIL; };
+// One that stays in one line, and is never narrower than that
+pub func:line_label = NIL(Ui->:ui, string:text) never fails { TextLook:l = raw text_look(ui); l.wrap = TextWrap.None; l.look.box.shrink = 0i64; discard(raw put_text(ui, string_bytes(text), l)); pass NIL; };
 pub func:hint = NIL(Ui->:ui, string:text) never fails { TextLook:l = raw text_look(ui); l.color = ui.theme.soft; l.size = ui.theme.small_size; discard(raw put_text(ui, string_bytes(text), l)); pass NIL; };
 pub func:heading = NIL(Ui->:ui, string:text, int64:level) never fails {
     TextLook:l = raw text_look(ui);

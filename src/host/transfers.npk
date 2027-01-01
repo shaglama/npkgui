@@ -1,0 +1,125 @@
+mod:transfers;
+
+// Texts that come and go through pipes: the clipboard, and what is dragged from one program to another. The other program may be slow, may have died, or may never stop: nobody waits for it, it has a second and a half for each step, and more than 64
+// MiB are refused.
+use "../system/os_files.npk".{add_all, close_it, answer_of, same_text};
+use "../text/utf8.npk".{Char, char_at, put_char};
+
+fixed int64:SYS_READ = 0i64;
+fixed int64:SYS_WRITE = 1i64;
+fixed int64:SYS_PIPE2 = 293i64;
+fixed int64:SYS_FCNTL = 72i64;
+fixed int64:SET_FLAGS = 4i64;
+fixed int64:CLOSED_AND_QUICK = 526336i64;       // O_CLOEXEC | O_NONBLOCK
+pub fixed int64:MOST_MOVED = 67108864i64;
+pub fixed int64:PATIENCE = 1500000000i64;
+pub struct:Transfer = { int64:file; bool:comes; List<uint8>:bytes; int64:at; int64:until; int64:what; int64:window; };       // `what` is for its owner; file -1 when this place is free
+#[derive(Copy)]
+pub struct:PipeEnds = { int64:reads; int64:writes; };
+pub func:new_pipe = PipeEnds() never fails {
+    int32[2]:f = [-1i32, -1i32];
+    Result<int64>:r = sys(SYS_PIPE2, f[0i64...2i64].ptr, 524288i64);
+    if (r.is_error) { pass PipeEnds{ reads: -1i64, writes: -1i64 }; }
+    discard(raw answer_of(sys(SYS_FCNTL, f[0i64] => int64, SET_FLAGS, 2048i64)));
+    pass PipeEnds{ reads: f[0i64] => int64, writes: f[1i64] => int64 };
+};
+pub func:add_transfer = NIL(List<Transfer>->:l, move Transfer:t) never fails {
+    if (t.file >= 0i64) { discard(raw answer_of(sys(SYS_FCNTL, t.file, SET_FLAGS, 2048i64))); }
+    int64:i = 0i64;
+    int64:count = (<-l).count;
+    while (i < count) decreases (count - i) { if ((<-l)[i].file < 0i64) { (<-l)[i] = move(t); pass NIL; } i = i + 1i64; }
+    drop list_push(l, move(t));
+    pass NIL;
+};
+#[derive(Copy)]
+pub enum:TransferStep = { Waits; Done; Failed; };
+// Moves what can be moved just now
+pub func:step_transfer = TransferStep(Transfer->:t, int64:now) never fails {
+    int64:turns = 64i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        if (t.comes) {
+            buffer:b = buffer_new(1024i64);
+            Result<int64>:r = sys(SYS_READ, t.file, b[0i64...1024i64].ptr, 1024i64);
+            if (r.is_error) { if (r.err == WouldBlock) { break; } if (r.err == Interrupted) { continue; } pass TransferStep.Failed; }
+            if (r.value == 0i64) { pass TransferStep.Done; }
+            if (t.bytes.count + r.value > MOST_MOVED) { pass TransferStep.Failed; }
+            drop add_all(@t.bytes, b[0i64...r.value]);
+            t.until = now + PATIENCE;
+        }
+        else {
+            if (t.at >= t.bytes.count) { pass TransferStep.Done; }
+            int64:to = is (t.bytes.count - t.at > 65536i64) : t.at + 65536i64 : t.bytes.count;
+            Result<int64>:r = sys(SYS_WRITE, t.file, t.bytes[t.at...to].ptr, to - t.at);
+            if (r.is_error) { if (r.err == WouldBlock) { break; } if (r.err == Interrupted) { continue; } pass TransferStep.Failed; }
+            t.at = t.at + r.value;
+            t.until = now + PATIENCE;
+        }
+    }
+    pass is (now >= t.until) : TransferStep.Failed : TransferStep.Waits;
+};
+pub func:end_transfer = NIL(Transfer->:t) never fails { drop close_it(t.file); t.file = -1i64; List<uint8>:none = raw list_init::<uint8>(1i64); t.bytes = move(none); pass NIL; };
+
+// --- What the texts are
+pub fixed int64:AS_UTF8 = 1i64;                 // text/plain;charset=utf-8, or UTF8_STRING
+pub fixed int64:AS_TEXT = 2i64;                 // text/plain
+pub fixed int64:AS_LATIN = 4i64;                // STRING of an X server
+pub fixed int64:AS_FILES = 8i64;                // text/uri-list
+pub func:mime_kind = int64(fixed uint8[]:t) never fails {
+    if ((raw same_text(t, string_bytes("text/plain;charset=utf-8"))) || (raw same_text(t, string_bytes("text/plain;charset=UTF-8"))) || (raw same_text(t, string_bytes("UTF8_STRING")))) { pass AS_UTF8; }
+    if ((raw same_text(t, string_bytes("text/plain"))) || (raw same_text(t, string_bytes("TEXT")))) { pass AS_TEXT; }
+    if (raw same_text(t, string_bytes("STRING"))) { pass AS_LATIN; }
+    if (raw same_text(t, string_bytes("text/uri-list"))) { pass AS_FILES; }
+    pass 0i64;
+};
+func:hex_of = int64(uint8:c) pure never fails {
+    if ((c >= 48u8) && (c <= 57u8)) { pass (c => int64) - 48i64; }
+    if ((c >= 65u8) && (c <= 70u8)) { pass (c => int64) - 55i64; }
+    if ((c >= 97u8) && (c <= 102u8)) { pass (c => int64) - 87i64; }
+    pass -1i64;
+};
+// A list of addresses as one path in each line; what isn't a file of this machine stays an address
+pub func:paths_of = List<uint8>(fixed uint8[]:t) never fails {
+    List<uint8>:o = raw list_init::<uint8>(t.len + 1i64);
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) {
+        int64:to = i;
+        while (to < t.len) decreases (t.len - to) { if ((t[to] == 10u8) || (t[to] == 13u8)) { break; } to = to + 1i64; }
+        if ((to > i) && (t[i] != 35u8)) {
+            if (o.count > 0i64) { drop list_push(@o, 10u8); }
+            bool:file = (raw starts_with(t[i...to], string_bytes("file:///"))) || (raw starts_with(t[i...to], string_bytes("file://localhost/")));
+            int64:k = is (file) : (is (t[i + 7i64] == 47u8) : i + 7i64 : i + 16i64) : i;
+            while (k < to) decreases (to - k) {
+                if (file && (t[k] == 37u8) && (k + 2i64 < to)) {
+                    int64:h = ((raw hex_of(t[k + 1i64])) << 4i64) | (raw hex_of(t[k + 2i64]));
+                    // A name with a line's end in it would be two
+                    if ((h > 0i64) && (h != 10i64)) { drop list_push(@o, h =>! uint8); k = k + 3i64; continue; }
+                }
+                drop list_push(@o, t[k]);
+                k = k + 1i64;
+            }
+        }
+        i = to + 1i64;
+    }
+    pass move(o);
+};
+func:starts_with = bool(fixed uint8[]:t, fixed uint8[]:s) never fails {
+    if (t.len < s.len) { pass false; }
+    pass (raw same_text(t[0i64...s.len], s));
+};
+// Text from somewhere else as one may use it: each line ends with one sign, there is no 0, and every character is one
+pub func:clean_text = List<uint8>(fixed uint8[]:t, bool:latin) never fails {
+    List<uint8>:o = raw list_init::<uint8>(t.len + 1i64);
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) {
+        uint8:c = t[i];
+        if (c == 13u8) { drop list_push(@o, 10u8); i = i + 1i64; if (i < t.len) { if (t[i] == 10u8) { i = i + 1i64; } } continue; }
+        if (c == 0u8) { i = i + 1i64; continue; }
+        if (c < 128u8) { drop list_push(@o, c); i = i + 1i64; continue; }
+        if (latin) { drop put_char(@o, c => uint32); i = i + 1i64; continue; }
+        Char:h = raw char_at(t, i);
+        drop put_char(@o, h.c);
+        i = i + h.size;
+    }
+    pass move(o);
+};

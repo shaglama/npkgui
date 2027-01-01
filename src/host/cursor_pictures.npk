@@ -1,0 +1,129 @@
+mod:cursor_pictures;
+
+// Pointers for a compositor that draws none for its windows. Each is a shape in black with a white edge, described by its corners in tenths of a pixel.
+use "../system/os_files.npk".{answer_of, close_it};
+use "../ui/events.npk".{Pointer};
+
+pub fixed int64:CURSORS = 10i64;
+pub fixed int64:CURSOR_SIDE = 24i64;
+#[derive(Copy)]
+pub struct:CursorSheet = { int64:file; int64:bytes; };              // one below the other, in the format of ARGB8888
+#[derive(Copy)]
+pub struct:CursorPlace = { int64:picture; int64:x; int64:y; };      // and the spot with which it points
+
+fixed int64[178]:CORNERS = [
+    // 0: an arrow
+    40i64, 20i64, 40i64, 180i64, 80i64, 145i64, 105i64, 205i64, 130i64, 195i64, 105i64, 135i64, 160i64, 135i64,
+    // 14: a hand
+    90i64, 30i64, 100i64, 20i64, 115i64, 20i64, 125i64, 30i64, 125i64, 90i64, 130i64, 85i64, 145i64, 85i64, 155i64, 95i64, 160i64, 92i64, 173i64, 92i64, 182i64, 103i64, 188i64, 102i64, 200i64, 108i64, 205i64, 120i64, 205i64, 155i64, 185i64, 190i64, 185i64, 215i64, 100i64, 215i64, 100i64, 200i64, 50i64, 145i64,
+    45i64, 130i64, 55i64, 120i64, 70i64, 122i64, 90i64, 140i64,
+    // 62: a beam for text
+    80i64, 30i64, 110i64, 30i64, 120i64, 40i64, 130i64, 30i64, 160i64, 30i64, 160i64, 50i64, 132i64, 50i64, 128i64, 55i64, 128i64, 185i64, 132i64, 190i64, 160i64, 190i64, 160i64, 210i64, 130i64, 210i64, 120i64, 200i64, 110i64, 210i64, 80i64, 210i64, 80i64, 190i64, 108i64, 190i64, 112i64, 185i64, 112i64, 55i64,
+    108i64, 50i64, 80i64, 50i64,
+    // 106: an hourglass
+    60i64, 30i64, 180i64, 30i64, 180i64, 50i64, 130i64, 120i64, 180i64, 190i64, 180i64, 210i64, 60i64, 210i64, 60i64, 190i64, 110i64, 120i64, 60i64, 50i64,
+    // 126: a cross
+    112i64, 30i64, 128i64, 30i64, 128i64, 112i64, 210i64, 112i64, 210i64, 128i64, 128i64, 128i64, 128i64, 210i64, 112i64, 210i64, 112i64, 128i64, 30i64, 128i64, 30i64, 112i64, 112i64, 112i64,
+    // 150: two arrows, to both sides
+    20i64, 120i64, 70i64, 70i64, 70i64, 108i64, 170i64, 108i64, 170i64, 70i64, 220i64, 120i64, 170i64, 170i64, 170i64, 132i64, 70i64, 132i64, 70i64, 170i64,
+    // 170: nothing more
+    0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+fixed int64[7]:STARTS = [0i64, 14i64, 62i64, 106i64, 126i64, 150i64, 170i64];
+// Whether a point is inside the corners, by how many edges are to its left
+func:inside_of = bool(int64:shape, int64:x, int64:y) pure never fails {
+    int64:a = STARTS[shape];
+    int64:b = STARTS[shape + 1i64];
+    bool:in_it = false;
+    int64:i = a;
+    int64:j = b - 2i64;
+    while (i < b) decreases (b - i) {
+        int64:x0 = CORNERS[i];
+        int64:y0 = CORNERS[i + 1i64];
+        int64:x1 = CORNERS[j];
+        int64:y1 = CORNERS[j + 1i64];
+        if ((y0 > y) != (y1 > y)) {
+            // x < x0 + (x1 - x0)·(y - y0) / (y1 - y0)
+            int64:l = (x - x0) * (y1 - y0);
+            int64:r = (x1 - x0) * (y - y0);
+            if (is (y1 > y0) : l < r : l > r) { in_it = !in_it; }
+        }
+        j = i;
+        i = i + 2i64;
+    }
+    pass in_it;
+};
+func:in_cursor = bool(int64:n, int64:x, int64:y) pure never fails {
+    int64:u = x - 120i64;
+    int64:v = y - 120i64;
+    // Turned by an eighth: 181/256 is half the root of 2
+    int64:p = 120i64 + (((u + v) * 181i64) / 256i64);
+    int64:q = 120i64 + (((v - u) * 181i64) / 256i64);
+    pick (n) {
+        (5i64) { pass (raw inside_of(5i64, x, y)); },
+        (6i64) { pass (raw inside_of(5i64, y, x)); },
+        (7i64) { pass (raw inside_of(5i64, p, q)); },
+        (8i64) { pass (raw inside_of(5i64, q, p)); },
+        (9i64) { int64:d = (u * u) + (v * v); int64:s = u - v; pass ((d >= 5000i64) && (d <= 8600i64)) || ((s > -22i64) && (s < 22i64) && (d < 7000i64)); },
+        (*) { pass (raw inside_of(n, x, y)); }
+    }
+};
+pub func:cursor_of = CursorPlace(Pointer:p) pure never fails {
+    pick (p) {
+        (Pointer.Hand) { pass CursorPlace{ picture: 1i64, x: 10i64, y: 2i64 }; }, (Pointer.Grab) { pass CursorPlace{ picture: 1i64, x: 12i64, y: 12i64 }; }, (Pointer.Grabbing) { pass CursorPlace{ picture: 1i64, x: 12i64, y: 12i64 }; },
+        (Pointer.Text) { pass CursorPlace{ picture: 2i64, x: 12i64, y: 12i64 }; }, (Pointer.Wait) { pass CursorPlace{ picture: 3i64, x: 12i64, y: 12i64 }; }, (Pointer.Cross) { pass CursorPlace{ picture: 4i64, x: 12i64, y: 12i64 }; }, (Pointer.Move) { pass CursorPlace{ picture: 1i64, x: 12i64, y: 12i64 }; },
+        (Pointer.ResizeX) { pass CursorPlace{ picture: 5i64, x: 12i64, y: 12i64 }; }, (Pointer.ResizeY) { pass CursorPlace{ picture: 6i64, x: 12i64, y: 12i64 }; }, (Pointer.ResizeDown) { pass CursorPlace{ picture: 7i64, x: 12i64, y: 12i64 }; }, (Pointer.ResizeUp) { pass CursorPlace{ picture: 8i64, x: 12i64, y: 12i64 }; },
+        (Pointer.NotAllowed) { pass CursorPlace{ picture: 9i64, x: 12i64, y: 12i64 }; },
+        (*) { pass CursorPlace{ picture: 0i64, x: 4i64, y: 2i64 }; }
+    }
+};
+// All of them, `scale` times as large
+pub func:cursor_sheet = CursorSheet(int64:scale) never fails {
+    int64:side = CURSOR_SIDE * scale;
+    int64:all = CURSORS * side * side;
+    buffer:b = buffer_new(all * 4i64);
+    buffer:cover = buffer_new(side * side);
+    int64:n = 0i64;
+    while (n < CURSORS) decreases (CURSORS - n) {
+        int64:i = 0i64;
+        while (i < side * side) decreases ((side * side) - i) {
+            int64:in_it = 0i64;
+            int64:k = 0i64;
+            while (k < 16i64) decreases (16i64 - k) { if (raw in_cursor(n, ((((i % side) * 8i64) + ((k & 3i64) * 2i64) + 1i64) * 10i64) / (8i64 * scale), ((((i / side) * 8i64) + ((k >> 2i64) * 2i64) + 1i64) * 10i64) / (8i64 * scale))) { in_it = in_it + 1i64; } k = k + 1i64; }
+            cover[i] = (is (in_it == 16i64) : 255i64 : in_it * 16i64) =>! uint8;
+            i = i + 1i64;
+        }
+        i = 0i64;
+        while (i < side * side) decreases ((side * side) - i) {
+            // White reaches one pixel further
+            int64:x = i % side;
+            int64:y = i / side;
+            int64:most = 0i64;
+            int64:dy = 0i64 - scale;
+            while (dy <= scale) decreases (scale + 1i64 - dy) {
+                int64:dx = 0i64 - scale;
+                while (dx <= scale) decreases (scale + 1i64 - dx) {
+                    if ((x + dx >= 0i64) && (x + dx < side) && (y + dy >= 0i64) && (y + dy < side) && ((dx * dx) + (dy * dy) <= (scale * scale) + 1i64)) { int64:c = cover[((y + dy) * side) + x + dx] => int64; if (c > most) { most = c; } }
+                    dx = dx + 1i64;
+                }
+                dy = dy + 1i64;
+            }
+            uint8:white = (most - (cover[i] => int64)) =>! uint8;
+            int64:o = ((n * side * side) + i) * 4i64;
+            b[o] = white;
+            b[o + 1i64] = white;
+            b[o + 2i64] = white;
+            b[o + 3i64] = most =>! uint8;
+            i = i + 1i64;
+        }
+        n = n + 1i64;
+    }
+    string:name = "pointers";
+    int64:file = raw answer_of(sys(319i64, (string_bytes(name).ptr) =>! uint8->, 1i64));
+    int64:at = 0i64;
+    while ((file >= 0i64) && (at < all * 4i64)) decreases ((all * 4i64) - at) {
+        int64:w = raw answer_of(sys(1i64, file, b[at...all * 4i64].ptr, (all * 4i64) - at));
+        if (w <= 0i64) { drop close_it(file); file = -1i64; break; }
+        at = at + w;
+    }
+    pass CursorSheet{ file: file, bytes: all * 4i64 };
+};

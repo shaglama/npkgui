@@ -3,6 +3,7 @@ mod:program;
 // A program for a window, whatever shows it.
 use "../ui/ui.npk".*;
 use "../ui/events.npk".*;
+use "../ui/touch.npk".*;
 
 pub trait:Program = {
     // Says what the window shows just now, and does what somebody has asked for. It is called whenever something has happened, and once more after something was used
@@ -20,14 +21,31 @@ pub func:describe<P: Program> = int64(P->:p, Ui->:ui) never fails {
     }
     pass n;
 };
+// Takes an event, and says how often the window was described for it. Fingers become what a pointer would have done
+pub func:take_one<P: Program> = int64(P->:p, Ui->:ui, UiEvents->:q, UiEvent:e) never fails {
+    if (e.time_ns > ui.now) { ui.now = e.time_ns; }
+    if ((e.kind != UiEventKind.FingerDown) && (e.kind != UiEventKind.FingerMove) && (e.kind != UiEventKind.FingerUp) && (e.kind != UiEventKind.FingersGone)) { pass is (raw feed(ui, q, e)) : raw describe(p, ui) : 0i64; }
+    UiEvents:made = raw ui_events();
+    drop from_finger(ui, e, @made);
+    pass (raw take_made(p, ui, @made));
+};
+func:take_made<P: Program> = int64(P->:p, Ui->:ui, UiEvents->:made) never fails {
+    int64:n = 0i64;
+    while (raw has_events(made)) decreases ((<-made).list.count - (<-made).next) { UiEvent:e = raw take_event(made); if (raw feed(ui, made, e)) { n = n + (raw describe(p, ui)); } }
+    pass n;
+};
+// A finger that only rests somewhere means something, too, after a while: when to look again, or -1, and what it has come to
+pub func:finger_until = int64(Ui->:ui) never fails { pass is (ui.finger.way == FingerWay.Waits) : ui.finger.began + LONG_PRESS : -1i64; };
+pub func:finger_rests<P: Program> = int64(P->:p, Ui->:ui, int64:now) never fails {
+    if ((ui.finger.way != FingerWay.Waits) || (now < ui.finger.began + LONG_PRESS)) { pass 0i64; }
+    if (now > ui.now) { ui.now = now; }
+    UiEvents:made = raw ui_events();
+    drop from_resting(ui, @made);
+    pass (raw take_made(p, ui, @made));
+};
 // Takes the events of a queue, each with its own view: what comes later may be meant for what the one before has opened
 pub func:take_events<P: Program> = NIL(P->:p, Ui->:ui, UiEvents->:q) never fails {
     int64:most = (<-q).list.count;
-    while ((most > 0i64) && (raw has_events(q))) decreases most {
-        most = most - 1i64;
-        UiEvent:e = raw take_event(q);
-        if (e.time_ns > ui.now) { ui.now = e.time_ns; }
-        if (raw feed(ui, q, e)) { discard(raw describe(p, ui)); }
-    }
+    while ((most > 0i64) && (raw has_events(q))) decreases most { most = most - 1i64; UiEvent:e = raw take_event(q); discard(raw take_one(p, ui, q, e)); }
     pass NIL;
 };

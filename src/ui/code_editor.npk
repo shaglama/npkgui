@@ -1389,11 +1389,19 @@ pub func:code_editor<S: CodeSource> = EditorUsed(Ui->:ui, string:name, CodeView-
         if (at > scroll_y) { drop quad(ui, n, scroll_x, at, scroll_x + room_w - mini_w, at + 64i64, th.line, 0i64); }
     }
     if (mini) { drop draw_mini(ui, v, b, n, scroll_x + room_w - mini_w, scroll_y, room_h, scroll_y, total); }
-    if (used.focused && !b.read_only) { ui.typing = true; }
+    if (used.focused && !b.read_only) { drop typing_there(ui, b); }
     if (used.focused && ui.active) { ui.caret_since = raw kept(ui, key, 0i64); }
     if ((raw is_hovered(ui, key)) && (sx >= gutter) && (sx < room_w - mini_w) && (ui.now >= ui.hover_since + 450000000i64) && (v.seen.count > 0i64)) { TextPlace:q = raw byte_under(ui, v, b, px - gutter, py); used.hovered = q.at; }
     else if (raw is_hovered(ui, key)) { drop wake_by(ui, ui.hover_since + 450000000i64); }
     pass used;
+};
+func:typing_there = NIL(Ui->:ui, CodeBuffer->:b) never fails {
+    Selection:s = raw main_selection(b);
+    int64:from = raw higher(0i64, s.at - MOST_AROUND);
+    List<uint8>:t = raw list_init::<uint8>(2048i64);
+    drop rope_copy(@b.rope, from, s.at + MOST_AROUND, @t);
+    drop typing_in(ui, t[0i64...t.count], s.at - from, s.anchor - from, false, true);
+    pass NIL;
 };
 func:is_chosen = bool(CodeBuffer->:b, int64:at) never fails { int64:i = 0i64; while (i < b.selections.count) decreases (b.selections.count - i) { Selection:s = b.selections[i]; if ((at >= raw lower(s.at, s.anchor)) && (at < raw higher(s.at, s.anchor))) { pass true; } i = i + 1i64; } pass false; };
 // The first selection that doesn't end before a byte

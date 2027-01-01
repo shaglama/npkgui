@@ -11,9 +11,12 @@ pub enum:UiEventKind = {
     Text;                                       // what an input method has made
     Preedit;                                    // what it is still working on, in the text; `from` and `to` are the caret in it, or both -1
     DeleteAround;                               // it wants `from` bytes before the caret and `to` bytes behind it gone
+    WheelEnd;                                   // the fingers have left the touchpad: what moved goes on for a while
+    FingerDown; FingerMove; FingerUp; FingersGone;                  // on the screen; `button` is the number of the finger. The last: they meant something else
     FocusIn; FocusOut;
     Paste;                                      // the clipboard, as the text
-    DragOver; DragLeft; Dropped;                // files or text from somewhere else; the last with its text
+    DragOver; DragLeft; Dropped;                // files or text from somewhere else, and `from` is 1 for files; the last with its text, or one path in each line
+    CloseAsked;                                 // somebody wants the window gone. It goes, but for a program that says stay_open in this view
     ThemeChanged;
     Wake;                                       // nothing but time has passed, or something outside is different
 };
@@ -63,6 +66,12 @@ pub func:take_event = UiEvent(UiEvents->:q) never fails {
     q.next = q.next + 1i64;
     pass e;
 };
+
+// What the first finger on the screen is about
+#[derive(Copy)]
+pub enum:FingerWay = { None; Waits; Scrolls; Drags; Done; };                    // Waits: it may still become anything. Done: what it did is over, and it is only still there
+#[derive(Copy)]
+pub struct:Finger = { FingerWay:way; int64:id; int64:x; int64:y; int64:last_x; int64:last_y; int64:began; };
 
 // --- Keys, by their keysyms
 pub fixed int64:KEY_BACKSPACE = 65288i64;
@@ -174,6 +183,23 @@ pub func:is_chord = bool(UiEvent->:e, KeyChord:c) never fails {
 };
 #[derive(Copy)]
 pub enum:Pointer = { Arrow; Hand; Text; Wait; Cross; Move; NotAllowed; Grab; Grabbing; ResizeX; ResizeY; ResizeDown; ResizeUp; Hidden; };        // ResizeDown: from upper left to lower right
+
+// What the program would like the window system to do. The bytes of a wish are beside it
+#[derive(Copy)]
+pub enum:WishKind = { Copy; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; Raise; Token; };            // Raise: to the front, with a token from who has asked for it. Token: one that somebody else may use
+#[derive(Copy)]
+pub struct:UiWish = { WishKind:kind; int64:from; int64:to; int64:n; };       // the bytes are `wish_bytes`
+
+// How a window is just now
+pub fixed int64:WINDOW_ACTIVE = 1i64;
+pub fixed int64:WINDOW_MAXIMIZED = 2i64;
+pub fixed int64:WINDOW_FULL = 4i64;
+pub fixed int64:WINDOW_TILED = 8i64;
+pub fixed int64:WINDOW_ASLEEP = 16i64;          // nobody can see it
+pub fixed int64:WINDOW_OWN_FRAME = 32i64;       // the desktop draws no title bar
+pub fixed int64:WINDOW_SHADOWED = 256i64;      // and there is room for a shadow round it
+pub fixed int64:WINDOW_MAY_MINIMIZE = 64i64;
+pub fixed int64:WINDOW_MAY_MAXIMIZE = 128i64;
 
 // What a screen reader is told that something is, by the names of the ARIA specification
 #[derive(Copy)]

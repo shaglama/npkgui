@@ -1,0 +1,73 @@
+mod:touch;
+
+// A finger on the screen as a pointer: a short touch is a click, a long one asks for the menu, and one that moves scrolls what is under it, or drags what can be dragged. Only the first finger counts.
+use "./events.npk".*;
+use "./ui.npk".*;
+
+pub fixed int64:LONG_PRESS = 500000000i64;
+fixed int64:STILL = 576i64;                     // nobody holds a finger quieter than this: nine pixels
+func:as_pointer = UiEvent(UiEventKind:kind, int64:x, int64:y, int64:button, int64:time) pure never fails { UiEvent:e = raw ui_event(kind); e.x = x; e.y = y; e.button = button; e.time_ns = time; pass e; };
+func:put = NIL(UiEvents->:q, UiEventKind:kind, int64:x, int64:y, int64:button, int64:time) never fails { List<uint8>:none = raw list_init::<uint8>(1i64); drop put_event(q, raw as_pointer(kind, x, y, button, time), none[0i64...0i64]); pass NIL; };
+// Something that is there to be pulled. Text is, too, with a pointer, but a finger on it scrolls
+func:can_be_dragged = bool(Ui->:ui) never fails {
+    int64:i = 0i64;
+    while (i < ui.under.count) decreases (ui.under.count - i) {
+        int64:n = raw node_of_key(ui, ui.under[i]);
+        if (n >= 0i64) { int64:f = ui.nodes[n].flags; if (((f & DRAGS) != 0i64) && ((f & (TAKES_TEXT | SCROLLS)) == 0i64)) { pass true; } if ((f & SCROLLS) != 0i64) { pass false; } }
+        i = i + 1i64;
+    }
+    pass false;
+};
+pub func:from_finger = NIL(Ui->:ui, UiEvent:e, UiEvents->:made) never fails {
+    Finger:f = ui.finger;
+    if (e.kind == UiEventKind.FingerDown) {
+        if (f.way != FingerWay.None) { pass NIL; }
+        ui.finger = Finger{ way: FingerWay.Waits, id: e.button, x: e.x, y: e.y, last_x: e.x, last_y: e.y, began: e.time_ns };
+        drop put(made, UiEventKind.PointerMove, e.x, e.y, 0i64, e.time_ns);
+        pass NIL;
+    }
+    if (e.kind == UiEventKind.FingersGone) {
+        // Without a click: nothing is under a pointer that has left
+        if (f.way != FingerWay.None) { drop put(made, UiEventKind.PointerLeave, f.last_x, f.last_y, 0i64, e.time_ns); if (f.way == FingerWay.Drags) { ui.pressed = 0i64; ui.drag = 0i64; } }
+        ui.finger.way = FingerWay.None;
+        pass NIL;
+    }
+    if ((f.way == FingerWay.None) || (e.button != f.id)) { pass NIL; }
+    if (e.kind == UiEventKind.FingerMove) {
+        int64:dx = e.x - f.x;
+        int64:dy = e.y - f.y;
+        if (f.way == FingerWay.Waits) {
+            if ((dx * dx) + (dy * dy) <= STILL * STILL) { pass NIL; }
+            if (raw can_be_dragged(ui)) { f.way = FingerWay.Drags; drop put(made, UiEventKind.ButtonDown, f.x, f.y, BUTTON_LEFT, e.time_ns); }
+            else { f.way = FingerWay.Scrolls; }
+        }
+        if (f.way == FingerWay.Drags) { drop put(made, UiEventKind.PointerMove, e.x, e.y, 0i64, e.time_ns); }
+        else if (f.way == FingerWay.Scrolls) {
+            // What it scrolls is what was under it at first
+            UiEvent:w = raw as_pointer(UiEventKind.Wheel, f.x, f.y, 0i64, e.time_ns);
+            w.dx = e.x - f.last_x;
+            w.dy = e.y - f.last_y;
+            w.fine = true;
+            List<uint8>:none = raw list_init::<uint8>(1i64);
+            drop put_event(made, w, none[0i64...0i64]);
+        }
+        f.last_x = e.x;
+        f.last_y = e.y;
+        ui.finger = f;
+        pass NIL;
+    }
+    if (f.way == FingerWay.Waits) { drop put(made, UiEventKind.ButtonDown, f.x, f.y, BUTTON_LEFT, e.time_ns); drop put(made, UiEventKind.ButtonUp, f.x, f.y, BUTTON_LEFT, e.time_ns); }
+    else if (f.way == FingerWay.Drags) { drop put(made, UiEventKind.ButtonUp, e.x, e.y, BUTTON_LEFT, e.time_ns); }
+    else if (f.way == FingerWay.Scrolls) { drop put(made, UiEventKind.WheelEnd, f.x, f.y, 0i64, e.time_ns); }
+    drop put(made, UiEventKind.PointerLeave, e.x, e.y, 0i64, e.time_ns);
+    ui.finger.way = FingerWay.None;
+    pass NIL;
+};
+// It has rested long enough to ask for a menu
+pub func:from_resting = NIL(Ui->:ui, UiEvents->:made) never fails {
+    Finger:f = ui.finger;
+    drop put(made, UiEventKind.ButtonDown, f.x, f.y, BUTTON_RIGHT, ui.now);
+    drop put(made, UiEventKind.ButtonUp, f.x, f.y, BUTTON_RIGHT, ui.now);
+    ui.finger.way = FingerWay.Done;
+    pass NIL;
+};

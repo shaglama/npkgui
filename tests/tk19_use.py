@@ -225,6 +225,58 @@ def code() -> None:
     print("WP-TK-23 finding, replacing and many carets in the gallery")
 
 
+def fingers() -> None:
+    """A finger scrolls what it is on and lets it glide on, presses, drags what can be dragged, and asks for a menu when it rests"""
+    swipe = "finger 1 600 280\n" + "".join(f"wait 16\nfinger 1 600 {280 - 20 * k}\n" for k in range(1, 6))
+    (a, b, c, d, e, f, g), _ = play(f"""
+        {swipe.replace(chr(10), chr(10) + "        ")}
+        tree
+        lift 1
+        wait 200
+        tree
+        wait 3000
+        tree
+        wait 500
+        tree
+        click "Lists"
+        {swipe.replace(chr(10), chr(10) + "        ")}
+        wait 400
+        lift 1
+        wait 400
+        tree
+        click "Controls"
+        finger 2 600 120
+        wait 600
+        tree
+        lift 2
+        click "Start again"
+        finger 1 280 92
+        lift 1
+        finger 3 300 400
+        finger 1 500 100
+        lift 3
+        tree""", size="1000 300")
+    y = [t.find("heading", "Controls")["box"][1] for t in (a, b, c, d)]
+    still = play("tree", size="1000 300")[0][0].find("heading", "Controls")["box"][1]
+    assert still - 101 <= y[0] <= still - 99 and y[1] < y[0] - 60 and y[2] < y[1] - 20 and y[3] == y[2], (still, y)
+    # Rested before it left: no glide
+    first = [r for r in e.rows if r["role"] == "option"][0]
+    assert first["state"][0].startswith("1/") and -3 <= first["box"][1] <= 1, first
+    assert f.has("menu item", "Start again")
+    assert not g.has("menu item", "Start again")
+    (a, b), _ = play("""
+        click "Volume"
+        key Home
+        tree
+        finger 1 670 287
+        finger 1 750 287
+        finger 1 950 300
+        lift 1
+        tree""")
+    assert a.find("slider")["state"][0] == "0" and b.find("slider")["state"][0] == "100", (a.find("slider"), b.find("slider"))
+    print("WP-TK-18 a finger scrolls, lets go, presses and rests")
+
+
 def pictures() -> None:
     """Seven pages at two scales, byte for byte as they were looked at"""
     wanted = json.loads(GOLDEN.read_text())
@@ -258,6 +310,8 @@ def anything(seed: int) -> str:
             lines.append(f"key {rng.choice(keys)}")
         elif what < 0.9:
             lines.append(f"type {rng.choice(['a', 'hello world', 'é👍🏽', 'שלום', '   '])}")
+        elif what < 0.92:
+            lines += [f"finger 1 {rng.randint(0, 1000)} {rng.randint(0, 640)}" for _ in range(rng.randint(1, 4))] + rng.choice([["lift 1"], ["wait 600", "lift 1"], []])
         elif what < 0.95:
             lines.append(f"wheel {rng.randint(-300, 300)} {rng.choice([-10**7, 10**7, 50, -50, 300])}")
         else:
@@ -283,6 +337,7 @@ if __name__ == "__main__":
     lists()
     frame()
     code()
+    fingers()
     pictures()
     people = suite.count(120)
     rows = suite.spread(one, list(range(people)))

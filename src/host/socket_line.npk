@@ -1,0 +1,99 @@
+mod:socket_line;
+
+// Bytes and files to another program and from it, by a socket that nobody waits for: what it doesn't take yet is kept, and what has come lies there until somebody has read it.
+use "../../../npkbus/src/transport/scm_socket.npk".{sendmsg_with_fds, recvmsg_with_fds, copy_file, close_file, SocketState, SocketStep, MOST_FDS};
+use "../system/os_files.npk".{add_all};
+
+fixed int64:MOST_WAITING = 268435456i64;        // bytes that nobody takes
+fixed int64:READ_AT_ONCE = 65536i64;
+pub struct:SocketLine = {
+    int32:socket; bool:gone;
+    List<uint8>:out; int64:begun; List<int32>:out_files; List<int64>:out_at;            // what isn't written yet, with the beginning of the message that is being made; and each file with the place of its message
+    List<uint8>:got; int64:read; List<int32>:got_files; buffer:room;
+};
+pub func:line_of = SocketLine(int32:socket) never fails {
+    pass SocketLine{ socket: socket, gone: false, out: raw list_init::<uint8>(1024i64), begun: 0i64, out_files: raw list_init::<int32>(4i64), out_at: raw list_init::<int64>(4i64), got: raw list_init::<uint8>(4096i64), read: 0i64, got_files: raw list_init::<int32>(4i64),
+                     room: buffer_new(READ_AT_ONCE) };
+};
+// The file stays the caller's: a copy of it is sent
+pub func:send_file = NIL(SocketLine->:w, int64:file) never fails {
+    int32:f = raw copy_file(file =>! int32);
+    if (f < 0i32) { w.gone = true; pass NIL; }
+    drop list_push(@w.out_files, f);
+    drop list_push(@w.out_at, w.begun);
+    pass NIL;
+};
+// The first file that has come, or -1. The caller closes it
+pub func:take_file = int32(SocketLine->:w) never fails {
+    if (w.got_files.count == 0i64) { pass -1i32; }
+    int32:f = w.got_files[0i64];
+    int64:k = 1i64;
+    while (k < w.got_files.count) decreases (w.got_files.count - k) { w.got_files[k - 1i64] = w.got_files[k]; k = k + 1i64; }
+    discard(raw list_pop(@w.got_files));
+    pass f;
+};
+// As much as the socket takes just now
+pub func:write_line = NIL(SocketLine->:w) never fails {
+    int64:from = 0i64;
+    int64:turns = 4096i64;
+    while ((from < w.out.count) && !w.gone && (turns > 0i64)) decreases turns {
+        turns = turns - 1i64;
+        // Files go no later than their message, and no more than some at once: then only the bytes before the next one's
+        int64:files = is (w.out_files.count > MOST_FDS) : MOST_FDS : w.out_files.count;
+        int64:to = is (w.out_files.count > files) : w.out_at[files] : w.out.count;
+        if (to <= from) { to = from + 1i64; }
+        SocketStep:s = raw sendmsg_with_fds(w.socket, w.out[from...to], w.out_files[0i64...files]);
+        if (s.state == SocketState.Later) { break; }
+        if (s.state != SocketState.Moved) { w.gone = true; break; }
+        int64:i = 0i64;
+        while (i < files) decreases (files - i) { drop close_file(w.out_files[i]); i = i + 1i64; }
+        if (files > 0i64) {
+            int64:k = files;
+            while (k < w.out_files.count) decreases (w.out_files.count - k) { w.out_files[k - files] = w.out_files[k]; w.out_at[k - files] = w.out_at[k]; k = k + 1i64; }
+            drop list_truncate(@w.out_files, w.out_files.count - files);
+            drop list_truncate(@w.out_at, w.out_at.count - files);
+        }
+        from = from + s.bytes;
+    }
+    if (from > 0i64) {
+        int64:k = from;
+        while (k < w.out.count) decreases (w.out.count - k) { w.out[k - from] = w.out[k]; k = k + 1i64; }
+        drop list_truncate(@w.out, w.out.count - from);
+        k = 0i64;
+        while (k < w.out_at.count) decreases (w.out_at.count - k) { w.out_at[k] = w.out_at[k] - from; k = k + 1i64; }
+    }
+    if (w.out.count > MOST_WAITING) { w.gone = true; }
+    pass NIL;
+};
+
+// What has come since. At most a megabyte at once, that others get their turn
+pub func:read_line = NIL(SocketLine->:w) never fails {
+    if (w.read > 0i64) {
+        int64:k = w.read;
+        while (k < w.got.count) decreases (w.got.count - k) { w.got[k - w.read] = w.got[k]; k = k + 1i64; }
+        drop list_truncate(@w.got, w.got.count - w.read);
+        w.read = 0i64;
+    }
+    int64:turns = 16i64;
+    while ((turns > 0i64) && !w.gone) decreases turns {
+        turns = turns - 1i64;
+        SocketStep:s = raw recvmsg_with_fds(w.socket, w.room[0i64...READ_AT_ONCE], @w.got_files);
+        if (s.state == SocketState.Later) { break; }
+        if (s.state != SocketState.Moved) { w.gone = true; break; }
+        drop add_all(@w.got, w.room[0i64...s.bytes]);
+        if (s.bytes < READ_AT_ONCE) { break; }
+    }
+    pass NIL;
+};
+pub func:end_line = NIL(SocketLine->:w) never fails {
+    int64:i = 0i64;
+    while (i < w.out_files.count) decreases (w.out_files.count - i) { drop close_file(w.out_files[i]); i = i + 1i64; }
+    i = 0i64;
+    while (i < w.got_files.count) decreases (w.got_files.count - i) { drop close_file(w.got_files[i]); i = i + 1i64; }
+    drop list_clear(@w.out_files);
+    drop list_clear(@w.got_files);
+    drop close_file(w.socket);
+    w.socket = -1i32;
+    w.gone = true;
+    pass NIL;
+};

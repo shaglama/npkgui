@@ -20,7 +20,10 @@ pub struct:FrameState = {
     bool:own;                                   // the program draws its frame; else the desktop does, and nothing is shown
     bool:maximized; bool:can_minimize; bool:can_maximize;
 };
-fixed int64:EDGE = 384i64;                      // so far inside of its edges a window can be pulled larger
+pub func:frame_of = FrameState(Ui->:ui) never fails {
+    pass FrameState{ own: ((ui.states & WINDOW_OWN_FRAME) != 0i64) && ((ui.states & WINDOW_FULL) == 0i64), maximized: (ui.states & WINDOW_MAXIMIZED) != 0i64, can_minimize: (ui.states & WINDOW_MAY_MINIMIZE) != 0i64, can_maximize: (ui.states & WINDOW_MAY_MAXIMIZE) != 0i64 };
+};
+fixed int64:EDGE = 384i64;                      // so far inside of its edges a window can be pulled larger, or just outside, where a shadow is
 // The bar with the title, and what makes the window larger and smaller. Called first in a view
 pub func:title_bar = NIL(Ui->:ui, string:title, FrameState:f) never fails {
     if (!f.own) { pass NIL; }
@@ -70,11 +73,12 @@ func:frame_button = bool(Ui->:ui, string:picture, string:name, bool:shuts) never
 };
 func:half_of = int64(int64:v) pure never fails { pass (is (v > 256i64) : 256i64 : v); };
 // Which edge of the window the pointer is on, for a window without a frame of the desktop: 0 none, and else the sum of 1 top, 2 bottom, 4 left, 8 right, as the Wayland protocol has it
-pub func:edge_under = int64(Ui->:ui, FrameState:f) never fails {
-    if (!f.own || f.maximized || !ui.pointer_in) { pass 0i64; }
+pub func:edge_under = int64(Ui->:ui) never fails {
+    if (((ui.states & WINDOW_OWN_FRAME) == 0i64) || ((ui.states & (WINDOW_MAXIMIZED | WINDOW_FULL | WINDOW_TILED)) != 0i64) || !ui.pointer_in) { pass 0i64; }
+    int64:in_it = is ((ui.states & WINDOW_SHADOWED) != 0i64) : 64i64 : EDGE;
     int64:e = 0i64;
-    if (ui.pointer_y < EDGE) { e = e | 1i64; } else if (ui.pointer_y >= ui.height - EDGE) { e = e | 2i64; }
-    if (ui.pointer_x < EDGE) { e = e | 4i64; } else if (ui.pointer_x >= ui.width - EDGE) { e = e | 8i64; }
+    if (ui.pointer_y < in_it) { e = e | 1i64; } else if (ui.pointer_y >= ui.height - in_it) { e = e | 2i64; }
+    if (ui.pointer_x < in_it) { e = e | 4i64; } else if (ui.pointer_x >= ui.width - in_it) { e = e | 8i64; }
     // Near a corner both count
     if ((e == 1i64) || (e == 2i64)) { if (ui.pointer_x < 3i64 * EDGE) { e = e | 4i64; } else if (ui.pointer_x >= ui.width - (3i64 * EDGE)) { e = e | 8i64; } }
     if ((e == 4i64) || (e == 8i64)) { if (ui.pointer_y < 3i64 * EDGE) { e = e | 1i64; } else if (ui.pointer_y >= ui.height - (3i64 * EDGE)) { e = e | 2i64; } }

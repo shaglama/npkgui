@@ -3,7 +3,7 @@ mod:ui_paint;
 // A window as a scene: everything from the back to the front, and nothing that can't be seen.
 use "../../../npkrender-scene/src/contracts/geometry.npk".{PointQ6, BoxQ6, all_corners, Edges, NO_EDGES, all_edges, SQUARE, Corners};
 use "../../../npkrender-scene/src/contracts/scene.npk".{Scene, PictureId, StreamId, SlotKind, SceneSlot, STAY, plain};
-use "../../../npkrender-scene/src/scene/scene_builder.npk".{begin_scene, open_clip, close_clip, draw_quad, QuadStyle, filled, draw_shadow, ShadowStyle, draw_picture, draw_stream, PLAIN_PICTURE, PictureStyle, open_slot, close_slot, draw_text_line, LineStyle};
+use "../../../npkrender-scene/src/scene/scene_builder.npk".{begin_scene, set_origin, open_clip, close_clip, draw_quad, QuadStyle, filled, draw_shadow, ShadowStyle, draw_picture, draw_stream, PLAIN_PICTURE, PictureStyle, open_slot, close_slot, draw_text_line, LineStyle};
 use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
 use "../text/paragraph.npk".*;
 use "../text/paragraph_paint.npk".*;
@@ -175,6 +175,31 @@ pub func:paint_layer = NIL(Ui->:ui, Scene->:s, int64:layer) never fails {
 // The whole window, `width` and `height` in pixels of the screen
 pub func:paint_ui = NIL(Ui->:ui, Scene->:s, int64:width, int64:height) never fails {
     drop begin_scene(s, width, height, ui.scale_120, ui.theme.page);
+    drop paint_layers(ui, s);
+    pass NIL;
+};
+fixed int64:ROUND = 640i64;                     // the corners of a window that draws its own frame
+// The same with a shadow round it, which has `margin` logical pixels on each side: both sizes have it
+pub func:paint_framed = NIL(Ui->:ui, Scene->:s, int64:width, int64:height, int64:margin) never fails {
+    if (margin <= 0i64) { drop paint_ui(ui, s, width, height); pass NIL; }
+    drop begin_scene(s, width, height, ui.scale_120, 0u32);
+    discard(raw set_origin(s, PointQ6{ x: margin << 6i64, y: margin << 6i64 }));
+    BoxQ6:all = BoxQ6{ x0: 0i64, y0: 0i64, x1: ui.width, y1: ui.height };
+    Corners:r = raw all_corners(ROUND);
+    drop draw_shadow(s, all, ShadowStyle{ radii: r, dx: 0i64, dy: 128i64, spread: 0i64, sigma: 448i64, color: raw see_through(4278190080u32, is (ui.active) : 120i64 : 70i64), inset: false });
+    drop open_clip(s, all, r);
+    drop draw_quad(s, all, raw filled(ui.theme.page));
+    drop paint_layers(ui, s);
+    drop close_clip(s);
+    // A line that is there also where the shadow isn't seen, on something dark
+    QuadStyle:q = raw filled(0u32);
+    q.radii = r;
+    q.border = raw all_edges(64i64);
+    q.border_color = ui.theme.line;
+    drop draw_quad(s, all, q);
+    pass NIL;
+};
+func:paint_layers = NIL(Ui->:ui, Scene->:s) never fails {
     int64:l = 0i64;
     while (l < ui.layers.count) decreases (ui.layers.count - l) {
         if (ui.layers[l].modal) { drop draw_quad(s, BoxQ6{ x0: 0i64, y0: 0i64, x1: ui.width, y1: ui.height }, raw filled(ui.theme.shade)); }

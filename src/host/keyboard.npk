@@ -1,0 +1,108 @@
+mod:keyboard;
+
+// A keyboard as a window sees it: keys become events with a keysym, a name for shortcuts and what they write; they repeat while they are held; and several of them may write one character. The same for every host.
+use "../system/os_files.npk".{add_all, own_value, read_whole, WholeFile};
+use "../text/utf8.npk".{put_char};
+use "../ui/events.npk".*;
+use "./keymap.npk".*;
+use "./compose.npk".*;
+use "./host_types.npk".*;
+
+pub struct:Keyboard = {
+    Keymap:map; ComposeTable:compose; ComposeState:working;
+    uint32:mods; int64:group;                   // as the server says, or as `own` finds them
+    KeyMods:own;
+    int64:window;                               // who has the keyboard, or -1
+    int64:held; int64:again_at; int64:delay; int64:between;             // the key that repeats, when it does next, and how fast, in ns; `between` 0 for never
+    List<uint8>:text;
+};
+pub func:keyboard = Keyboard() never fails {
+    Keyboard:k = Keyboard{ map: raw empty_keymap(), compose: raw usual_compose(), working: raw compose_state(), mods: 0u32, group: 0i64, own: KeyMods{ pressed: 0u32, latched: 0u32, locked: 0u32, group: 0i64, other_group: 0u32 }, window: -1i64, held: -1i64, again_at: -1i64,
+                           delay: 500000000i64, between: 33000000i64, text: raw list_init::<uint8>(16i64) };
+    // What somebody has in ~/.XCompose, or where XCOMPOSEFILE says
+    string:path = raw own_value("XCOMPOSEFILE");
+    if (string_bytes(path).len == 0i64) { string:home = raw own_value("HOME"); if (string_bytes(home).len > 0i64) { path = string_concat(home, "/.XCompose"); } }
+    if (string_bytes(path).len > 0i64) { WholeFile:f = raw read_whole(string_bytes(path), 4194304i64); if (f.good && (f.bytes.len > 0i64)) { ComposeTable:t = raw read_compose(f.bytes[0i64...f.bytes.len], @k.compose); k.compose = move(t); } }
+    pass move(k);
+};
+// The modifiers of an event, for shortcuts
+pub func:event_mods = int64(Keyboard->:k) never fails {
+    int64:m = 0i64;
+    if ((k.mods & REAL_SHIFT) != 0u32) { m = m | MOD_SHIFT; }
+    if ((k.mods & REAL_CTRL) != 0u32) { m = m | MOD_CTRL; }
+    if ((k.mods & k.map.alt) != 0u32) { m = m | MOD_ALT; }
+    if ((k.mods & k.map.super) != 0u32) { m = m | MOD_SUPER; }
+    pass m;
+};
+func:send_key = NIL(Keyboard->:k, int64:code, bool:down, bool:again, int64:now, HostEvents->:out) never fails {
+    KeyFound:f = raw key_sym(@k.map, code, k.mods, k.group);
+    UiEvent:e = raw ui_event(is (down) : UiEventKind.KeyDown : UiEventKind.KeyUp);
+    e.time_ns = now;
+    e.key = f.sym => int64;
+    e.base_key = (raw shortcut_sym(@k.map, code, k.group)) => int64;
+    e.mods = raw event_mods(k);
+    e.repeat = again;
+    drop list_clear(@k.text);
+    if (down && ((e.mods & (MOD_CTRL | MOD_ALT | MOD_SUPER)) == 0i64)) {
+        ComposeEnd:c = raw compose_key(@k.compose, @k.working, f.sym, @k.text);
+        if ((c == ComposeEnd.GoesOn) || (c == ComposeEnd.Dropped)) { if ((f.sym >= 65505u32) && (f.sym <= 65518u32)) { drop put_input(out, k.window, e, k.text[0i64...0i64]); } pass NIL; }
+        if (c == ComposeEnd.Written) { e.key = 16777216i64; e.base_key = 0i64; }
+        else { uint32:w = raw written_by(f.sym); if (w >= 32u32) { drop put_char(@k.text, w); } }
+    }
+    drop put_input(out, k.window, e, k.text[0i64...k.text.count]);
+    pass NIL;
+};
+// A key by its number in the keymap: eight more than the kernel's. `time`: when it was; how long it is held counts from `now`
+pub func:key_moved = NIL(Keyboard->:k, int64:code, bool:down, int64:time, int64:now, HostEvents->:out) never fails {
+    if (k.window >= 0i64) { drop send_key(k, code, down, false, time, out); }
+    if (down) { if ((k.between > 0i64) && (raw key_repeats(@k.map, code)) && (k.window >= 0i64)) { k.held = code; k.again_at = now + k.delay; } }
+    else if (k.held == code) { k.held = -1i64; k.again_at = -1i64; }
+    pass NIL;
+};
+// The same where the server says it again itself while a key is held
+pub func:key_said = NIL(Keyboard->:k, int64:code, bool:down, int64:time, HostEvents->:out) never fails {
+    if (k.window >= 0i64) { drop send_key(k, code, down, down && (k.held == code), time, out); }
+    if (down) { k.held = code; } else if (k.held == code) { k.held = -1i64; }
+    pass NIL;
+};
+// The same when nobody else keeps the modifiers
+pub func:own_key_moved = NIL(Keyboard->:k, int64:code, bool:down, int64:time, int64:now, HostEvents->:out) never fails {
+    KeyMods:next = raw mods_after(@k.map, k.own, code, down);
+    drop key_moved(k, code, down, time, now, out);
+    k.own = next;
+    k.mods = raw mods_now(next);
+    k.group = next.group;
+    pass NIL;
+};
+pub func:set_rate = NIL(Keyboard->:k, int64:per_second, int64:delay_ms) never fails {
+    k.between = is (per_second <= 0i64) : 0i64 : 1000000000i64 / (is (per_second > 1000i64) : 1000i64 : per_second);
+    k.delay = (is (delay_ms < 1i64) : 1i64 : (is (delay_ms > 10000i64) : 10000i64 : delay_ms)) * 1000000i64;
+    if (k.between == 0i64) { k.held = -1i64; k.again_at = -1i64; }
+    pass NIL;
+};
+// The keyboard goes to another window, or away with -1
+pub func:give_keyboard = NIL(Keyboard->:k, int64:window, int64:now, HostEvents->:out) never fails {
+    if (k.window == window) { pass NIL; }
+    k.held = -1i64;
+    k.again_at = -1i64;
+    k.working = raw compose_state();
+    int64:turn = 0i64;
+    while (turn < 2i64) decreases (2i64 - turn) {
+        int64:w = is (turn == 0i64) : k.window : window;
+        if (w >= 0i64) { UiEvent:e = raw ui_event(is (turn == 0i64) : UiEventKind.FocusOut : UiEventKind.FocusIn); e.time_ns = now; drop put_input(out, w, e, k.text[0i64...0i64]); }
+        turn = turn + 1i64;
+    }
+    k.window = window;
+    pass NIL;
+};
+// A held key, as often as it is time for. Not more than a few at once after a long pause
+pub func:repeat_keys = NIL(Keyboard->:k, int64:now, HostEvents->:out) never fails {
+    int64:turns = 4i64;
+    while ((k.held >= 0i64) && (k.again_at >= 0i64) && (k.again_at <= now) && (turns > 0i64)) decreases turns {
+        turns = turns - 1i64;
+        if (k.window >= 0i64) { drop send_key(k, k.held, true, true, now, out); }
+        k.again_at = k.again_at + k.between;
+    }
+    if ((k.held >= 0i64) && (k.again_at <= now)) { k.again_at = now + k.between; }
+    pass NIL;
+};

@@ -55,7 +55,7 @@ def caseless(lib, syms: list[int], capital: bool) -> list[int]:
 def keysyms(lib) -> str:
     names = {}
     text = ctypes.create_string_buffer(128)
-    for sym in [*range(0x20, 0x10000), *range(0x1000FE00, 0x10010000), *range(0x1004FF00, 0x10060000), *range(0x10080000, 0x10090000)]:
+    for sym in [*range(0x20, 0x10000), *range(0x1000100, 0x1110000), *range(0x1000FE00, 0x10010000), *range(0x1004FF00, 0x10060000), *range(0x10080000, 0x10090000)]:
         if lib.xkb_keysym_get_name(sym, text, 128) > 0 and not re.fullmatch(rb"(0x|U)[0-9A-Fa-f]{4,}", text.value):
             names[text.value.decode()] = sym
     # Older names of the same, as layouts and Compose files write them

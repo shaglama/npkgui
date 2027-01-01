@@ -1,0 +1,1573 @@
+mod:x11_host;
+
+// Windows of an X server, without its library. What a library does silently is done here: the window manager is told everything that it wants to know, asks whether the program is alive, and waits for pictures of the right size.
+use "../../../npkrender-scene/src/contracts/renderer_types.npk".{FrameBuffer, BufferKind, SurfaceDesc, SurfaceKind, GpuWay, surface_desc};
+use "../../../npkrender-scene/src/contracts/geometry.npk".{PixelBox, BoxQ6};
+use "../../../npkrender-gpu/src/contracts/gpu_types.npk".{GpuDmaBufImage};
+use "../system/os_files.npk".{add_all, own_value, same_text, close_it, read_at, answer_of};
+use "../ui/events.npk".*;
+use "../text/utf8.npk".{Char, char_at};
+use "./host_types.npk".*;
+use "./keyboard.npk".*;
+use "./keymap.npk".{keymap_of_server};
+use "./transfers.npk".{clean_text, paths_of, MOST_MOVED, PATIENCE};
+use "./cursor_files.npk".*;
+use "./cursor_pictures.npk".{cursor_sheet, cursor_of, CursorSheet, CursorPlace, CURSOR_SIDE};
+use "./waiting.npk".*;
+use "./socket_line.npk".{write_line, read_line, end_line, send_file};
+use "./x11_wire.npk".*;
+
+// --- Names, which the server knows by numbers. In this order
+fixed int64:A_WM_PROTOCOLS = 0i64;
+fixed int64:A_WM_DELETE_WINDOW = 1i64;
+fixed int64:A_PING = 2i64;
+fixed int64:A_SYNC_REQUEST = 3i64;
+fixed int64:A_SYNC_COUNTER = 4i64;
+fixed int64:A_NET_NAME = 5i64;
+fixed int64:A_NET_PID = 6i64;
+fixed int64:A_WINDOW_TYPE = 7i64;
+fixed int64:A_TYPE_NORMAL = 8i64;
+fixed int64:A_TYPE_POPUP = 9i64;
+fixed int64:A_STATE = 10i64;
+fixed int64:A_MAX_VERT = 11i64;
+fixed int64:A_MAX_HORZ = 12i64;
+fixed int64:A_FULLSCREEN = 13i64;
+fixed int64:A_HIDDEN = 14i64;
+fixed int64:A_MOVERESIZE = 15i64;
+fixed int64:A_ACTIVE_WINDOW = 16i64;
+fixed int64:A_STARTUP_ID = 17i64;
+fixed int64:A_STARTUP_BEGIN = 18i64;
+fixed int64:A_STARTUP = 19i64;
+fixed int64:A_MOTIF = 20i64;
+fixed int64:A_UTF8 = 21i64;
+fixed int64:A_CLIPBOARD = 22i64;
+fixed int64:A_TARGETS = 23i64;
+fixed int64:A_TIMESTAMP = 24i64;
+fixed int64:A_INCR = 25i64;
+fixed int64:A_TEXT = 26i64;
+fixed int64:A_PLAIN_UTF8 = 27i64;
+fixed int64:A_PLAIN = 28i64;
+fixed int64:A_URIS = 29i64;
+fixed int64:A_OURS = 30i64;                     // four of them, for what is asked for
+fixed int64:A_XDND_AWARE = 34i64;
+fixed int64:A_XDND_ENTER = 35i64;
+fixed int64:A_XDND_POSITION = 36i64;
+fixed int64:A_XDND_STATUS = 37i64;
+fixed int64:A_XDND_LEAVE = 38i64;
+fixed int64:A_XDND_DROP = 39i64;
+fixed int64:A_XDND_FINISHED = 40i64;
+fixed int64:A_XDND_SELECTION = 41i64;
+fixed int64:A_XDND_TYPES = 42i64;
+fixed int64:A_XDND_COPY = 43i64;
+fixed int64:A_CHANGE_STATE = 44i64;
+fixed int64:A_WINDOW_MENU = 45i64;
+fixed int64:A_SETTINGS_OWNER = 46i64;
+fixed int64:A_SETTINGS = 47i64;
+fixed int64:A_MANAGER = 48i64;
+fixed int64:A_USER_TIME = 49i64;
+fixed int64:ATOMS = 50i64;
+func:atom_names = string() pure never fails {
+    pass "WM_PROTOCOLS WM_DELETE_WINDOW _NET_WM_PING _NET_WM_SYNC_REQUEST _NET_WM_SYNC_REQUEST_COUNTER _NET_WM_NAME _NET_WM_PID _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_TYPE_NORMAL _NET_WM_WINDOW_TYPE_POPUP_MENU _NET_WM_STATE _NET_WM_STATE_MAXIMIZED_VERT _NET_WM_STATE_MAXIMIZED_HORZ _NET_WM_STATE_FULLSCREEN _NET_WM_STATE_HIDDEN _NET_WM_MOVERESIZE _NET_ACTIVE_WINDOW _NET_STARTUP_ID _NET_STARTUP_INFO_BEGIN _NET_STARTUP_INFO _MOTIF_WM_HINTS UTF8_STRING CLIPBOARD TARGETS TIMESTAMP INCR TEXT text/plain;charset=utf-8 text/plain text/uri-list NPKGUI_0 NPKGUI_1 NPKGUI_2 NPKGUI_3 XdndAware XdndEnter XdndPosition XdndStatus XdndLeave XdndDrop XdndFinished XdndSelection XdndTypeList XdndActionCopy WM_CHANGE_STATE _GTK_SHOW_WINDOW_MENU _XSETTINGS_S0 _XSETTINGS_SETTINGS MANAGER _NET_WM_USER_TIME ";
+};
+// The server's own, which everybody knows
+fixed int64:PRIMARY = 1i64;
+fixed int64:ATOM = 4i64;
+fixed int64:CARDINAL = 6i64;
+fixed int64:RESOURCE_MANAGER = 23i64;
+fixed int64:STRING = 31i64;
+fixed int64:WM_HINTS = 35i64;
+fixed int64:WM_NAME = 39i64;
+fixed int64:WM_NORMAL_HINTS = 40i64;
+fixed int64:WM_SIZE_HINTS = 41i64;
+fixed int64:WM_CLASS = 67i64;
+fixed int64:WM_TRANSIENT_FOR = 68i64;
+fixed int64:WINDOW = 33i64;
+
+// What an answer is for
+fixed int64:Q_SYNC = 1i64;
+fixed int64:Q_ATOM = 2i64;
+fixed int64:Q_EXTENSION = 3i64;
+fixed int64:Q_MAP = 5i64;
+fixed int64:Q_STATE = 6i64;
+fixed int64:Q_RESOURCES = 7i64;
+fixed int64:Q_SETTINGS = 8i64;
+fixed int64:Q_SETTINGS_OWNER = 9i64;
+fixed int64:Q_PLACE = 10i64;
+fixed int64:Q_MONITORS = 11i64;
+fixed int64:Q_DEVICES = 12i64;
+fixed int64:Q_FORMATS = 13i64;
+fixed int64:Q_PASTED = 14i64;
+fixed int64:Q_TYPES = 15i64;
+fixed int64:Q_BIG = 16i64;
+fixed int64:Q_SHM = 17i64;
+
+// Extensions, by what QueryExtension said
+fixed int64:X_BIG = 0i64;
+fixed int64:X_SHM = 1i64;
+fixed int64:X_XKB = 2i64;
+fixed int64:X_INPUT = 3i64;
+fixed int64:X_FIXES = 4i64;
+fixed int64:X_SYNC = 5i64;
+fixed int64:X_RANDR = 6i64;
+fixed int64:X_PRESENT = 7i64;
+fixed int64:X_RENDER = 8i64;
+fixed int64:EXTENSIONS = 9i64;
+func:extension_names = string() pure never fails { pass "BIG-REQUESTS MIT-SHM XKEYBOARD XInputExtension XFIXES SYNC RANDR Present RENDER "; };
+#[derive(Copy)]
+struct:XExtension = { bool:there; int64:major; int64:event; int64:mistake; };
+#[derive(Copy)]
+struct:XSegment = { int64:window; int64:slot; int64:turn; int64:id; int64:pending; bool:stale; };        // shared memory that the server has, too
+#[derive(Copy)]
+struct:XWheel = { int64:device; int64:source; int64:number; bool:across; int64:step; int64:last; bool:known; };        // an axis that scrolls: what one step is, and where it was, in 1/65536
+#[derive(Copy)]
+struct:XGiving = { bool:there; int64:window; int64:property; int64:kind; bool:chosen; int64:at; int64:until; };        // a long text that goes to somebody in pieces
+#[derive(Copy)]
+struct:XKey = { int64:window; int64:code; bool:down; int64:mods; int64:time; };         // one that waits for the keymap that gives it its meaning
+#[derive(Copy)]
+struct:XWindow = {
+    bool:there; bool:popup; int64:id; int64:pixmap; int64:pixmap_w; int64:pixmap_h; int64:counter; int64:events;
+    int64:width; int64:height; int64:root_x; int64:root_y;                  // pixels
+    bool:mapped; bool:covered; bool:minimized; bool:active; int64:states; bool:framed;
+    bool:waits; int64:due;                      // a picture was given and hasn't been seen: until the screen's next turn, or this moment
+    int64:serial; int64:sync_low; int64:sync_high; bool:sync_asked; bool:drawn;
+    Pointer:pointer; bool:pointer_set;
+};
+pub struct:X11Host = {
+    bool:ok; string:trouble; XWire:wire; bool:told; bool:begins;
+    int64:base; int64:mask; int64:next_id; List<int64>:free_ids;
+    int64:root; int64:visual; int64:depth; int64:screen_w; int64:screen_h; int64:gc; int64:colormap;
+    int64[50]:atoms; XExtension[9]:ext; bool:shm_works; int64:mistakes;
+    List<XWindow>:windows; List<XSegment>:segments;
+    int64:scale_120; int64:settings; int64:dpi; int64:window_scale; int64:xft_dpi;
+    List<XWheel>:wheels; int64:time; OtherClock:clock;
+    int64:pointer_window; int64:pointer_x; int64:pointer_y; int64:root_x; int64:root_y;
+    Keyboard:keyboard; int64:maps_asked; List<XKey>:early_keys;
+    List<int64>:cursors; int64:argb; string:theme; int64:cursor_size;
+    List<uint8>:clip_text; List<uint8>:chosen_text; int64:clip_window; int64:chosen_window; int64:clip_time; int64:chosen_time;
+    int64:paste; int64:paste_selection; int64:paste_window; int64:paste_kind; int64:paste_until; bool:paste_drops; int64:paste_slot; List<uint8>:paste_bytes;         // `paste`: 0 nothing, 1 asked for the kinds, 2 for the text, 3 pieces come
+    List<XGiving>:givings;
+    int64:drag_from; int64:drag_window; int64:drag_kind; int64:drag_version; int64:drag_time; int64:drag_x; int64:drag_y;
+    List<PixelBox>:monitors; int64:grabbed;
+    int64:slow_window; int64:slow_slot; int64:slow_turn;        // a picture that went through the socket: it is free again at once
+    List<uint8>:part; string:startup;
+};
+fixed int64:NOTCH = 54i64;
+fixed int64:FIRST_WAIT = 5000000000i64;
+fixed int64:FRAME_NS = 16666667i64;
+
+func:no_x_window = XWindow() pure never fails {
+    pass XWindow{ there: false, popup: false, id: 0i64, pixmap: 0i64, pixmap_w: 0i64, pixmap_h: 0i64, counter: 0i64, events: 0i64, width: 1i64, height: 1i64, root_x: 0i64, root_y: 0i64, mapped: false, covered: false, minimized: false, active: false, states: 0i64, framed: false,
+                  waits: false, due: -1i64, serial: 0i64, sync_low: 0i64, sync_high: 0i64, sync_asked: false, drawn: false, pointer: Pointer.Arrow, pointer_set: false };
+};
+func:empty_x = X11Host(int32:socket) never fails {
+    pass X11Host{
+        ok: false, trouble: "", wire: raw x_wire(socket), told: false, begins: false, base: 0i64, mask: 0i64, next_id: 0i64, free_ids: raw list_init::<int64>(8i64), root: 0i64, visual: 0i64, depth: 24i64, screen_w: 1i64, screen_h: 1i64, gc: 0i64, colormap: 0i64,
+        atoms: [], ext: [XExtension{ there: false, major: 0i64, event: 0i64, mistake: 0i64 }, XExtension{ there: false, major: 0i64, event: 0i64, mistake: 0i64 }, XExtension{ there: false, major: 0i64, event: 0i64, mistake: 0i64 }, XExtension{ there: false, major: 0i64, event: 0i64, mistake: 0i64 }, XExtension{ there: false, major: 0i64, event: 0i64, mistake: 0i64 }, XExtension{ there: false, major: 0i64, event: 0i64, mistake: 0i64 }, XExtension{ there: false, major: 0i64, event: 0i64, mistake: 0i64 }, XExtension{ there: false, major: 0i64, event: 0i64, mistake: 0i64 }, XExtension{ there: false, major: 0i64, event: 0i64, mistake: 0i64 }],
+        shm_works: false, mistakes: 0i64, windows: raw list_init::<XWindow>(4i64), segments: raw list_init::<XSegment>(8i64),
+        scale_120: 120i64, settings: 0i64, dpi: 0i64, window_scale: 0i64, xft_dpi: 0i64, wheels: raw list_init::<XWheel>(4i64), time: 0i64, clock: OtherClock{ known: false, behind: 0i64 },
+        pointer_window: -1i64, pointer_x: 0i64, pointer_y: 0i64, root_x: 0i64, root_y: 0i64, keyboard: raw keyboard(), maps_asked: 0i64, early_keys: raw list_init::<XKey>(4i64),
+        cursors: raw list_init::<int64>(14i64), argb: 0i64, theme: "", cursor_size: 24i64,
+        clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64), clip_window: -1i64, chosen_window: -1i64, clip_time: 0i64, chosen_time: 0i64,
+        paste: 0i64, paste_selection: 0i64, paste_window: -1i64, paste_kind: 0i64, paste_until: -1i64, paste_drops: false, paste_slot: 0i64, paste_bytes: raw list_init::<uint8>(64i64), givings: raw list_init::<XGiving>(2i64),
+        drag_from: 0i64, drag_window: -1i64, drag_kind: 0i64, drag_version: 0i64, drag_time: 0i64, drag_x: 0i64, drag_y: 0i64, monitors: raw list_init::<PixelBox>(2i64), grabbed: -1i64, slow_window: -1i64, slow_slot: 0i64, slow_turn: 0i64,
+        part: raw list_init::<uint8>(64i64), startup: "" };
+};
+// A number for something new of ours, from those the server lets us have
+func:new_id = int64(X11Host->:h) never fails {
+    if (h.free_ids.count > 0i64) { int64:f = h.free_ids[h.free_ids.count - 1i64]; discard(raw list_pop(@h.free_ids)); pass f; }
+    h.next_id = h.next_id + 1i64;
+    int64:step = h.mask & (0i64 - h.mask);
+    int64:n = h.next_id * (is (step < 1i64) : 1i64 : step);
+    if (n > h.mask) { h.wire.line.gone = true; pass 0i64; }
+    pass h.base | n;
+};
+func:x_window_of = int64(X11Host->:h, int64:id) never fails { int64:i = 0i64; while (i < h.windows.count) decreases (h.windows.count - i) { if (h.windows[i].there && (h.windows[i].id == id)) { pass i; } i = i + 1i64; } pass -1i64; };
+func:x_ok = bool(X11Host->:h, int64:w) never fails { if ((w < 0i64) || (w >= h.windows.count)) { pass false; } pass h.windows[w].there; };
+func:x_logical = int64(X11Host->:h, int64:pixels) never fails { pass ((pixels * 120i64) + (h.scale_120 / 2i64)) / h.scale_120; };
+func:x_states = int64(XWindow:w) pure never fails {
+    pass w.states | (is (w.active) : WINDOW_ACTIVE : 0i64) | (is (w.covered || w.minimized || !w.mapped) : WINDOW_ASLEEP : 0i64) | (is (w.framed || w.popup) : 0i64 : WINDOW_OWN_FRAME) | WINDOW_MAY_MINIMIZE | WINDOW_MAY_MAXIMIZE;
+};
+func:x_tell = NIL(X11Host->:h, int64:i, HostEvents->:out) never fails {
+    HostEvent:e = raw host_event(HostEventKind.Resized, i);
+    e.a = raw sane_size(raw x_logical(h, h.windows[i].width));
+    e.b = raw sane_size(raw x_logical(h, h.windows[i].height));
+    e.c = h.scale_120;
+    e.d = raw x_states(h.windows[i]);
+    drop put_host(out, e, h.part[0i64...0i64]);
+    pass NIL;
+};
+func:x_may = NIL(X11Host->:h, int64:i, HostEvents->:out) never fails { if (h.windows[i].mapped && !h.windows[i].waits) { drop put_host(out, raw host_event(HostEventKind.MayDraw, i), h.part[0i64...0i64]); } pass NIL; };
+func:x_sync = NIL(X11Host->:h, int64:about) never fails { drop begin_x(@h.wire, 43i64, 0i64); drop end_asking(@h.wire, Q_SYNC, about, 0i64); pass NIL; };
+
+// --- The scale of everything, which no window has for itself here
+func:x_scale = NIL(X11Host->:h, HostEvents->:out) never fails {
+    // What the desktop says just now before what it said when it began; and the dots per inch include the scale of windows
+    int64:s = 120i64;
+    if (h.xft_dpi > 0i64) { s = ((h.xft_dpi * 120i64) + 49152i64) / 98304i64; }
+    else if (h.dpi > 0i64) { s = ((h.dpi * 120i64) + 48000i64) / 96000i64; }
+    else if (h.window_scale > 1i64) { s = h.window_scale * 120i64; }
+    if (s < 60i64) { s = 60i64; }
+    if (s > 960i64) { s = 960i64; }
+    if (s == h.scale_120) { pass NIL; }
+    h.scale_120 = s;
+    int64:i = 0i64;
+    while (i < h.windows.count) decreases (h.windows.count - i) { if (h.windows[i].there && h.windows[i].mapped) { drop x_tell(h, i, out); drop x_may(h, i, out); } i = i + 1i64; }
+    pass NIL;
+};
+func:x_line_value = int64(fixed uint8[]:t, int64:from, string:name) never fails {
+    // Where the value of a line "name:  value" begins, or -1
+    fixed uint8[]:n = string_bytes(name);
+    if (from + n.len >= t.len) { pass -1i64; }
+    if (!(raw same_text(t[from...from + n.len], n)) || (t[from + n.len] != 58u8)) { pass -1i64; }
+    int64:i = from + n.len + 1i64;
+    while (i < t.len) decreases (t.len - i) { if ((t[i] != 32u8) && (t[i] != 9u8)) { break; } i = i + 1i64; }
+    pass i;
+};
+// The resources that xrdb has loaded
+func:x_resources = NIL(X11Host->:h, fixed uint8[]:t, HostEvents->:out) never fails {
+    int64:at = 0i64;
+    h.dpi = 0i64;
+    while (at < t.len) decreases (t.len - at) {
+        int64:to = at;
+        while (to < t.len) decreases (t.len - to) { if (t[to] == 10u8) { break; } to = to + 1i64; }
+        int64:v = raw x_line_value(t[0i64...to], at, "Xft.dpi");
+        if (v >= 0i64) {
+            // In thousandths
+            int64:n = 0i64;
+            int64:scale = 1000i64;
+            bool:behind = false;
+            while (v < to) decreases (to - v) {
+                if (t[v] == 46u8) { behind = true; }
+                else if ((t[v] < 48u8) || (t[v] > 57u8)) { break; }
+                else if (!behind) { n = (n * 10i64) + (((t[v] => int64) - 48i64) * 1000i64); if (n > 10000000i64) { break; } }
+                else { scale = scale / 10i64; n = n + (((t[v] => int64) - 48i64) * scale); }
+                v = v + 1i64;
+            }
+            h.dpi = n;
+        }
+        v = raw x_line_value(t[0i64...to], at, "Xcursor.theme");
+        if ((v >= 0i64) && (string_bytes(h.theme).len == 0i64)) { fixed uint8[]:name = t[v...to]; h.theme = string_concat(string_from_bytes(name.ptr, name.len), ""); }
+        v = raw x_line_value(t[0i64...to], at, "Xcursor.size");
+        if (v >= 0i64) { int64:n = 0i64; while (v < to) decreases (to - v) { if ((t[v] < 48u8) || (t[v] > 57u8) || (n > 1000i64)) { break; } n = (n * 10i64) + ((t[v] => int64) - 48i64); v = v + 1i64; } if ((n >= 8i64) && (n <= 256i64)) { h.cursor_size = n; } }
+        at = to + 1i64;
+    }
+    drop x_scale(h, out);
+    pass NIL;
+};
+// What the desktop's settings manager says: names with a number, a text or a colour
+func:x_settings = NIL(X11Host->:h, HostEvents->:out) never fails {
+    fixed uint8[]:b = h.part[0i64...h.part.count];
+    if (b.len < 12i64) { pass NIL; }
+    bool:big = b[0i64] == 1u8;
+    int64:count = raw n32_of(b, 8i64, big);
+    int64:at = 12i64;
+    int64:dark = -1i64;
+    int64:xft = 0i64;
+    int64:scale = 0i64;
+    string:theme = "";
+    int64:size = 0i64;
+    while ((count > 0i64) && (at + 4i64 <= b.len)) decreases count {
+        count = count - 1i64;
+        int64:kind = b[at] => int64;
+        int64:n = is (big) : ((b[at + 2i64] => int64) << 8i64) | (b[at + 3i64] => int64) : (b[at + 2i64] => int64) | ((b[at + 3i64] => int64) << 8i64);
+        int64:from = at + 4i64;
+        int64:next = from + ((n + 3i64) & ~3i64) + 4i64;
+        if (next > b.len) { break; }
+        fixed uint8[]:name = b[from...from + n];
+        if (kind == 0i64) {
+            int64:v = raw n32_of(b, next, big);
+            if (raw same_text(name, string_bytes("Xft/DPI"))) { xft = v; }
+            else if (raw same_text(name, string_bytes("Gdk/WindowScalingFactor"))) { scale = v; }
+            else if (raw same_text(name, string_bytes("Gtk/CursorThemeSize"))) { size = v; }
+            at = next + 4i64;
+        }
+        else if (kind == 1i64) {
+            int64:len = raw n32_of(b, next, big);
+            if ((len < 0i64) || (len > b.len) || (next + 4i64 + len > b.len)) { break; }
+            fixed uint8[]:v = b[next + 4i64...next + 4i64 + len];
+            if (raw same_text(name, string_bytes("Net/ThemeName"))) { dark = is (raw ends_dark(v)) : 1i64 : 0i64; }
+            else if (raw same_text(name, string_bytes("Gtk/CursorThemeName"))) { theme = string_concat(string_from_bytes(v.ptr, v.len), ""); }
+            at = next + 4i64 + ((len + 3i64) & ~3i64);
+        }
+        else { at = next + 8i64; }
+    }
+    h.xft_dpi = is (xft > 4194304i64) : 0i64 : xft;
+    h.window_scale = is (scale > 16i64) : 0i64 : scale;
+    if (string_bytes(theme).len > 0i64) { h.theme = move(theme); }
+    if ((size >= 8i64) && (size <= 256i64)) { h.cursor_size = size; }
+    drop x_scale(h, out);
+    if (dark >= 0i64) { HostEvent:e = raw host_event(HostEventKind.Look, -1i64); e.a = dark; drop put_host(out, e, h.part[0i64...0i64]); }
+    pass NIL;
+};
+func:n32_of = int64(fixed uint8[]:b, int64:at, bool:big) never fails {
+    if (at + 4i64 > b.len) { pass 0i64; }
+    if (big) { pass ((b[at] => int64) << 24i64) | ((b[at + 1i64] => int64) << 16i64) | ((b[at + 2i64] => int64) << 8i64) | (b[at + 3i64] => int64); }
+    pass (b[at] => int64) | ((b[at + 1i64] => int64) << 8i64) | ((b[at + 2i64] => int64) << 16i64) | ((b[at + 3i64] => int64) << 24i64);
+};
+func:ends_dark = bool(fixed uint8[]:t) never fails { if (t.len < 4i64) { pass false; } fixed uint8[]:e = t[t.len - 4i64...t.len]; pass ((e[0i64] | 32u8) == 100u8) && ((e[1i64] | 32u8) == 97u8) && ((e[2i64] | 32u8) == 114u8) && ((e[3i64] | 32u8) == 107u8); };
+
+// --- Pointers
+func:x_cursor = int64(X11Host->:h, Pointer:p, int64:n) never fails {
+    while (h.cursors.count <= n) decreases (n + 1i64 - h.cursors.count) { drop list_push(@h.cursors, 0i64); }
+    if (h.cursors[n] != 0i64) { pass h.cursors[n]; }
+    int64:id = raw new_id(h);
+    h.cursors[n] = id;
+    if ((p == Pointer.Hidden) || (h.argb == 0i64)) {
+        if (p == Pointer.Hidden) {
+            int64:one = raw new_id(h);
+            drop begin_x(@h.wire, 53i64, 1i64); drop put32(@h.wire, one); drop put32(@h.wire, h.root); drop put16(@h.wire, 1i64); drop put16(@h.wire, 1i64); drop end_x(@h.wire);
+            int64:g = raw new_id(h);
+            drop begin_x(@h.wire, 55i64, 0i64); drop put32(@h.wire, g); drop put32(@h.wire, one); drop put32(@h.wire, 1i64); drop put32(@h.wire, 0i64); drop end_x(@h.wire);
+            drop begin_x(@h.wire, 70i64, 0i64); drop put32(@h.wire, one); drop put32(@h.wire, g); drop put16(@h.wire, 0i64); drop put16(@h.wire, 0i64); drop put16(@h.wire, 1i64); drop put16(@h.wire, 1i64); drop end_x(@h.wire);
+            drop begin_x(@h.wire, 93i64, 0i64);
+            drop put32(@h.wire, id); drop put32(@h.wire, one); drop put32(@h.wire, one);
+            int64:k = 0i64;
+            while (k < 8i64) decreases (8i64 - k) { drop put16(@h.wire, 0i64); k = k + 1i64; }
+            drop end_x(@h.wire);
+            drop x1(@h.wire, 60i64, 0i64, g);
+            drop x1(@h.wire, 54i64, 0i64, one);
+            drop list_push(@h.free_ids, g);
+            drop list_push(@h.free_ids, one);
+        }
+        else {
+            // The font that every server has
+            fixed int64[14]:GLYPH = [68i64, 60i64, 152i64, 150i64, 34i64, 52i64, 24i64, 58i64, 52i64, 108i64, 116i64, 14i64, 12i64, 68i64];
+            int64:font = raw new_id(h);
+            drop begin_x(@h.wire, 45i64, 0i64); drop put32(@h.wire, font); drop put16(@h.wire, 6i64); drop put16(@h.wire, 0i64); drop put_all(@h.wire, string_bytes("cursor")); drop end_x(@h.wire);
+            drop begin_x(@h.wire, 94i64, 0i64);
+            drop put32(@h.wire, id); drop put32(@h.wire, font); drop put32(@h.wire, font); drop put16(@h.wire, GLYPH[n]); drop put16(@h.wire, GLYPH[n] + 1i64);
+            int64:k = 0i64;
+            while (k < 6i64) decreases (6i64 - k) { drop put16(@h.wire, is (k < 3i64) : 0i64 : 65535i64); k = k + 1i64; }
+            drop end_x(@h.wire);
+            drop x1(@h.wire, 46i64, 0i64, font);
+            drop list_push(@h.free_ids, font);
+        }
+        pass id;
+    }
+    string:theme = raw own_value("XCURSOR_THEME");
+    if (string_bytes(theme).len == 0i64) { theme = string_concat(h.theme, ""); }
+    CursorPicture:c = raw cursor_of_theme(theme, p, (h.cursor_size * (is (h.cursor_size <= 32i64) : h.scale_120 : 120i64)) / 120i64);
+    if (!c.good) {
+        // Our own
+        int64:scale = is (h.scale_120 > 180i64) : 2i64 : 1i64;
+        CursorSheet:s = raw cursor_sheet(scale);
+        CursorPlace:o = raw cursor_of(p);
+        int64:side = CURSOR_SIDE * scale;
+        c.width = side;
+        c.height = side;
+        c.x = o.x * scale;
+        c.y = o.y * scale;
+        List<uint8>:b = raw file_bytes(s.file, o.picture * side * side * 4i64, side * side * 4i64);
+        drop close_it(s.file);
+        if (b.count < side * side * 4i64) { pass id; }
+        c.pixels = move(b);
+    }
+    int64:map = raw new_id(h);
+    drop begin_x(@h.wire, 53i64, 32i64); drop put32(@h.wire, map); drop put32(@h.wire, h.root); drop put16(@h.wire, c.width); drop put16(@h.wire, c.height); drop end_x(@h.wire);
+    int64:g = raw new_id(h);
+    drop begin_x(@h.wire, 55i64, 0i64); drop put32(@h.wire, g); drop put32(@h.wire, map); drop put32(@h.wire, 0i64); drop end_x(@h.wire);
+    drop begin_x(@h.wire, 72i64, 2i64);
+    drop put32(@h.wire, map); drop put32(@h.wire, g); drop put16(@h.wire, c.width); drop put16(@h.wire, c.height); drop put16(@h.wire, 0i64); drop put16(@h.wire, 0i64); drop put8(@h.wire, 0i64); drop put8(@h.wire, 32i64); drop put16(@h.wire, 0i64);
+    drop put_all(@h.wire, c.pixels[0i64...4i64 * c.width * c.height]);
+    drop end_x(@h.wire);
+    int64:picture = raw new_id(h);
+    drop begin_x(@h.wire, h.ext[X_RENDER].major, 4i64); drop put32(@h.wire, picture); drop put32(@h.wire, map); drop put32(@h.wire, h.argb); drop put32(@h.wire, 0i64); drop end_x(@h.wire);
+    drop begin_x(@h.wire, h.ext[X_RENDER].major, 27i64); drop put32(@h.wire, id); drop put32(@h.wire, picture); drop put16(@h.wire, c.x); drop put16(@h.wire, c.y); drop end_x(@h.wire);
+    drop x1(@h.wire, h.ext[X_RENDER].major, 7i64, picture);
+    drop x1(@h.wire, 60i64, 0i64, g);
+    drop x1(@h.wire, 54i64, 0i64, map);
+    drop list_push(@h.free_ids, picture);
+    drop list_push(@h.free_ids, g);
+    drop list_push(@h.free_ids, map);
+    pass id;
+};
+func:pointer_index = int64(Pointer:p) pure never fails {
+    pick (p) {
+        (Pointer.Arrow) { pass 0i64; }, (Pointer.Hand) { pass 1i64; }, (Pointer.Text) { pass 2i64; }, (Pointer.Wait) { pass 3i64; }, (Pointer.Cross) { pass 4i64; }, (Pointer.Move) { pass 5i64; }, (Pointer.NotAllowed) { pass 6i64; }, (Pointer.Grab) { pass 7i64; },
+        (Pointer.Grabbing) { pass 8i64; }, (Pointer.ResizeX) { pass 9i64; }, (Pointer.ResizeY) { pass 10i64; }, (Pointer.ResizeDown) { pass 11i64; }, (Pointer.ResizeUp) { pass 12i64; }, (Pointer.Hidden) { pass 13i64; }
+    }
+};
+
+// --- Windows
+func:x_create = int64(X11Host->:h, int64:x, int64:y, int64:width, int64:height, bool:over) never fails {
+    int64:i = 0i64;
+    while (i < h.windows.count) decreases (h.windows.count - i) { if (!h.windows[i].there) { break; } i = i + 1i64; }
+    if (i == h.windows.count) { drop list_push(@h.windows, raw no_x_window()); }
+    XWindow:w = raw no_x_window();
+    w.there = true;
+    w.popup = over;
+    w.id = raw new_id(h);
+    w.width = width;
+    w.height = height;
+    w.root_x = x;
+    w.root_y = y;
+    drop begin_x(@h.wire, 1i64, h.depth);
+    drop put32(@h.wire, w.id);
+    drop put32(@h.wire, h.root);
+    drop put16(@h.wire, x);
+    drop put16(@h.wire, y);
+    drop put16(@h.wire, width);
+    drop put16(@h.wire, height);
+    drop put16(@h.wire, 0i64);
+    drop put16(@h.wire, 1i64);
+    drop put32(@h.wire, h.visual);
+    // No background, which would flash; what is there stays where it is when the size changes; and everything that happens to it
+    drop put32(@h.wire, 1i64 | 8i64 | 16i64 | 512i64 | 2048i64 | 8192i64);
+    drop put32(@h.wire, 0i64);
+    drop put32(@h.wire, 0i64);
+    drop put32(@h.wire, 1i64);
+    drop put32(@h.wire, is (over) : 1i64 : 0i64);
+    // Keys, exposure, visibility, structure, focus, properties; and the pointer where the newer way is missing
+    drop put32(@h.wire, 6520835i64 | (is (h.ext[X_INPUT].there) : 0i64 : 124i64));
+    drop put32(@h.wire, h.colormap);
+    drop end_x(@h.wire);
+    if (h.ext[X_INPUT].there) {
+        // Buttons, movement, enter, leave, and touches, of every pointer
+        drop begin_x(@h.wire, h.ext[X_INPUT].major, 46i64);
+        drop put32(@h.wire, w.id);
+        drop put16(@h.wire, 1i64);
+        drop put16(@h.wire, 0i64);
+        drop put16(@h.wire, 1i64);
+        drop put16(@h.wire, 1i64);
+        drop put32(@h.wire, 2i64 | 16i64 | 32i64 | 64i64 | 128i64 | 256i64 | 262144i64 | 524288i64 | 1048576i64);
+        drop end_x(@h.wire);
+    }
+    if (h.ext[X_PRESENT].there) { w.events = raw new_id(h); drop begin_x(@h.wire, h.ext[X_PRESENT].major, 3i64); drop put32(@h.wire, w.events); drop put32(@h.wire, w.id); drop put32(@h.wire, 2i64); drop end_x(@h.wire); }
+    drop one_number(@h.wire, w.id, h.atoms[A_NET_PID], CARDINAL, raw answer_of(sys(39i64)));
+    drop one_number(@h.wire, w.id, h.atoms[A_WINDOW_TYPE], ATOM, h.atoms[is (over) : A_TYPE_POPUP : A_TYPE_NORMAL]);
+    h.windows[i] = w;
+    pass i;
+};
+func:x_title = NIL(X11Host->:h, int64:id, fixed uint8[]:t) never fails {
+    drop set_bytes(@h.wire, id, h.atoms[A_NET_NAME], h.atoms[A_UTF8], t);
+    drop set_bytes(@h.wire, id, WM_NAME, h.atoms[A_UTF8], t);
+    pass NIL;
+};
+// The picture of a window stays at the server, and what was covered comes from there
+func:x_uncover = NIL(X11Host->:h, int64:i, int64:x, int64:y, int64:w, int64:ht) never fails {
+    if ((h.windows[i].pixmap == 0i64) || !h.windows[i].drawn) { pass NIL; }
+    drop begin_x(@h.wire, 62i64, 0i64);
+    drop put32(@h.wire, h.windows[i].pixmap);
+    drop put32(@h.wire, h.windows[i].id);
+    drop put32(@h.wire, h.gc);
+    drop put16(@h.wire, x); drop put16(@h.wire, y); drop put16(@h.wire, x); drop put16(@h.wire, y); drop put16(@h.wire, w); drop put16(@h.wire, ht);
+    drop end_x(@h.wire);
+    pass NIL;
+};
+func:x_segment = int64(X11Host->:h, int64:window, FrameBuffer:p) never fails {
+    int64:free = -1i64;
+    int64:k = 0i64;
+    while (k < h.segments.count) decreases (h.segments.count - k) {
+        XSegment:q = h.segments[k];
+        if (q.id == 0i64) { free = k; }
+        else if ((q.window == window) && (q.slot == p.slot) && !q.stale) { if (q.turn == p.turn) { pass k; } if (q.pending > 0i64) { h.segments[k].stale = true; } else { drop x_drop_segment(h, k); free = k; } }
+        k = k + 1i64;
+    }
+    int64:id = raw new_id(h);
+    drop begin_x(@h.wire, h.ext[X_SHM].major, 6i64);
+    drop put32(@h.wire, id);
+    drop put32(@h.wire, 1i64);                  // only read
+    drop send_file(@h.wire.line, p.file);
+    drop end_x(@h.wire);
+    XSegment:n = XSegment{ window: window, slot: p.slot, turn: p.turn, id: id, pending: 0i64, stale: false };
+    if (free >= 0i64) { h.segments[free] = n; pass free; }
+    drop list_push(@h.segments, n);
+    pass h.segments.count - 1i64;
+};
+func:x_drop_segment = NIL(X11Host->:h, int64:k) never fails { drop x1(@h.wire, h.ext[X_SHM].major, 2i64, h.segments[k].id); drop list_push(@h.free_ids, h.segments[k].id); h.segments[k].id = 0i64; pass NIL; };
+// The same without shared memory, as on another machine: the bytes go through the socket
+func:x_put_slowly = NIL(X11Host->:h, int64:target, FrameBuffer:p, PixelBox:b) never fails {
+    int64:width = b.x1 - b.x0;
+    int64:rows = (raw lower_x(h.wire.longest, 4194304i64) - 64i64) / (4i64 * width);
+    if (rows < 1i64) { pass NIL; }
+    int64:y = b.y0;
+    while (y < b.y1) decreases (b.y1 - y) {
+        int64:n = raw lower_x(rows, b.y1 - y);
+        drop begin_x(@h.wire, 72i64, 2i64);
+        drop put32(@h.wire, target); drop put32(@h.wire, h.gc); drop put16(@h.wire, width); drop put16(@h.wire, n); drop put16(@h.wire, b.x0); drop put16(@h.wire, y); drop put8(@h.wire, 0i64); drop put8(@h.wire, h.depth); drop put16(@h.wire, 0i64);
+        int64:k = 0i64;
+        while (k < n) decreases (n - k) {
+            List<uint8>:row = raw file_bytes(p.file, p.offset + ((y + k) * p.stride) + (4i64 * b.x0), 4i64 * width);
+            while (row.count < 4i64 * width) decreases ((4i64 * width) - row.count) { drop list_push(@row, 0u8); }
+            drop put_all(@h.wire, row[0i64...row.count]);
+            k = k + 1i64;
+        }
+        drop end_x(@h.wire);
+        y = y + n;
+    }
+    pass NIL;
+};
+func:lower_x = int64(int64:a, int64:b) pure never fails { pass is (a < b) : a : b; };
+func:higher_x = int64(int64:a, int64:b) pure never fails { pass is (a > b) : a : b; };
+
+// --- Selections: what was copied or chosen here, and elsewhere
+func:x_own = NIL(X11Host->:h, int64:window, bool:chosen, fixed uint8[]:t) never fails {
+    if (!(raw x_ok(h, window))) { pass NIL; }
+    if (chosen) { drop list_clear(@h.chosen_text); drop add_all(@h.chosen_text, t); h.chosen_window = window; h.chosen_time = h.time; }
+    else { drop list_clear(@h.clip_text); drop add_all(@h.clip_text, t); h.clip_window = window; h.clip_time = h.time; }
+    drop x3(@h.wire, 22i64, 0i64, h.windows[window].id, is (chosen) : PRIMARY : h.atoms[A_CLIPBOARD], h.time);
+    pass NIL;
+};
+func:x_ask = NIL(X11Host->:h, int64:window, int64:selection, int64:target, int64:time) never fails {
+    // Each question has a property of its own for a while: an answer that comes too late isn't taken for the next one's
+    h.paste_slot = (h.paste_slot + 1i64) & 3i64;
+    drop begin_x(@h.wire, 24i64, 0i64);
+    drop put32(@h.wire, h.windows[window].id);
+    drop put32(@h.wire, selection);
+    drop put32(@h.wire, target);
+    drop put32(@h.wire, h.atoms[A_OURS + h.paste_slot]);
+    drop put32(@h.wire, time);
+    drop end_x(@h.wire);
+    pass NIL;
+};
+func:x_paste = NIL(X11Host->:h, int64:window, bool:chosen, int64:now, HostEvents->:out) never fails {
+    if (!(raw x_ok(h, window))) { pass NIL; }
+    if (chosen && (h.chosen_window >= 0i64)) { drop put_input(out, window, raw ui_event(UiEventKind.Paste), h.chosen_text[0i64...h.chosen_text.count]); pass NIL; }
+    if (!chosen && (h.clip_window >= 0i64)) { drop put_input(out, window, raw ui_event(UiEventKind.Paste), h.clip_text[0i64...h.clip_text.count]); pass NIL; }
+    h.paste = 1i64;
+    h.paste_selection = is (chosen) : PRIMARY : h.atoms[A_CLIPBOARD];
+    h.paste_window = window;
+    h.paste_drops = false;
+    h.paste_until = now + PATIENCE;
+    drop list_clear(@h.paste_bytes);
+    drop x_ask(h, window, h.paste_selection, h.atoms[A_TARGETS], h.time);
+    pass NIL;
+};
+func:x_paste_ends = NIL(X11Host->:h, bool:well, int64:now, HostEvents->:out) never fails {
+    if (h.paste == 0i64) { pass NIL; }
+    int64:window = h.paste_window;
+    bool:files = h.paste_kind == h.atoms[A_URIS];
+    if (well && (raw x_ok(h, window))) {
+        List<uint8>:t = is (files) : raw paths_of(h.paste_bytes[0i64...h.paste_bytes.count]) : raw clean_text(h.paste_bytes[0i64...h.paste_bytes.count], h.paste_kind == STRING);
+        UiEvent:e = raw ui_event(is (h.paste_drops) : UiEventKind.Dropped : UiEventKind.Paste);
+        e.time_ns = now;
+        e.from = is (files) : 1i64 : 0i64;
+        e.x = h.drag_x;
+        e.y = h.drag_y;
+        drop put_input(out, window, e, t[0i64...t.count]);
+    }
+    if (h.paste_drops) {
+        if (!well && (raw x_ok(h, window))) { drop put_input(out, window, raw ui_event(UiEventKind.DragLeft), h.part[0i64...0i64]); }
+        if ((h.drag_from != 0i64) && (raw x_ok(h, window))) { drop tell_five(@h.wire, h.drag_from, 0i64, h.drag_from, h.atoms[A_XDND_FINISHED], h.windows[window].id, is (well) : 1i64 : 0i64, is (well) : h.atoms[A_XDND_COPY] : 0i64, 0i64, 0i64); }
+        h.drag_from = 0i64;
+        h.drag_window = -1i64;
+    }
+    h.paste = 0i64;
+    h.paste_until = -1i64;
+    List<uint8>:none = raw list_init::<uint8>(64i64);
+    h.paste_bytes = move(none);
+    pass NIL;
+};
+// The best of some kinds of text, or 0
+func:x_best = int64(X11Host->:h, fixed int64[]:kinds, bool:files) never fails {
+    int64[6]:want = [is (files) : h.atoms[A_URIS] : 0i64, h.atoms[A_UTF8], h.atoms[A_PLAIN_UTF8], h.atoms[A_PLAIN], STRING, h.atoms[A_TEXT]];
+    int64:k = 0i64;
+    while (k < 6i64) decreases (6i64 - k) { int64:i = 0i64; while (i < kinds.len) decreases (kinds.len - i) { if ((want[k] != 0i64) && (kinds[i] == want[k])) { pass want[k]; } i = i + 1i64; } k = k + 1i64; }
+    pass 0i64;
+};
+func:x_numbers = List<int64>(X11Host->:h, XMessage:m) never fails {
+    List<int64>:o = raw list_init::<int64>(16i64);
+    int64:n = (raw property_bytes(@h.wire, m)) / 4i64;
+    int64:i = 0i64;
+    while (i < n) decreases (n - i) { drop list_push(@o, raw g32(@h.wire, m, 32i64 + (4i64 * i))); i = i + 1i64; }
+    pass move(o);
+};
+// Somebody has answered a question of ours
+func:x_answered = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) never fails {
+    int64:property = raw g32(@h.wire, m, 20i64);
+    int64:asked = raw g32(@h.wire, m, 16i64);
+    if ((h.paste == 0i64) || (h.paste == 3i64) || ((raw g32(@h.wire, m, 12i64)) != h.paste_selection)) { pass NIL; }
+    if (property == 0i64) {
+        // Some know no TARGETS, and have a text all the same
+        if ((h.paste == 1i64) && (asked == h.atoms[A_TARGETS])) { h.paste = 2i64; h.paste_kind = h.atoms[A_UTF8]; h.paste_until = now + PATIENCE; drop x_ask(h, h.paste_window, h.paste_selection, h.paste_kind, h.time); }
+        else if ((h.paste == 2i64) && (asked == h.atoms[A_UTF8])) { h.paste_kind = STRING; h.paste_until = now + PATIENCE; drop x_ask(h, h.paste_window, h.paste_selection, STRING, h.time); }
+        else if ((h.paste == 2i64) && (asked == h.paste_kind)) { drop x_paste_ends(h, false, now, out); }
+        pass NIL;
+    }
+    if (property != h.atoms[A_OURS + h.paste_slot]) { pass NIL; }
+    drop get_property(@h.wire, raw g32(@h.wire, m, 8i64), property, true, 67108864i64, Q_PASTED, h.paste, h.paste_slot);
+    pass NIL;
+};
+// And here it is
+func:x_pasted = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) never fails {
+    if ((h.paste == 0i64) || (m.more != h.paste_slot) || (m.about != h.paste)) { pass NIL; }
+    int64:kind = raw g32(@h.wire, m, 8i64);
+    if (h.paste == 1i64) {
+        List<int64>:kinds = raw x_numbers(h, m);
+        int64:best = raw x_best(h, kinds[0i64...kinds.count], false);
+        if (best == 0i64) { drop x_paste_ends(h, false, now, out); pass NIL; }
+        h.paste = 2i64;
+        h.paste_kind = best;
+        h.paste_until = now + PATIENCE;
+        drop x_ask(h, h.paste_window, h.paste_selection, best, h.time);
+        pass NIL;
+    }
+    if ((h.paste == 2i64) && (kind == h.atoms[A_INCR])) { h.paste = 3i64; h.paste_until = now + PATIENCE; pass NIL; }
+    int64:n = raw property_bytes(@h.wire, m);
+    if (h.paste_bytes.count + n > MOST_MOVED) { drop x_paste_ends(h, false, now, out); pass NIL; }
+    drop bytes_of(@h.wire, m, 32i64, n, @h.paste_bytes);
+    if ((h.paste == 2i64) || (n == 0i64)) { drop x_paste_ends(h, kind != 0i64, now, out); }
+    else { h.paste_until = now + PATIENCE; }
+    pass NIL;
+};
+// One kind of our text into somebody's property. False when we don't have it in that way
+func:x_give = bool(X11Host->:h, int64:to, int64:property, int64:target, bool:chosen, int64:now) never fails {
+    if (target == h.atoms[A_TARGETS]) { int64[7]:all = [h.atoms[A_TARGETS], h.atoms[A_TIMESTAMP], h.atoms[A_UTF8], h.atoms[A_PLAIN_UTF8], h.atoms[A_TEXT], h.atoms[A_PLAIN], STRING]; drop set_numbers(@h.wire, to, property, ATOM, all[0i64...7i64]); pass true; }
+    if (target == h.atoms[A_TIMESTAMP]) { drop one_number(@h.wire, to, property, 19i64, is (chosen) : h.chosen_time : h.clip_time); pass true; }
+    int64:kind = is (target == h.atoms[A_TEXT]) : h.atoms[A_UTF8] : target;
+    if ((kind != h.atoms[A_UTF8]) && (kind != h.atoms[A_PLAIN_UTF8]) && (kind != h.atoms[A_PLAIN]) && (kind != STRING)) { pass false; }
+    List<uint8>:t = raw x_own_text(h, chosen, kind == STRING);
+    if (t.count > (raw lower_x(h.wire.longest, 1048576i64)) - 256i64) {
+        // Too long for one request: it goes in pieces, each when the one before was taken
+        if ((raw x_window_of(h, to)) < 0i64) { drop x3(@h.wire, 2i64, 0i64, to, 2048i64, 4194304i64); }
+        drop one_number(@h.wire, to, property, h.atoms[A_INCR], t.count);
+        int64:k = 0i64;
+        XGiving:g = XGiving{ there: true, window: to, property: property, kind: kind, chosen: chosen, at: 0i64, until: now + PATIENCE };
+        while (k < h.givings.count) decreases (h.givings.count - k) { if (!h.givings[k].there) { h.givings[k] = g; pass true; } k = k + 1i64; }
+        if (h.givings.count >= 64i64) { pass false; }
+        drop list_push(@h.givings, g);
+        pass true;
+    }
+    drop set_bytes(@h.wire, to, property, kind, t[0i64...t.count]);
+    pass true;
+};
+func:x_own_text = List<uint8>(X11Host->:h, bool:chosen, bool:latin) never fails {
+    List<uint8>:o = raw list_init::<uint8>(64i64);
+    if (chosen) { drop add_all(@o, h.chosen_text[0i64...h.chosen_text.count]); } else { drop add_all(@o, h.clip_text[0i64...h.clip_text.count]); }
+    if (!latin) { pass move(o); }
+    List<uint8>:l = raw list_init::<uint8>(o.count + 1i64);
+    int64:i = 0i64;
+    while (i < o.count) decreases (o.count - i) { Char:c = raw char_at(o[0i64...o.count], i); drop list_push(@l, is (c.c < 256u32) : c.c =>! uint8 : 63u8); i = i + c.size; }
+    pass move(l);
+};
+func:x_requested = NIL(X11Host->:h, XMessage:m, int64:now) never fails {
+    int64:to = raw g32(@h.wire, m, 12i64);
+    int64:selection = raw g32(@h.wire, m, 16i64);
+    int64:target = raw g32(@h.wire, m, 20i64);
+    int64:property = raw g32(@h.wire, m, 24i64);
+    int64:time = raw g32(@h.wire, m, 4i64);
+    bool:chosen = selection == PRIMARY;
+    bool:have = (chosen && (h.chosen_window >= 0i64)) || ((selection == h.atoms[A_CLIPBOARD]) && (h.clip_window >= 0i64));
+    if (property == 0i64) { property = target; }
+    bool:given = false;
+    if (have) { given = raw x_give(h, to, property, target, chosen, now); }
+    drop begin_x(@h.wire, 25i64, 0i64);
+    drop put32(@h.wire, to);
+    drop put32(@h.wire, 0i64);
+    drop put32(@h.wire, 31i64);
+    drop put32(@h.wire, time);
+    drop put32(@h.wire, to);
+    drop put32(@h.wire, selection);
+    drop put32(@h.wire, target);
+    drop put32(@h.wire, is (given) : property : 0i64);
+    drop put32(@h.wire, 0i64);
+    drop put32(@h.wire, 0i64);
+    drop end_x(@h.wire);
+    pass NIL;
+};
+// The reader has taken a piece
+func:x_next_piece = NIL(X11Host->:h, int64:window, int64:property, int64:now) never fails {
+    int64:k = 0i64;
+    while (k < h.givings.count) decreases (h.givings.count - k) {
+        XGiving:g = h.givings[k];
+        if (g.there && (g.window == window) && (g.property == property)) {
+            List<uint8>:t = raw x_own_text(h, g.chosen, g.kind == STRING);
+            int64:to = raw lower_x(t.count, g.at + (raw lower_x(h.wire.longest, 1048576i64)) - 256i64);
+            int64:from = raw lower_x(g.at, t.count);
+            drop set_bytes(@h.wire, window, property, g.kind, t[from...to]);
+            h.givings[k].at = to;
+            h.givings[k].until = now + PATIENCE;
+            // An empty piece is the last one
+            if (from == to) { h.givings[k].there = false; drop x3(@h.wire, 2i64, 0i64, window, 2048i64, 0i64); }
+        }
+        k = k + 1i64;
+    }
+    pass NIL;
+};
+
+// --- Somebody drags something over a window
+func:x_dragging = NIL(X11Host->:h, UiEventKind:kind, HostEvents->:out) never fails {
+    if (!(raw x_ok(h, h.drag_window))) { pass NIL; }
+    UiEvent:e = raw ui_event(kind);
+    e.time_ns = raw our_time(@h.clock, h.time, raw monotonic_ns());
+    e.x = h.drag_x;
+    e.y = h.drag_y;
+    e.from = is (h.drag_kind == h.atoms[A_URIS]) : 1i64 : 0i64;
+    drop put_input(out, h.drag_window, e, h.part[0i64...0i64]);
+    pass NIL;
+};
+func:x_drag_position = NIL(X11Host->:h, int64:window, XMessage:m, HostEvents->:out) never fails {
+    int64:place = raw g32(@h.wire, m, 20i64);
+    h.drag_time = raw g32(@h.wire, m, 24i64);
+    if (((raw g32(@h.wire, m, 12i64)) != h.drag_from) || (h.drag_from == 0i64)) { pass NIL; }
+    h.drag_window = window;
+    h.drag_x = (((place >> 16i64) - h.windows[window].root_x) * 7680i64) / h.scale_120;
+    h.drag_y = (((place & 65535i64) - h.windows[window].root_y) * 7680i64) / h.scale_120;
+    bool:can = h.drag_kind != 0i64;
+    if (can) { drop x_dragging(h, UiEventKind.DragOver, out); }
+    drop tell_five(@h.wire, h.drag_from, 0i64, h.drag_from, h.atoms[A_XDND_STATUS], h.windows[window].id, is (can) : 1i64 : 0i64, 0i64, 0i64, is (can) : h.atoms[A_XDND_COPY] : 0i64);
+    pass NIL;
+};
+
+// --- What happens
+func:x_mods = NIL(X11Host->:h, int64:state) never fails { h.keyboard.mods = (state & 255i64) =>! uint32; h.keyboard.group = (state >> 13i64) & 3i64; pass NIL; };
+func:x_pointer_event = UiEvent(X11Host->:h, UiEventKind:kind, int64:time) never fails {
+    UiEvent:e = raw ui_event(kind);
+    e.time_ns = time;
+    e.x = h.pointer_x;
+    e.y = h.pointer_y;
+    e.mods = raw event_mods(@h.keyboard);
+    pass e;
+};
+// Places in 1/65536 pixels
+func:x_place = NIL(X11Host->:h, int64:x, int64:y, int64:rx, int64:ry) never fails {
+    h.pointer_x = (((x * 120i64) / h.scale_120) + 512i64) >> 10i64;
+    h.pointer_y = (((y * 120i64) / h.scale_120) + 512i64) >> 10i64;
+    h.root_x = rx >> 16i64;
+    h.root_y = ry >> 16i64;
+    pass NIL;
+};
+func:x_button = NIL(X11Host->:h, int64:w, int64:b, bool:down, int64:time, HostEvents->:out) never fails {
+    if ((b >= 4i64) && (b <= 7i64)) {
+        // A wheel that has only steps
+        if (!down) { pass NIL; }
+        UiEvent:e = raw x_pointer_event(h, UiEventKind.Wheel, time);
+        if (b < 6i64) { e.dy = is (b == 4i64) : NOTCH * 64i64 : 0i64 - (NOTCH * 64i64); } else { e.dx = is (b == 6i64) : NOTCH * 64i64 : 0i64 - (NOTCH * 64i64); }
+        drop put_input(out, w, e, h.part[0i64...0i64]);
+        pass NIL;
+    }
+    if (b > 9i64) { pass NIL; }
+    // A menu with the pointer hears of presses anywhere: one beside it means that it should go
+    if (down && h.windows[w].popup && ((h.pointer_x < 0i64) || (h.pointer_y < 0i64) || (h.pointer_x >= (raw x_logical(h, h.windows[w].width)) << 6i64) || (h.pointer_y >= (raw x_logical(h, h.windows[w].height)) << 6i64))) { drop put_host(out, raw host_event(HostEventKind.CloseAsked, w), h.part[0i64...0i64]); pass NIL; }
+    UiEvent:e = raw x_pointer_event(h, is (down) : UiEventKind.ButtonDown : UiEventKind.ButtonUp, time);
+    e.button = b;
+    drop put_input(out, w, e, h.part[0i64...0i64]);
+    pass NIL;
+};
+func:bits_in = int64(int64:v) pure never fails { int64:n = 0i64; int64:k = 0i64; while (k < 32i64) decreases (32i64 - k) { if (((v >> k) & 1i64) != 0i64) { n = n + 1i64; } k = k + 1i64; } pass n; };
+// The axes of a device that scrolls, out of its description
+func:x_wheels = NIL(X11Host->:h, XMessage:m, int64:at, int64:count, int64:device) never fails {
+    // Those of this device are said anew
+    int64:k = h.wheels.count;
+    while (k > 0i64) decreases k { k = k - 1i64; if (h.wheels[k].device == device) { h.wheels[k] = h.wheels[h.wheels.count - 1i64]; discard(raw list_pop(@h.wheels)); } }
+    int64:p = at;
+    int64:n = count;
+    while ((n > 0i64) && (p < m.to - m.from)) decreases n {
+        n = n - 1i64;
+        if (((raw g16(@h.wire, m, p)) == 3i64) && (h.wheels.count < 64i64)) {
+            int64:step = ((raw s32(@h.wire, m, p + 16i64)) << 16i64) | ((raw g32(@h.wire, m, p + 20i64)) >> 16i64);
+            drop list_push(@h.wheels, XWheel{ device: device, source: raw g16(@h.wire, m, p + 4i64), number: raw g16(@h.wire, m, p + 6i64), across: (raw g16(@h.wire, m, p + 8i64)) == 2i64, step: step, last: 0i64, known: false });
+        }
+        int64:words = raw g16(@h.wire, m, p + 2i64);
+        if (words == 0i64) { break; }
+        p = p + (4i64 * words);
+    }
+    pass NIL;
+};
+func:x_scrolls = bool(X11Host->:h, int64:device, int64:source) never fails { int64:k = 0i64; while (k < h.wheels.count) decreases (h.wheels.count - k) { if ((h.wheels[k].device == device) && (h.wheels[k].source == source)) { pass true; } k = k + 1i64; } pass false; };
+func:on_input = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) never fails {
+    int64:what = raw g16(@h.wire, m, 8i64);
+    int64:device = raw g16(@h.wire, m, 10i64);
+    h.time = raw g32(@h.wire, m, 12i64);
+    int64:time = raw our_time(@h.clock, h.time, now);
+    if (what == 1i64) { drop x_wheels(h, m, 32i64, raw g16(@h.wire, m, 16i64), device); pass NIL; }
+    int64:w = raw x_window_of(h, raw g32(@h.wire, m, 24i64));
+    if ((what == 7i64) || (what == 8i64)) {
+        // Axes count on while the pointer is elsewhere: what they said before is no beginning any more
+        int64:k = 0i64;
+        while (k < h.wheels.count) decreases (h.wheels.count - k) { h.wheels[k].known = false; k = k + 1i64; }
+        h.keyboard.mods = ((raw g32(@h.wire, m, 64i64)) & 255i64) =>! uint32;
+        if (what == 8i64) {
+            // Not when a button's grab only ends or begins
+            if ((h.pointer_window >= 0i64) && ((raw g8(@h.wire, m, 18i64)) == 0i64)) { drop put_input(out, h.pointer_window, raw x_pointer_event(h, UiEventKind.PointerLeave, time), h.part[0i64...0i64]); h.pointer_window = -1i64; }
+            pass NIL;
+        }
+        if (w < 0i64) { pass NIL; }
+        h.pointer_window = w;
+        drop x_place(h, raw s32(@h.wire, m, 40i64), raw s32(@h.wire, m, 44i64), raw s32(@h.wire, m, 32i64), raw s32(@h.wire, m, 36i64));
+        drop put_input(out, w, raw x_pointer_event(h, UiEventKind.PointerMove, time), h.part[0i64...0i64]);
+        pass NIL;
+    }
+    if (w < 0i64) { pass NIL; }
+    int64:source = raw g16(@h.wire, m, 52i64);
+    int64:flags = raw g32(@h.wire, m, 56i64);
+    h.keyboard.mods = ((raw g32(@h.wire, m, 72i64)) & 255i64) =>! uint32;
+    h.keyboard.group = raw g8(@h.wire, m, 79i64);
+    h.windows[w].root_x = ((raw s32(@h.wire, m, 32i64)) - (raw s32(@h.wire, m, 40i64))) >> 16i64;
+    h.windows[w].root_y = ((raw s32(@h.wire, m, 36i64)) - (raw s32(@h.wire, m, 44i64))) >> 16i64;
+    drop x_place(h, raw s32(@h.wire, m, 40i64), raw s32(@h.wire, m, 44i64), raw s32(@h.wire, m, 32i64), raw s32(@h.wire, m, 36i64));
+    int64:detail = raw g32(@h.wire, m, 16i64);
+    if ((what == 4i64) || (what == 5i64)) {
+        // The server also makes buttons of what its axes say
+        if (((flags & 65536i64) != 0i64) && (detail >= 4i64) && (detail <= 7i64)) { pass NIL; }
+        drop x_button(h, w, detail, what == 4i64, time, out);
+    }
+    else if (what == 6i64) {
+        int64:buttons = raw g16(@h.wire, m, 48i64);
+        int64:words = raw g16(@h.wire, m, 50i64);
+        int64:masks = 80i64 + (4i64 * buttons);
+        int64:values = masks + (4i64 * words);
+        int64:dx = 0i64;
+        int64:dy = 0i64;
+        bool:scrolled = false;
+        bool:fine = false;
+        int64:k = 0i64;
+        while (k < h.wheels.count) decreases (h.wheels.count - k) {
+            XWheel:q = h.wheels[k];
+            if ((q.device == device) && (q.source == source) && (q.number < 32i64 * words)) {
+                int64:word = q.number >> 5i64;
+                int64:bit = q.number & 31i64;
+                if ((((raw g32(@h.wire, m, masks + (4i64 * word))) >> bit) & 1i64) != 0i64) {
+                    // How many values come before it
+                    int64:before = raw bits_in((raw g32(@h.wire, m, masks + (4i64 * word))) & ((1i64 << bit) - 1i64));
+                    int64:j = 0i64;
+                    while (j < word) decreases (word - j) { before = before + (raw bits_in(raw g32(@h.wire, m, masks + (4i64 * j)))); j = j + 1i64; }
+                    int64:v = ((raw s32(@h.wire, m, values + (8i64 * before))) << 16i64) | ((raw g32(@h.wire, m, values + (8i64 * before) + 4i64)) >> 16i64);
+                    if (q.known && (q.step != 0i64)) {
+                        int64:d = v - q.last;
+                        if ((d > 655360000i64) || (d < -655360000i64)) { d = 0i64; }
+                        int64:by = 0i64 - ((d * NOTCH * 64i64) / q.step);
+                        if ((d % q.step) != 0i64) { fine = true; }
+                        if (q.across) { dx = dx + by; } else { dy = dy + by; }
+                        scrolled = true;
+                    }
+                    h.wheels[k].last = v;
+                    h.wheels[k].known = true;
+                }
+            }
+            k = k + 1i64;
+        }
+        if (scrolled && ((dx != 0i64) || (dy != 0i64))) { UiEvent:e = raw x_pointer_event(h, UiEventKind.Wheel, time); e.dx = dx; e.dy = dy; e.fine = fine; drop put_input(out, w, e, h.part[0i64...0i64]); }
+        else { h.pointer_window = w; drop put_input(out, w, raw x_pointer_event(h, UiEventKind.PointerMove, time), h.part[0i64...0i64]); }
+    }
+    else if ((what >= 18i64) && (what <= 20i64)) {
+        UiEvent:e = raw x_pointer_event(h, is (what == 18i64) : UiEventKind.FingerDown : (is (what == 19i64) : UiEventKind.FingerMove : UiEventKind.FingerUp), time);
+        e.button = detail;
+        drop put_input(out, w, e, h.part[0i64...0i64]);
+    }
+    pass NIL;
+};
+func:x_focus = NIL(X11Host->:h, int64:w, bool:comes, int64:now, HostEvents->:out) never fails {
+    if (h.windows[w].active == comes) { pass NIL; }
+    h.windows[w].active = comes;
+    drop x_tell(h, w, out);
+    drop give_keyboard(@h.keyboard, is (comes) : w : (is (h.keyboard.window == w) : -1i64 : h.keyboard.window), now, out);
+    h.keyboard.between = 0i64;
+    pass NIL;
+};
+func:on_client = NIL(X11Host->:h, int64:w, XMessage:m, int64:now, HostEvents->:out) never fails {
+    int64:kind = raw g32(@h.wire, m, 8i64);
+    int64:first = raw g32(@h.wire, m, 12i64);
+    int64:second = raw g32(@h.wire, m, 16i64);
+    if (kind == h.atoms[A_WM_PROTOCOLS]) {
+        if (first == h.atoms[A_WM_DELETE_WINDOW]) { drop put_host(out, raw host_event(HostEventKind.CloseAsked, w), h.part[0i64...0i64]); }
+        else if (first == h.atoms[A_PING]) { drop tell_five(@h.wire, h.root, 1572864i64, h.windows[w].id, kind, first, second, h.windows[w].id, 0i64, 0i64); }
+        else if (first == h.atoms[A_SYNC_REQUEST]) { h.windows[w].sync_low = raw g32(@h.wire, m, 20i64); h.windows[w].sync_high = raw g32(@h.wire, m, 24i64); h.windows[w].sync_asked = true; }
+    }
+    else if (kind == h.atoms[A_XDND_ENTER]) {
+        h.drag_from = first;
+        h.drag_version = second >> 24i64;
+        h.drag_window = w;
+        int64[3]:kinds = [raw g32(@h.wire, m, 20i64), raw g32(@h.wire, m, 24i64), raw g32(@h.wire, m, 28i64)];
+        h.drag_kind = raw x_best(h, kinds[0i64...3i64], true);
+        if ((second & 1i64) != 0i64) { drop get_property(@h.wire, first, h.atoms[A_XDND_TYPES], false, 1024i64, Q_TYPES, first, 0i64); }
+    }
+    else if (kind == h.atoms[A_XDND_POSITION]) { drop x_drag_position(h, w, m, out); }
+    else if (kind == h.atoms[A_XDND_LEAVE]) { if ((first == h.drag_from) && !h.paste_drops) { if (h.drag_kind != 0i64) { drop x_dragging(h, UiEventKind.DragLeft, out); } h.drag_from = 0i64; h.drag_window = -1i64; } }
+    else if (kind == h.atoms[A_XDND_DROP]) {
+        if (first != h.drag_from) { pass NIL; }
+        if (h.drag_kind == 0i64) { drop tell_five(@h.wire, first, 0i64, first, h.atoms[A_XDND_FINISHED], h.windows[w].id, 0i64, 0i64, 0i64, 0i64); h.drag_from = 0i64; h.drag_window = -1i64; pass NIL; }
+        h.paste = 2i64;
+        h.paste_selection = h.atoms[A_XDND_SELECTION];
+        h.paste_window = w;
+        h.paste_drops = true;
+        h.paste_kind = h.drag_kind;
+        h.paste_until = now + PATIENCE;
+        drop list_clear(@h.paste_bytes);
+        drop x_ask(h, w, h.paste_selection, h.drag_kind, raw g32(@h.wire, m, 20i64));
+    }
+    pass NIL;
+};
+func:x_shown = NIL(X11Host->:h, int64:i, HostEvents->:out) never fails { if (h.windows[i].waits) { h.windows[i].waits = false; h.windows[i].due = -1i64; drop x_may(h, i, out); } pass NIL; };
+func:on_x_event = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) never fails {
+    int64:k = m.kind;
+    if (k == 35i64) {
+        int64:who = raw g8(@h.wire, m, 1i64);
+        if (h.ext[X_INPUT].there && (who == h.ext[X_INPUT].major)) { drop on_input(h, m, now, out); }
+        else if (h.ext[X_PRESENT].there && (who == h.ext[X_PRESENT].major) && ((raw g16(@h.wire, m, 8i64)) == 1i64)) {
+            int64:w = raw x_window_of(h, raw g32(@h.wire, m, 16i64));
+            if (w >= 0i64) { if ((raw g32(@h.wire, m, 20i64)) == (h.windows[w].serial & 4294967295i64)) { drop x_shown(h, w, out); } }
+        }
+        pass NIL;
+    }
+    if (h.ext[X_SHM].there && (k == h.ext[X_SHM].event)) {
+        int64:id = raw g32(@h.wire, m, 12i64);
+        int64:s = 0i64;
+        while (s < h.segments.count) decreases (h.segments.count - s) {
+            if ((h.segments[s].id == id) && (h.segments[s].pending > 0i64)) {
+                h.segments[s].pending = h.segments[s].pending - 1i64;
+                if (h.segments[s].pending == 0i64) {
+                    HostEvent:r = raw host_event(HostEventKind.Released, h.segments[s].window);
+                    r.a = h.segments[s].slot;
+                    r.b = h.segments[s].turn;
+                    if (raw x_ok(h, r.window)) { drop put_host(out, r, h.part[0i64...0i64]); }
+                    if (h.segments[s].stale) { drop x_drop_segment(h, s); }
+                }
+            }
+            s = s + 1i64;
+        }
+        pass NIL;
+    }
+    if (h.ext[X_XKB].there && (k == h.ext[X_XKB].event)) {
+        int64:sort = raw g8(@h.wire, m, 1i64);
+        if (sort == 2i64) { h.keyboard.mods = (raw g8(@h.wire, m, 9i64)) =>! uint32; h.keyboard.group = raw g8(@h.wire, m, 13i64); }
+        else if (sort <= 1i64) { drop x_ask_map(h); }
+        pass NIL;
+    }
+    if (h.ext[X_FIXES].there && (k == h.ext[X_FIXES].event)) { pass NIL; }
+    pick (k) {
+        (2i64) { drop on_x_key(h, m, true, now, out); },
+        (3i64) { drop on_x_key(h, m, false, now, out); },
+        (4i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 12i64)); if (w >= 0i64) { drop x_core_place(h, m); drop x_button(h, w, raw g8(@h.wire, m, 1i64), true, raw our_time(@h.clock, h.time, now), out); } },
+        (5i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 12i64)); if (w >= 0i64) { drop x_core_place(h, m); drop x_button(h, w, raw g8(@h.wire, m, 1i64), false, raw our_time(@h.clock, h.time, now), out); } },
+        (6i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 12i64)); if (w >= 0i64) { drop x_core_place(h, m); h.pointer_window = w; drop put_input(out, w, raw x_pointer_event(h, UiEventKind.PointerMove, raw our_time(@h.clock, h.time, now)), h.part[0i64...0i64]); } },
+        (7i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 12i64)); if (w >= 0i64) { drop x_core_place(h, m); h.pointer_window = w; drop put_input(out, w, raw x_pointer_event(h, UiEventKind.PointerMove, now), h.part[0i64...0i64]); } },
+        (8i64) { if (h.pointer_window >= 0i64) { drop put_input(out, h.pointer_window, raw x_pointer_event(h, UiEventKind.PointerLeave, now), h.part[0i64...0i64]); } h.pointer_window = -1i64; },
+        (9i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 4i64)); if ((w >= 0i64) && ((raw g8(@h.wire, m, 1i64)) != 5i64) && ((raw g8(@h.wire, m, 8i64)) != 1i64) && ((raw g8(@h.wire, m, 8i64)) != 2i64)) { drop x_focus(h, w, true, now, out); } },
+        (10i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 4i64)); if ((w >= 0i64) && ((raw g8(@h.wire, m, 1i64)) != 5i64) && ((raw g8(@h.wire, m, 8i64)) != 1i64) && ((raw g8(@h.wire, m, 8i64)) != 2i64)) { drop x_focus(h, w, false, now, out); } },
+        (12i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 4i64)); if (w >= 0i64) { drop x_uncover(h, w, raw g16(@h.wire, m, 8i64), raw g16(@h.wire, m, 10i64), raw g16(@h.wire, m, 12i64), raw g16(@h.wire, m, 14i64)); } },
+        (15i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 4i64)); if (w >= 0i64) { bool:c = (raw g8(@h.wire, m, 8i64)) == 2i64; if (c != h.windows[w].covered) { h.windows[w].covered = c; drop x_tell(h, w, out); if (!c) { drop x_may(h, w, out); } } } },
+        (18i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 8i64)); if (w >= 0i64) { h.windows[w].mapped = false; drop x_tell(h, w, out); } },
+        (19i64) { int64:w = raw x_window_of(h, raw g32(@h.wire, m, 8i64)); if (w >= 0i64) { h.windows[w].mapped = true; h.windows[w].waits = false; drop x_tell(h, w, out); drop x_may(h, w, out); } },
+        (22i64) { drop on_x_size(h, m, out); },
+        (28i64) { drop on_x_property(h, m, now, out); },
+        (29i64) {
+            int64:selection = raw g32(@h.wire, m, 12i64);
+            if (selection == PRIMARY) { h.chosen_window = -1i64; } else if (selection == h.atoms[A_CLIPBOARD]) { h.clip_window = -1i64; }
+        },
+        (30i64) { drop x_requested(h, m, now); },
+        (31i64) { drop x_answered(h, m, now, out); },
+        (33i64) {
+            int64:to = raw g32(@h.wire, m, 4i64);
+            int64:w = raw x_window_of(h, to);
+            if (w >= 0i64) { drop on_client(h, w, m, now, out); }
+            else if ((to == h.root) && ((raw g32(@h.wire, m, 8i64)) == h.atoms[A_MANAGER]) && ((raw g32(@h.wire, m, 16i64)) == h.atoms[A_SETTINGS_OWNER])) { drop x_ask_settings(h); }
+        },
+        (*) { }
+    }
+    pass NIL;
+};
+func:x_core_place = NIL(X11Host->:h, XMessage:m) never fails {
+    h.time = raw g32(@h.wire, m, 4i64);
+    drop x_mods(h, raw g16(@h.wire, m, 28i64));
+    drop x_place(h, (raw s16(@h.wire, m, 24i64)) * 65536i64, (raw s16(@h.wire, m, 26i64)) * 65536i64, (raw s16(@h.wire, m, 20i64)) * 65536i64, (raw s16(@h.wire, m, 22i64)) * 65536i64);
+    pass NIL;
+};
+func:on_x_key = NIL(X11Host->:h, XMessage:m, bool:down, int64:now, HostEvents->:out) never fails {
+    int64:w = raw x_window_of(h, raw g32(@h.wire, m, 12i64));
+    if (w < 0i64) { pass NIL; }
+    h.time = raw g32(@h.wire, m, 4i64);
+    XKey:k = XKey{ window: w, code: raw g8(@h.wire, m, 1i64), down: down, mods: raw g16(@h.wire, m, 28i64), time: raw our_time(@h.clock, h.time, now) };
+    if ((h.maps_asked > 0i64) && (h.early_keys.count < 1024i64)) { drop list_push(@h.early_keys, k); pass NIL; }
+    drop x_key(h, k, out);
+    pass NIL;
+};
+func:x_key = NIL(X11Host->:h, XKey:k, HostEvents->:out) never fails {
+    if (!(raw x_ok(h, k.window))) { pass NIL; }
+    drop x_mods(h, k.mods);
+    // With a menu's grab the keys go to the menu's window, and to whom that belongs
+    if (h.keyboard.window < 0i64) { h.keyboard.window = k.window; }
+    drop key_said(@h.keyboard, k.code, k.down, k.time, out);
+    pass NIL;
+};
+func:on_x_size = NIL(X11Host->:h, XMessage:m, HostEvents->:out) never fails {
+    int64:w = raw x_window_of(h, raw g32(@h.wire, m, 8i64));
+    if (w < 0i64) { pass NIL; }
+    int64:width = raw higher_x(raw g16(@h.wire, m, 20i64), 1i64);
+    int64:height = raw higher_x(raw g16(@h.wire, m, 22i64), 1i64);
+    // Where it is on the screen: the window manager says it, or one has to ask, since the place is that in its frame
+    if (m.sent || h.windows[w].popup) { h.windows[w].root_x = raw s16(@h.wire, m, 16i64); h.windows[w].root_y = raw s16(@h.wire, m, 18i64); }
+    else { drop begin_x(@h.wire, 40i64, 0i64); drop put32(@h.wire, h.windows[w].id); drop put32(@h.wire, h.root); drop put32(@h.wire, 0i64); drop end_asking(@h.wire, Q_PLACE, w, h.windows[w].id); }
+    if ((width == h.windows[w].width) && (height == h.windows[w].height)) { if (h.windows[w].sync_asked && h.windows[w].drawn) { drop x_say_drawn(h, w); } pass NIL; }
+    h.windows[w].width = raw lower_x(width, LARGEST);
+    h.windows[w].height = raw lower_x(height, LARGEST);
+    h.windows[w].drawn = false;
+    if (h.windows[w].mapped) { drop x_tell(h, w, out); drop x_may(h, w, out); }
+    pass NIL;
+};
+// The window manager waits with the next size until the picture for this one is there
+func:x_say_drawn = NIL(X11Host->:h, int64:w) never fails {
+    h.windows[w].sync_asked = false;
+    if (h.windows[w].counter != 0i64) { drop begin_x(@h.wire, h.ext[X_SYNC].major, 3i64); drop put32(@h.wire, h.windows[w].counter); drop put32(@h.wire, h.windows[w].sync_high); drop put32(@h.wire, h.windows[w].sync_low); drop end_x(@h.wire); }
+    pass NIL;
+};
+func:on_x_property = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) never fails {
+    int64:window = raw g32(@h.wire, m, 4i64);
+    int64:atom = raw g32(@h.wire, m, 8i64);
+    bool:gone = (raw g8(@h.wire, m, 16i64)) == 1i64;
+    h.time = raw g32(@h.wire, m, 12i64);
+    int64:w = raw x_window_of(h, window);
+    if (gone) { drop x_next_piece(h, window, atom, now); }
+    if (w >= 0i64) {
+        if ((h.paste == 3i64) && !gone && (atom == h.atoms[A_OURS + h.paste_slot]) && (w == h.paste_window)) { drop get_property(@h.wire, window, atom, true, 67108864i64, Q_PASTED, 3i64, h.paste_slot); }
+        else if (atom == h.atoms[A_STATE]) { drop get_property(@h.wire, window, atom, false, 64i64, Q_STATE, w, window); }
+    }
+    else if ((window == h.root) && (atom == RESOURCE_MANAGER)) { drop get_property(@h.wire, h.root, RESOURCE_MANAGER, false, 262144i64, Q_RESOURCES, 0i64, 0i64); }
+    else if ((window == h.settings) && (atom == h.atoms[A_SETTINGS]) && !gone) { drop get_property(@h.wire, window, atom, false, 262144i64, Q_SETTINGS, 0i64, 0i64); }
+    pass NIL;
+};
+
+// --- Answers
+func:x_ask_map = NIL(X11Host->:h) never fails {
+    drop begin_x(@h.wire, h.ext[X_XKB].major, 8i64);
+    drop put16(@h.wire, 256i64);
+    drop put16(@h.wire, 7i64);
+    int64:k = 0i64;
+    while (k < 10i64) decreases (10i64 - k) { drop put16(@h.wire, 0i64); k = k + 1i64; }
+    drop end_asking(@h.wire, Q_MAP, 0i64, 0i64);
+    h.maps_asked = h.maps_asked + 1i64;
+    pass NIL;
+};
+func:x_ask_settings = NIL(X11Host->:h) never fails { drop begin_x(@h.wire, 23i64, 0i64); drop put32(@h.wire, h.atoms[A_SETTINGS_OWNER]); drop end_asking(@h.wire, Q_SETTINGS_OWNER, 0i64, 0i64); pass NIL; };
+func:on_answer = NIL(X11Host->:h, XMessage:m, int64:now, HostEvents->:out) never fails {
+    pick (m.what) {
+        (Q_SYNC) { if (m.about == 1i64) { h.told = true; } },
+        (Q_ATOM) { if ((m.about >= 0i64) && (m.about < ATOMS)) { h.atoms[m.about] = raw g32(@h.wire, m, 8i64); } },
+        (Q_EXTENSION) { if ((m.about >= 0i64) && (m.about < EXTENSIONS)) { h.ext[m.about] = XExtension{ there: (raw g8(@h.wire, m, 8i64)) != 0i64, major: raw g8(@h.wire, m, 9i64), event: raw g8(@h.wire, m, 10i64), mistake: raw g8(@h.wire, m, 11i64) }; } },
+        (Q_MAP) {
+            List<uint8>:b = raw list_init::<uint8>(4096i64);
+            drop bytes_of(@h.wire, m, 0i64, m.to - m.from, @b);
+            h.keyboard.map = raw keymap_of_server(b[0i64...b.count]);
+            h.maps_asked = h.maps_asked - 1i64;
+            int64:i = 0i64;
+            while ((h.maps_asked == 0i64) && (i < h.early_keys.count)) decreases (h.early_keys.count - i) { XKey:k = h.early_keys[i]; drop x_key(h, k, out); i = i + 1i64; }
+            if (h.maps_asked == 0i64) { drop list_clear(@h.early_keys); }
+        },
+        (Q_STATE) {
+            if (!(raw x_ok(h, m.about))) { pass NIL; }
+            if (h.windows[m.about].id != m.more) { pass NIL; }
+            List<int64>:l = raw x_numbers(h, m);
+            int64:s = 0i64;
+            bool:away = false;
+            int64:both = 0i64;
+            int64:i = 0i64;
+            while (i < l.count) decreases (l.count - i) { if ((l[i] == h.atoms[A_MAX_VERT]) || (l[i] == h.atoms[A_MAX_HORZ])) { both = both + 1i64; } else if (l[i] == h.atoms[A_FULLSCREEN]) { s = s | WINDOW_FULL; } else if (l[i] == h.atoms[A_HIDDEN]) { away = true; } i = i + 1i64; }
+            if (both >= 2i64) { s = s | WINDOW_MAXIMIZED; }
+            if ((s != h.windows[m.about].states) || (away != h.windows[m.about].minimized)) { h.windows[m.about].states = s; h.windows[m.about].minimized = away; drop x_tell(h, m.about, out); if (!away) { drop x_may(h, m.about, out); } }
+        },
+        (Q_RESOURCES) { List<uint8>:b = raw list_init::<uint8>(1024i64); drop bytes_of(@h.wire, m, 32i64, raw property_bytes(@h.wire, m), @b); drop x_resources(h, b[0i64...b.count], out); },
+        (Q_SETTINGS_OWNER) {
+            int64:w = raw g32(@h.wire, m, 8i64);
+            h.settings = w;
+            if (w != 0i64) { drop x3(@h.wire, 2i64, 0i64, w, 2048i64, 4325376i64); drop get_property(@h.wire, w, h.atoms[A_SETTINGS], false, 262144i64, Q_SETTINGS, 0i64, 0i64); }
+        },
+        (Q_SETTINGS) { drop list_clear(@h.part); List<uint8>:b = raw list_init::<uint8>(1024i64); drop bytes_of(@h.wire, m, 32i64, raw property_bytes(@h.wire, m), @b); drop add_all(@h.part, b[0i64...b.count]); drop x_settings(h, out); },
+        (Q_PLACE) { if (raw x_ok(h, m.about)) { if (h.windows[m.about].id == m.more) { h.windows[m.about].root_x = raw s16(@h.wire, m, 12i64); h.windows[m.about].root_y = raw s16(@h.wire, m, 14i64); } } },
+        (Q_MONITORS) {
+            drop list_clear(@h.monitors);
+            int64:n = raw g32(@h.wire, m, 12i64);
+            int64:at = 32i64;
+            while ((n > 0i64) && (at + 24i64 <= m.to - m.from) && (h.monitors.count < 64i64)) decreases n {
+                n = n - 1i64;
+                int64:x = raw s16(@h.wire, m, at + 8i64);
+                int64:y = raw s16(@h.wire, m, at + 10i64);
+                drop list_push(@h.monitors, PixelBox{ x0: x, y0: y, x1: x + (raw g16(@h.wire, m, at + 12i64)), y1: y + (raw g16(@h.wire, m, at + 14i64)) });
+                at = at + 24i64 + (4i64 * (raw g16(@h.wire, m, at + 6i64)));
+            }
+        },
+        (Q_DEVICES) {
+            int64:n = raw g16(@h.wire, m, 8i64);
+            int64:at = 32i64;
+            while ((n > 0i64) && (at + 12i64 <= m.to - m.from)) decreases n {
+                n = n - 1i64;
+                int64:device = raw g16(@h.wire, m, at);
+                int64:count = raw g16(@h.wire, m, at + 6i64);
+                int64:p = at + 12i64 + (((raw g16(@h.wire, m, at + 8i64)) + 3i64) & ~3i64);
+                drop x_wheels(h, m, p, count, device);
+                while ((count > 0i64) && (p + 4i64 <= m.to - m.from)) decreases count { count = count - 1i64; int64:words = raw g16(@h.wire, m, p + 2i64); if (words == 0i64) { break; } p = p + (4i64 * words); }
+                at = p;
+            }
+        },
+        (Q_FORMATS) {
+            int64:n = raw g32(@h.wire, m, 8i64);
+            int64:at = 32i64;
+            while ((n > 0i64) && (at + 28i64 <= m.to - m.from)) decreases n {
+                n = n - 1i64;
+                if (((raw g8(@h.wire, m, at + 4i64)) == 1i64) && ((raw g8(@h.wire, m, at + 5i64)) == 32i64) && ((raw g16(@h.wire, m, at + 8i64)) == 16i64) && ((raw g16(@h.wire, m, at + 12i64)) == 8i64) && ((raw g16(@h.wire, m, at + 16i64)) == 0i64) && ((raw g16(@h.wire, m, at + 20i64)) == 24i64) && ((raw g16(@h.wire, m, at + 22i64)) == 255i64)) { h.argb = raw g32(@h.wire, m, at); }
+                at = at + 28i64;
+            }
+        },
+        (Q_PASTED) { drop x_pasted(h, m, now, out); },
+        (Q_TYPES) { if (m.about == h.drag_from) { List<int64>:l = raw x_numbers(h, m); h.drag_kind = raw x_best(h, l[0i64...l.count], true); } },
+        (Q_BIG) { int64:n = (raw g32(@h.wire, m, 8i64)) * 4i64; if (n > h.wire.longest) { h.wire.longest = n; } },
+        (Q_SHM) { h.shm_works = ((raw g16(@h.wire, m, 8i64)) > 1i64) || (((raw g16(@h.wire, m, 8i64)) == 1i64) && ((raw g16(@h.wire, m, 10i64)) >= 2i64)); },
+        (*) { }
+    }
+    pass NIL;
+};
+func:on_mistake = NIL(X11Host->:h, XMessage:m, HostEvents->:out) never fails {
+    h.mistakes = h.mistakes + 1i64;
+    if (m.what == Q_MAP) { h.maps_asked = h.maps_asked - 1i64; drop list_clear(@h.early_keys); }
+    // Another machine's server can't see our memory: from now on everything goes through the socket
+    if (h.ext[X_SHM].there && ((raw g8(@h.wire, m, 10i64)) == h.ext[X_SHM].major) && h.shm_works) {
+        h.shm_works = false;
+        int64:k = 0i64;
+        while (k < h.segments.count) decreases (h.segments.count - k) {
+            if ((h.segments[k].id != 0i64) && (h.segments[k].pending > 0i64)) { HostEvent:r = raw host_event(HostEventKind.Released, h.segments[k].window); r.a = h.segments[k].slot; r.b = h.segments[k].turn; if (raw x_ok(h, r.window)) { drop put_host(out, r, h.part[0i64...0i64]); } }
+            h.segments[k].id = 0i64;
+            k = k + 1i64;
+        }
+        k = 0i64;
+        // The program draws everything again when it is told its size
+        while (k < h.windows.count) decreases (h.windows.count - k) { if (h.windows[k].there && h.windows[k].mapped) { h.windows[k].drawn = false; drop put_host(out, raw host_event(HostEventKind.DrawAll, k), h.part[0i64...0i64]); h.windows[k].waits = false; drop x_may(h, k, out); } k = k + 1i64; }
+    }
+    pass NIL;
+};
+func:x_take = NIL(X11Host->:h, int64:now, HostEvents->:out) never fails {
+    if (h.wire.line.gone) { pass NIL; }
+    drop read_line(@h.wire.line);
+    bool:ended = h.wire.line.gone;
+    h.wire.line.gone = false;
+    int64:turns = h.wire.line.got.count + 1i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        XMessage:m = raw next_x(@h.wire);
+        if (m.kind < 0i64) { break; }
+        if (m.kind == 0i64) { drop on_mistake(h, m, out); } else if (m.kind == 1i64) { drop on_answer(h, m, now, out); } else { drop on_x_event(h, m, now, out); }
+        if (h.wire.line.gone || (h.begins && h.told)) { break; }
+    }
+    if (ended) { h.wire.line.gone = true; }
+    // Answers say only the last 16 bits of their number
+    if (h.wire.quiet > 30000i64) { drop x_sync(h, 0i64); }
+    drop write_line(@h.wire.line);
+    pass NIL;
+};
+
+// --- Beginning
+func:x_round = NIL(X11Host->:h, HostEvents->:out, int64:until) never fails {
+    h.told = false;
+    h.begins = true;
+    drop x_sync(h, 1i64);
+    int64:turns = 100000i64;
+    while (!h.told && !h.wire.line.gone && (turns > 0i64)) decreases turns {
+        turns = turns - 1i64;
+        drop x_take(h, raw monotonic_ns(), out);
+        if (h.told || h.wire.line.gone) { break; }
+        if ((raw monotonic_ns()) >= until) { h.wire.line.gone = true; break; }
+        drop x_wait(h, until);
+    }
+    h.begins = false;
+    pass NIL;
+};
+func:x_wait = NIL(X11Host->:h, int64:until) never fails {
+    List<WaitFile>:f = raw list_init::<WaitFile>(1i64);
+    drop list_push(@f, WaitFile{ file: h.wire.line.socket => int64, reads: true, writes: h.wire.line.out.count > 0i64 });
+    drop wait_for(f[0i64...f.count], until);
+    pass NIL;
+};
+// The server's first words: what it has, and which numbers are ours. False when it doesn't want us
+func:x_setup = bool(X11Host->:h, int64:screen, int64:until) never fails {
+    int64:turns = 100000i64;
+    int64:bytes = 0i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        drop write_line(@h.wire.line);
+        drop read_line(@h.wire.line);
+        int64:have = h.wire.line.got.count - h.wire.line.read;
+        XMessage:all = XMessage{ kind: 0i64, sent: false, what: 0i64, about: 0i64, more: 0i64, from: h.wire.line.read, to: h.wire.line.got.count };
+        if (have >= 8i64) { bytes = 8i64 + (4i64 * (raw g16(@h.wire, all, 6i64))); if (have >= bytes) { break; } }
+        if (h.wire.line.gone || ((raw monotonic_ns()) >= until)) { h.trouble = "the X server doesn't answer"; pass false; }
+        drop x_wait(h, until);
+    }
+    XMessage:m = XMessage{ kind: 0i64, sent: false, what: 0i64, about: 0i64, more: 0i64, from: h.wire.line.read, to: h.wire.line.read + bytes };
+    h.wire.line.read = m.to;
+    if ((raw g8(@h.wire, m, 0i64)) != 1i64) {
+        drop list_clear(@h.part);
+        drop bytes_of(@h.wire, m, 8i64, raw g8(@h.wire, m, 1i64), @h.part);
+        fixed uint8[]:said = h.part[0i64...h.part.count];
+        h.trouble = string_concat("the X server refuses: ", string_from_bytes(said.ptr, said.len));
+        pass false;
+    }
+    h.base = raw g32(@h.wire, m, 12i64);
+    h.mask = raw g32(@h.wire, m, 16i64);
+    h.wire.longest = 4i64 * (raw g16(@h.wire, m, 26i64));
+    int64:roots = raw g8(@h.wire, m, 28i64);
+    if ((raw g8(@h.wire, m, 30i64)) != 0i64) { h.trouble = "the X server has its bytes in the other order"; pass false; }
+    int64:at = 40i64 + (((raw g16(@h.wire, m, 24i64)) + 3i64) & ~3i64) + (8i64 * (raw g8(@h.wire, m, 29i64)));
+    int64:n = 0i64;
+    while (n < roots) decreases (roots - n) {
+        int64:depths = raw g8(@h.wire, m, at + 39i64);
+        int64:p = at + 40i64;
+        int64:best = 0i64;
+        int64:visual = 0i64;
+        while (depths > 0i64) decreases depths {
+            depths = depths - 1i64;
+            int64:depth = raw g8(@h.wire, m, p);
+            int64:count = raw g16(@h.wire, m, p + 2i64);
+            p = p + 8i64;
+            while (count > 0i64) decreases count {
+                count = count - 1i64;
+                // Eight bits for each colour, red above green above blue, and nothing else with them where that is there
+                if (((raw g8(@h.wire, m, p + 4i64)) == 4i64) && ((raw g32(@h.wire, m, p + 8i64)) == 16711680i64) && ((raw g32(@h.wire, m, p + 12i64)) == 65280i64) && ((raw g32(@h.wire, m, p + 16i64)) == 255i64) && ((depth == 24i64) || ((depth == 32i64) && (best == 0i64))) && (best != 24i64)) { best = depth; visual = raw g32(@h.wire, m, p); }
+                p = p + 24i64;
+            }
+        }
+        if ((n == screen) || (n == 0i64)) {
+            h.root = raw g32(@h.wire, m, at);
+            h.screen_w = raw g16(@h.wire, m, at + 20i64);
+            h.screen_h = raw g16(@h.wire, m, at + 22i64);
+            h.depth = best;
+            h.visual = visual;
+        }
+        at = p;
+        n = n + 1i64;
+    }
+    if ((h.depth == 0i64) || (h.root == 0i64)) { h.trouble = "the X server has no screen with 24 bits for a colour"; pass false; }
+    pass true;
+};
+func:x_words = NIL(X11Host->:h, bool:extensions) never fails {
+    string:names = is (extensions) : raw extension_names() : raw atom_names();
+    fixed uint8[]:t = string_bytes(names);
+    int64:from = 0i64;
+    int64:n = 0i64;
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) {
+        if (t[i] == 32u8) {
+            drop begin_x(@h.wire, is (extensions) : 98i64 : 16i64, 0i64);
+            drop put16(@h.wire, i - from);
+            drop put16(@h.wire, 0i64);
+            drop put_all(@h.wire, t[from...i]);
+            drop end_asking(@h.wire, is (extensions) : Q_EXTENSION : Q_ATOM, n, 0i64);
+            n = n + 1i64;
+            from = i + 1i64;
+        }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+fixed int64:NO_MATTER = 99i64;
+// Says which version of an extension is spoken, by two numbers of 16 or 32 bits
+func:x_version = NIL(X11Host->:h, int64:which, int64:minor, int64:a, int64:b, bool:long, int64:what) never fails {
+    if (!h.ext[which].there) { pass NIL; }
+    drop begin_x(@h.wire, h.ext[which].major, minor);
+    if (long) { drop put32(@h.wire, a); drop put32(@h.wire, b); } else { drop put16(@h.wire, a); drop put16(@h.wire, b); }
+    drop end_asking(@h.wire, what, 0i64, 0i64);
+    pass NIL;
+};
+pub func:x11_host_on = X11Host(int32:socket, fixed uint8[]:secret, int64:screen, int64:until) never fails {
+    X11Host:h = raw empty_x(socket);
+    if (socket < 0i32) { h.wire.line.gone = true; h.trouble = "no X server"; pass move(h); }
+    drop greet_x(@h.wire, secret);
+    if (!(raw x_setup(@h, screen, until))) { h.wire.line.gone = true; pass move(h); }
+    HostEvents:none = raw host_events();
+    drop x_words(@h, true);
+    drop x_words(@h, false);
+    drop x_round(@h, @none, until);
+    if (h.ext[X_BIG].there) { drop begin_x(@h.wire, h.ext[X_BIG].major, 0i64); drop end_asking(@h.wire, Q_BIG, 0i64, 0i64); }
+    if (h.ext[X_SHM].there) { drop begin_x(@h.wire, h.ext[X_SHM].major, 0i64); drop end_asking(@h.wire, Q_SHM, 0i64, 0i64); }
+    drop x_version(@h, X_XKB, 0i64, 1i64, 0i64, false, NO_MATTER);
+    drop x_version(@h, X_INPUT, 47i64, 2i64, 2i64, false, NO_MATTER);
+    drop x_version(@h, X_FIXES, 0i64, 5i64, 0i64, true, NO_MATTER);
+    drop x_version(@h, X_SYNC, 0i64, 259i64, 0i64, false, NO_MATTER);
+    drop x_version(@h, X_RANDR, 0i64, 1i64, 5i64, true, NO_MATTER);
+    drop x_version(@h, X_PRESENT, 0i64, 1i64, 0i64, true, NO_MATTER);
+    drop x_version(@h, X_RENDER, 0i64, 0i64, 11i64, true, NO_MATTER);
+    if (h.ext[X_XKB].there) {
+        // Another keyboard, another map, and other modifiers are said; and a key that is held only goes down again and again
+        drop begin_x(@h.wire, h.ext[X_XKB].major, 1i64);
+        drop put16(@h.wire, 256i64); drop put16(@h.wire, 7i64); drop put16(@h.wire, 0i64); drop put16(@h.wire, 7i64); drop put16(@h.wire, 255i64); drop put16(@h.wire, 255i64);
+        drop end_x(@h.wire);
+        drop begin_x(@h.wire, h.ext[X_XKB].major, 21i64);
+        drop put16(@h.wire, 256i64); drop put16(@h.wire, 0i64); drop put32(@h.wire, 1i64); drop put32(@h.wire, 1i64); drop put32(@h.wire, 0i64); drop put32(@h.wire, 0i64); drop put32(@h.wire, 0i64);
+        drop end_asking(@h.wire, NO_MATTER, 0i64, 0i64);
+        drop x_ask_map(@h);
+    }
+    if (h.ext[X_INPUT].there) { drop begin_x(@h.wire, h.ext[X_INPUT].major, 48i64); drop put16(@h.wire, 0i64); drop put16(@h.wire, 0i64); drop end_asking(@h.wire, Q_DEVICES, 0i64, 0i64); }
+    if (h.ext[X_RANDR].there) { drop begin_x(@h.wire, h.ext[X_RANDR].major, 42i64); drop put32(@h.wire, h.root); drop put8(@h.wire, 1i64); drop put8(@h.wire, 0i64); drop put16(@h.wire, 0i64); drop end_asking(@h.wire, Q_MONITORS, 0i64, 0i64); }
+    if (h.ext[X_RENDER].there) { drop begin_x(@h.wire, h.ext[X_RENDER].major, 1i64); drop end_asking(@h.wire, Q_FORMATS, 0i64, 0i64); }
+    // Changes of the resources, and of who manages the settings
+    drop x3(@h.wire, 2i64, 0i64, h.root, 2048i64, 4325376i64);
+    drop get_property(@h.wire, h.root, RESOURCE_MANAGER, false, 262144i64, Q_RESOURCES, 0i64, 0i64);
+    drop x_ask_settings(@h);
+    h.colormap = raw new_id(@h);
+    drop x3(@h.wire, 78i64, 0i64, h.colormap, h.root, h.visual);
+    int64:one = raw new_id(@h);
+    drop begin_x(@h.wire, 53i64, h.depth); drop put32(@h.wire, one); drop put32(@h.wire, h.root); drop put16(@h.wire, 1i64); drop put16(@h.wire, 1i64); drop end_x(@h.wire);
+    h.gc = raw new_id(@h);
+    drop begin_x(@h.wire, 55i64, 0i64); drop put32(@h.wire, h.gc); drop put32(@h.wire, one); drop put32(@h.wire, 65536i64); drop put32(@h.wire, 0i64); drop end_x(@h.wire);
+    drop x1(@h.wire, 54i64, 0i64, one);
+    drop list_push(@h.free_ids, one);
+    drop x_round(@h, @none, until);
+    // What the settings' owner says takes one more way
+    drop x_round(@h, @none, until);
+    h.ok = !h.wire.line.gone;
+    if (!h.ok) { h.trouble = "the X server doesn't answer"; }
+    h.startup = raw own_value("DESKTOP_STARTUP_ID");
+    h.keyboard.between = 0i64;
+    pass move(h);
+};
+// `display` as in DISPLAY, or "" for what that says
+pub func:x11_host = X11Host(string:display) never fails {
+    string:d = string_concat(display, "");
+    if (string_bytes(d).len == 0i64) { d = raw own_value("DISPLAY"); }
+    XWhere:w = raw read_display(string_bytes(d));
+    List<uint8>:secret = raw own_cookie(w.number);
+    int64:screen = 0i64;
+    fixed uint8[]:t = string_bytes(d);
+    if (t.len > 2i64) { if ((t[t.len - 2i64] == 46u8) && (t[t.len - 1i64] >= 48u8) && (t[t.len - 1i64] <= 57u8) && (w.host_to < t.len - 2i64)) { screen = (t[t.len - 1i64] => int64) - 48i64; } }
+    pass (raw x11_host_on(raw connect_x(t), secret[0i64...secret.count], screen, (raw monotonic_ns()) + FIRST_WAIT));
+};
+// The text to everybody who waits for a program to have begun
+func:x_begun = NIL(X11Host->:h, int64:id) never fails {
+    string:all = string_concat("remove: ID=", h.startup);
+    fixed uint8[]:t = string_bytes(all);
+    int64:at = 0i64;
+    while (at <= t.len) decreases (t.len + 1i64 - at) {
+        drop begin_x(@h.wire, 25i64, 0i64);
+        drop put32(@h.wire, h.root);
+        drop put32(@h.wire, 4194304i64);
+        drop put8(@h.wire, 33i64);
+        drop put8(@h.wire, 8i64);
+        drop put16(@h.wire, 0i64);
+        drop put32(@h.wire, id);
+        drop put32(@h.wire, h.atoms[is (at == 0i64) : A_STARTUP_BEGIN : A_STARTUP]);
+        int64:k = 0i64;
+        while (k < 20i64) decreases (20i64 - k) { drop put8(@h.wire, is (at + k < t.len) : t[is (at + k < t.len) : at + k : 0i64] => int64 : 0i64); k = k + 1i64; }
+        drop end_x(@h.wire);
+        at = at + 20i64;
+    }
+    h.startup = "";
+    pass NIL;
+};
+// Where something goes that stands beside or under a place, in pixels of the screen: on the other side where there is no room, and inside of the monitor in any case
+#[derive(Copy)]
+pub struct:PopupPlace = { int64:x; int64:y; };
+pub func:popup_place = PopupPlace(PixelBox:screen, PixelBox:at, int64:width, int64:height, bool:beside) pure never fails {
+    int64:x = is (beside) : at.x1 : at.x0;
+    int64:y = is (beside) : at.y0 : at.y1;
+    if (beside && (x + width > screen.x1) && (at.x0 - width >= screen.x0)) { x = at.x0 - width; }
+    if (!beside && (y + height > screen.y1) && (at.y0 - height >= screen.y0)) { y = at.y0 - height; }
+    if (x + width > screen.x1) { x = screen.x1 - width; }
+    if (y + height > screen.y1) { y = screen.y1 - height; }
+    if (x < screen.x0) { x = screen.x0; }
+    if (y < screen.y0) { y = screen.y0; }
+    pass PopupPlace{ x: x, y: y };
+};
+func:x_to_root = NIL(X11Host->:h, int64:w, int64:kind, int64:a, int64:b, int64:c, int64:d, int64:e) never fails { drop tell_five(@h.wire, h.root, 1572864i64, h.windows[w].id, kind, a, b, c, d, e); pass NIL; };
+
+// How many of our requests the server has not understood
+pub func:x_mistakes = int64(X11Host->:h) never fails { pass h.mistakes; };
+
+impl:X11Host:Host = {
+    func:files_of = NIL(Self->:self, List<WaitFile>->:out) never fails { if (!self.wire.line.gone) { drop list_push(out, WaitFile{ file: self.wire.line.socket => int64, reads: true, writes: self.wire.line.out.count > 0i64 }); } pass NIL; };
+    func:next_moment = int64(Self->:self) never fails {
+        if (self.slow_window >= 0i64) { pass 0i64; }
+        int64:t = self.paste_until;
+        int64:k = 0i64;
+        while (k < self.givings.count) decreases (self.givings.count - k) { if (self.givings[k].there) { if ((t < 0i64) || (self.givings[k].until < t)) { t = self.givings[k].until; } } k = k + 1i64; }
+        k = 0i64;
+        while (k < self.windows.count) decreases (self.windows.count - k) { if (self.windows[k].there && self.windows[k].waits && (self.windows[k].due >= 0i64)) { if ((t < 0i64) || (self.windows[k].due < t)) { t = self.windows[k].due; } } k = k + 1i64; }
+        pass t;
+    };
+    func:take_in = NIL(Self->:self, int64:now, HostEvents->:out) never fails {
+        bool:was = self.wire.line.gone;
+        drop x_take(self, now, out);
+        if ((self.paste != 0i64) && (now >= self.paste_until)) { drop x_paste_ends(self, false, now, out); }
+        if (self.slow_window >= 0i64) { HostEvent:r = raw host_event(HostEventKind.Released, self.slow_window); r.a = self.slow_slot; r.b = self.slow_turn; self.slow_window = -1i64; if (raw x_ok(self, r.window)) { drop put_host(out, r, self.part[0i64...0i64]); } }
+        int64:k = 0i64;
+        while (k < self.givings.count) decreases (self.givings.count - k) { if (self.givings[k].there && (now >= self.givings[k].until)) { self.givings[k].there = false; } k = k + 1i64; }
+        k = 0i64;
+        while (k < self.windows.count) decreases (self.windows.count - k) { if (self.windows[k].there && self.windows[k].waits && (self.windows[k].due >= 0i64) && (now >= self.windows[k].due)) { drop x_shown(self, k, out); } k = k + 1i64; }
+        if (self.wire.line.gone && !was) { drop put_host(out, raw host_event(HostEventKind.Lost, -1i64), string_bytes("the X server is gone")); }
+        pass NIL;
+    };
+    func:write_out = NIL(Self->:self) never fails { if (!self.wire.line.gone) { drop write_line(@self.wire.line); } pass NIL; };
+    func:open_window = int64(Self->:self, WindowWish->:w) never fails {
+        if (self.wire.line.gone || !self.ok) { pass -1i64; }
+        int64:i = raw x_create(self, 0i64, 0i64, raw sane_size(raw scaled(w.width, self.scale_120)), raw sane_size(raw scaled(w.height, self.scale_120)), false);
+        int64:id = self.windows[i].id;
+        self.windows[i].framed = w.framed;
+        drop x_title(self, id, string_bytes(w.title));
+        List<uint8>:class = raw list_init::<uint8>(64i64);
+        drop add_all(@class, string_bytes(w.name));
+        drop list_push(@class, 0u8);
+        drop add_all(@class, string_bytes(w.name));
+        drop list_push(@class, 0u8);
+        drop set_bytes(@self.wire, id, WM_CLASS, STRING, class[0i64...class.count]);
+        buffer:u = buffer_new(390i64);
+        discard(raw answer_of(sys(63i64, u[0i64...390i64].ptr)));
+        int64:n = 65i64;
+        while (n < 130i64) decreases (130i64 - n) { if (u[n] == 0u8) { break; } n = n + 1i64; }
+        drop set_bytes(@self.wire, id, 36i64, STRING, u[65i64...n]);
+        if (self.ext[X_SYNC].there) {
+            int64:c = raw new_id(self);
+            self.windows[i].counter = c;
+            drop x3(@self.wire, self.ext[X_SYNC].major, 2i64, c, 0i64, 0i64);
+            drop one_number(@self.wire, id, self.atoms[A_SYNC_COUNTER], CARDINAL, c);
+        }
+        int64[3]:speaks = [self.atoms[A_WM_DELETE_WINDOW], self.atoms[A_PING], self.atoms[A_SYNC_REQUEST]];
+        drop set_numbers(@self.wire, id, self.atoms[A_WM_PROTOCOLS], ATOM, speaks[0i64...(is (self.ext[X_SYNC].there) : 3i64 : 2i64)]);
+        int64[9]:hints = [3i64, 1i64, 1i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+        drop set_numbers(@self.wire, id, WM_HINTS, WM_HINTS, hints[0i64...9i64]);
+        int64[18]:sizes = [24i64, 0i64, 0i64, self.windows[i].width, self.windows[i].height, raw scaled(raw higher_x(w.least_w, 1i64), self.scale_120), raw scaled(raw higher_x(w.least_h, 1i64), self.scale_120), 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+        drop set_numbers(@self.wire, id, WM_NORMAL_HINTS, WM_SIZE_HINTS, sizes[0i64...18i64]);
+        int64[5]:frame = [2i64, 0i64, is (w.framed) : 1i64 : 0i64, 0i64, 0i64];
+        drop set_numbers(@self.wire, id, self.atoms[A_MOTIF], self.atoms[A_MOTIF], frame[0i64...5i64]);
+        drop one_number(@self.wire, id, self.atoms[A_XDND_AWARE], ATOM, 5i64);
+        if (w.full) { drop one_number(@self.wire, id, self.atoms[A_STATE], ATOM, self.atoms[A_FULLSCREEN]); self.windows[i].states = WINDOW_FULL; }
+        if (string_bytes(self.startup).len > 0i64) { string:s = string_concat(self.startup, ""); drop set_bytes(@self.wire, id, self.atoms[A_STARTUP_ID], self.atoms[A_UTF8], string_bytes(s)); }
+        drop x1(@self.wire, 8i64, 0i64, id);
+        if (string_bytes(self.startup).len > 0i64) { drop x_begun(self, id); }
+        pass i;
+    };
+    func:open_popup = int64(Self->:self, int64:parent, PopupWish:w) never fails {
+        if (self.wire.line.gone || !(raw x_ok(self, parent))) { pass -1i64; }
+        XWindow:o = self.windows[parent];
+        PixelBox:at = PixelBox{ x0: o.root_x + (raw scaled(w.x, self.scale_120)), y0: o.root_y + (raw scaled(w.y, self.scale_120)), x1: o.root_x + (raw scaled(w.x + w.w, self.scale_120)), y1: o.root_y + (raw scaled(w.y + w.h, self.scale_120)) };
+        PixelBox:screen = PixelBox{ x0: 0i64, y0: 0i64, x1: self.screen_w, y1: self.screen_h };
+        int64:k = 0i64;
+        while (k < self.monitors.count) decreases (self.monitors.count - k) { PixelBox:b = self.monitors[k]; if ((at.x0 >= b.x0) && (at.x0 < b.x1) && (at.y0 >= b.y0) && (at.y0 < b.y1)) { screen = b; } k = k + 1i64; }
+        int64:width = raw sane_size(raw scaled(w.width, self.scale_120));
+        int64:height = raw sane_size(raw scaled(w.height, self.scale_120));
+        PopupPlace:p = raw popup_place(screen, at, width, height, w.beside);
+        int64:i = raw x_create(self, p.x, p.y, width, height, true);
+        drop one_number(@self.wire, self.windows[i].id, WM_TRANSIENT_FOR, WINDOW, o.id);
+        drop x1(@self.wire, 8i64, 0i64, self.windows[i].id);
+        if (w.grabs) {
+            drop begin_x(@self.wire, 26i64, 1i64);
+            drop put32(@self.wire, self.windows[i].id); drop put16(@self.wire, 76i64); drop put8(@self.wire, 1i64); drop put8(@self.wire, 1i64); drop put32(@self.wire, 0i64); drop put32(@self.wire, 0i64); drop put32(@self.wire, 0i64);
+            drop end_asking(@self.wire, NO_MATTER, 0i64, 0i64);
+            self.grabbed = i;
+        }
+        pass i;
+    };
+    func:close_window = NIL(Self->:self, int64:window) never fails {
+        if (!(raw x_ok(self, window))) { pass NIL; }
+        XWindow:w = self.windows[window];
+        self.windows[window].there = false;
+        if (self.grabbed == window) { drop x1(@self.wire, 27i64, 0i64, 0i64); self.grabbed = -1i64; }
+        int64:k = 0i64;
+        while (k < self.segments.count) decreases (self.segments.count - k) { if ((self.segments[k].id != 0i64) && (self.segments[k].window == window)) { drop x_drop_segment(self, k); } k = k + 1i64; }
+        if (w.pixmap != 0i64) { drop x1(@self.wire, 54i64, 0i64, w.pixmap); drop list_push(@self.free_ids, w.pixmap); }
+        if (w.counter != 0i64) { drop x1(@self.wire, self.ext[X_SYNC].major, 6i64, w.counter); drop list_push(@self.free_ids, w.counter); }
+        drop x1(@self.wire, 4i64, 0i64, w.id);
+        // Its own number isn't used again: others may still speak of it
+        if (self.pointer_window == window) { self.pointer_window = -1i64; }
+        if (self.keyboard.window == window) { self.keyboard.window = -1i64; self.keyboard.held = -1i64; }
+        if (self.clip_window == window) { self.clip_window = -1i64; }
+        if (self.chosen_window == window) { self.chosen_window = -1i64; }
+        if (self.paste_window == window) { self.paste = 0i64; self.paste_until = -1i64; }
+        if (self.drag_window == window) { self.drag_window = -1i64; self.drag_from = 0i64; }
+        pass NIL;
+    };
+    func:surface_of = SurfaceDesc(Self->:self, int64:window, bool:gpu) never fails {
+        bool:there = raw x_ok(self, window);
+        SurfaceDesc:d = raw surface_desc(SurfaceKind.Shared, is (there) : self.windows[is (there) : window : 0i64].width : 1i64, is (there) : self.windows[is (there) : window : 0i64].height : 1i64);
+        if (gpu && there) { d.way = GpuWay.XWindow; d.x_window = self.windows[window].id; }
+        pass move(d);
+    };
+    func:show = NIL(Self->:self, int64:window, FrameBuffer:picture, GpuDmaBufImage:_~image, fixed PixelBox[]:damage) never fails {
+        if (!(raw x_ok(self, window)) || self.wire.line.gone) { pass NIL; }
+        XWindow:w = self.windows[window];
+        if (picture.kind == BufferKind.Shared) {
+            bool:whole = !w.drawn || (w.pixmap == 0i64) || (w.pixmap_w != picture.width) || (w.pixmap_h != picture.height) || (damage.len == 0i64) || (damage.len > 64i64);
+            if ((w.pixmap == 0i64) || (w.pixmap_w != picture.width) || (w.pixmap_h != picture.height)) {
+                if (w.pixmap != 0i64) { drop x1(@self.wire, 54i64, 0i64, w.pixmap); drop list_push(@self.free_ids, w.pixmap); }
+                int64:map = raw new_id(self);
+                drop begin_x(@self.wire, 53i64, self.depth); drop put32(@self.wire, map); drop put32(@self.wire, self.root); drop put16(@self.wire, picture.width); drop put16(@self.wire, picture.height); drop end_x(@self.wire);
+                self.windows[window].pixmap = map;
+                self.windows[window].pixmap_w = picture.width;
+                self.windows[window].pixmap_h = picture.height;
+            }
+            List<PixelBox>:boxes = raw list_init::<PixelBox>(8i64);
+            if (whole) { drop list_push(@boxes, PixelBox{ x0: 0i64, y0: 0i64, x1: picture.width, y1: picture.height }); }
+            int64:n = 0i64;
+            while (!whole && (n < damage.len)) decreases (damage.len - n) { drop list_push(@boxes, damage[n]); n = n + 1i64; }
+            bool:shared = self.shm_works && ((picture.stride % 4i64) == 0i64);
+            int64:s = is (shared) : raw x_segment(self, window, picture) : -1i64;
+            n = 0i64;
+            while (n < boxes.count) decreases (boxes.count - n) {
+                PixelBox:b = boxes[n];
+                if (s >= 0i64) {
+                    drop begin_x(@self.wire, self.ext[X_SHM].major, 3i64);
+                    drop put32(@self.wire, self.windows[window].pixmap); drop put32(@self.wire, self.gc);
+                    drop put16(@self.wire, picture.stride / 4i64); drop put16(@self.wire, picture.height);
+                    drop put16(@self.wire, b.x0); drop put16(@self.wire, b.y0); drop put16(@self.wire, b.x1 - b.x0); drop put16(@self.wire, b.y1 - b.y0);
+                    drop put16(@self.wire, b.x0); drop put16(@self.wire, b.y0);
+                    drop put8(@self.wire, self.depth); drop put8(@self.wire, 2i64); drop put8(@self.wire, is (n == boxes.count - 1i64) : 1i64 : 0i64); drop put8(@self.wire, 0i64);
+                    drop put32(@self.wire, self.segments[s].id); drop put32(@self.wire, picture.offset);
+                    drop end_x(@self.wire);
+                }
+                else { drop x_put_slowly(self, self.windows[window].pixmap, picture, b); }
+                n = n + 1i64;
+            }
+            if (s >= 0i64) { self.segments[s].pending = self.segments[s].pending + 1i64; }
+            self.windows[window].drawn = true;
+            n = 0i64;
+            while (n < boxes.count) decreases (boxes.count - n) { drop x_uncover(self, window, boxes[n].x0, boxes[n].y0, boxes[n].x1 - boxes[n].x0, boxes[n].y1 - boxes[n].y0); n = n + 1i64; }
+            if (s < 0i64) { self.slow_slot = picture.slot; self.slow_turn = picture.turn; self.slow_window = window; }
+        }
+        else { self.windows[window].drawn = true; }
+        if (w.sync_asked) { drop x_say_drawn(self, window); }
+        self.windows[window].waits = true;
+        if (self.ext[X_PRESENT].there) {
+            self.windows[window].serial = (w.serial + 1i64) & 2147483647i64;
+            // At the screen's next turn, whichever that is
+            drop begin_x(@self.wire, self.ext[X_PRESENT].major, 2i64);
+            drop put32(@self.wire, w.id); drop put32(@self.wire, self.windows[window].serial); drop put32(@self.wire, 0i64);
+            drop put32(@self.wire, 0i64); drop put32(@self.wire, 0i64); drop put32(@self.wire, 1i64); drop put32(@self.wire, 0i64); drop put32(@self.wire, 0i64); drop put32(@self.wire, 0i64);
+            drop end_x(@self.wire);
+            // And should that never come, all the same
+            self.windows[window].due = (raw monotonic_ns()) + (12i64 * FRAME_NS);
+        }
+        else { self.windows[window].due = (raw monotonic_ns()) + FRAME_NS; }
+        pass NIL;
+    };
+    func:do_wish = NIL(Self->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, int64:now, HostEvents->:out) never fails {
+        if (self.wire.line.gone || !(raw x_ok(self, window))) { pass NIL; }
+        pick (wish.kind) {
+            (WishKind.Copy) { drop x_own(self, window, false, bytes); },
+            (WishKind.CopyChosen) { drop x_own(self, window, true, bytes); },
+            (WishKind.Paste) { drop x_paste(self, window, false, now, out); },
+            (WishKind.PasteChosen) { drop x_paste(self, window, true, now, out); },
+            (*) { }
+        }
+        if (self.windows[window].popup) { pass NIL; }
+        pick (wish.kind) {
+            (WishKind.Title) { drop x_title(self, self.windows[window].id, bytes); },
+            (WishKind.Minimize) { drop x_to_root(self, window, self.atoms[A_CHANGE_STATE], 3i64, 0i64, 0i64, 0i64, 0i64); },
+            (WishKind.Maximize) { drop x_to_root(self, window, self.atoms[A_STATE], 2i64, self.atoms[A_MAX_VERT], self.atoms[A_MAX_HORZ], 1i64, 0i64); },
+            (WishKind.FullScreen) { drop x_to_root(self, window, self.atoms[A_STATE], 2i64, self.atoms[A_FULLSCREEN], 0i64, 1i64, 0i64); },
+            (WishKind.Move) { drop x1(@self.wire, 27i64, 0i64, 0i64); drop x_to_root(self, window, self.atoms[A_MOVERESIZE], self.root_x, self.root_y, 8i64, 1i64, 1i64); },
+            (WishKind.Resize) {
+                if ((wish.n < 1i64) || (wish.n > 10i64)) { pass NIL; }
+                fixed int64[11]:WAY = [8i64, 1i64, 5i64, 8i64, 7i64, 0i64, 6i64, 8i64, 3i64, 2i64, 4i64];
+                drop x1(@self.wire, 27i64, 0i64, 0i64);
+                drop x_to_root(self, window, self.atoms[A_MOVERESIZE], self.root_x, self.root_y, WAY[wish.n], 1i64, 1i64);
+            },
+            (WishKind.WindowMenu) { drop x1(@self.wire, 27i64, 0i64, 0i64); drop x_to_root(self, window, self.atoms[A_WINDOW_MENU], 2i64, self.root_x, self.root_y, 0i64, 0i64); },
+            (WishKind.Raise) { drop x_to_root(self, window, self.atoms[A_ACTIVE_WINDOW], 1i64, self.time, 0i64, 0i64, 0i64); },
+            (WishKind.Token) { drop put_host(out, raw host_event(HostEventKind.Token, window), self.part[0i64...0i64]); },
+            (*) { }
+        }
+        pass NIL;
+    };
+    func:set_pointer = NIL(Self->:self, int64:window, Pointer:p) never fails {
+        if (!(raw x_ok(self, window))) { pass NIL; }
+        if (self.windows[window].pointer_set && (self.windows[window].pointer == p)) { pass NIL; }
+        self.windows[window].pointer = p;
+        self.windows[window].pointer_set = true;
+        int64:c = raw x_cursor(self, p, raw pointer_index(p));
+        drop x3(@self.wire, 2i64, 0i64, self.windows[window].id, 16384i64, c);
+        pass NIL;
+    };
+    // Input methods of an X server's time are not spoken: those of today are reached by the message bus
+    func:set_typing = NIL(Self->:_~self, int64:_~window, TypingState:_~t, fixed uint8[]:_~around) never fails { pass NIL; };
+    func:end_host = NIL(Self->:self) never fails {
+        int64:k = 0i64;
+        while (k < self.windows.count) decreases (self.windows.count - k) { drop self.close_window(k); k = k + 1i64; }
+        if (!self.wire.line.gone) { drop write_line(@self.wire.line); }
+        drop end_line(@self.wire.line);
+        pass NIL;
+    };
+};

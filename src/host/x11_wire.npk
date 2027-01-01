@@ -1,0 +1,265 @@
+mod:x11_wire;
+
+// Messages of an X server: requests that get a number, and answers, events and mistakes, which say to which number they belong. What comes is looked at only inside of its message: beyond it everything is 0.
+use "../system/os_files.npk".{add_all, own_value, read_whole, WholeFile, answer_of, same_text, close_it};
+use "../../../npkbus/src/transport/scm_socket.npk".{connect_bus_socket};
+use "./socket_line.npk".*;
+
+#[derive(Copy)]
+struct:XAsked = { int64:number; int64:what; int64:about; int64:more; };
+pub struct:XWire = {
+    SocketLine:line;
+    int64:number;                               // of the last request, in all
+    List<XAsked>:asked; int64:first;            // those that will be answered
+    int64:longest;                              // bytes in one request
+    int64:quiet;                                // requests since something was asked that is answered
+};
+#[derive(Copy)]
+pub struct:XMessage = {
+    int64:kind;                                 // -1: nothing is left; 0 a mistake, 1 an answer, else the number of an event, without the bit for those that other programs sent
+    bool:sent;                                  // by another program
+    int64:what; int64:about; int64:more;        // of an answer or a mistake: what was given with its request; 0 when nothing was
+    int64:from; int64:to;                       // in `got`
+};
+pub func:x_wire = XWire(int32:socket) never fails { pass XWire{ line: raw line_of(socket), number: 0i64, asked: raw list_init::<XAsked>(16i64), first: 0i64, longest: 262140i64, quiet: 0i64 }; };
+
+// --- Requests
+pub func:put8 = NIL(XWire->:w, int64:v) never fails { drop list_push(@w.line.out, (v & 255i64) =>! uint8); pass NIL; };
+pub func:put16 = NIL(XWire->:w, int64:v) never fails { drop list_push(@w.line.out, (v & 255i64) =>! uint8); drop list_push(@w.line.out, ((v >> 8i64) & 255i64) =>! uint8); pass NIL; };
+pub func:put32 = NIL(XWire->:w, int64:v) never fails { drop put16(w, v & 65535i64); drop put16(w, (v >> 16i64) & 65535i64); pass NIL; };
+pub func:put_all = NIL(XWire->:w, fixed uint8[]:b) never fails { drop add_all(@w.line.out, b); pass NIL; };
+// Number and the byte behind it; its length comes with `sent`
+pub func:begin_x = NIL(XWire->:w, int64:opcode, int64:data) never fails { w.line.begun = w.line.out.count; drop put8(w, opcode); drop put8(w, data); drop put16(w, 0i64); pass NIL; };
+pub func:end_x = NIL(XWire->:w) never fails {
+    while (((w.line.out.count - w.line.begun) & 3i64) != 0i64) decreases (4i64 - ((w.line.out.count - w.line.begun) & 3i64)) { drop list_push(@w.line.out, 0u8); }
+    int64:words = (w.line.out.count - w.line.begun) / 4i64;
+    int64:at = w.line.begun;
+    if (words <= 65535i64) { w.line.out[at + 2i64] = (words & 255i64) =>! uint8; w.line.out[at + 3i64] = (words >> 8i64) =>! uint8; }
+    else {
+        // A long one says its length in four more bytes. Everything behind them moves
+        drop put32(w, 0i64);
+        int64:k = w.line.out.count - 1i64;
+        while (k >= at + 8i64) decreases (k) { w.line.out[k] = w.line.out[k - 4i64]; k = k - 1i64; }
+        words = words + 1i64;
+        k = 0i64;
+        while (k < 4i64) decreases (4i64 - k) { w.line.out[at + 4i64 + k] = ((words >> (8i64 * k)) & 255i64) =>! uint8; k = k + 1i64; }
+    }
+    w.number = w.number + 1i64;
+    w.quiet = w.quiet + 1i64;
+    pass NIL;
+};
+// The same for one that is answered: `what`, `about` and `more` come back with the answer
+pub func:end_asking = NIL(XWire->:w, int64:what, int64:about, int64:more) never fails {
+    drop end_x(w);
+    w.quiet = 0i64;
+    drop list_push(@w.asked, XAsked{ number: w.number, what: what, about: about, more: more });
+    pass NIL;
+};
+pub func:x0 = NIL(XWire->:w, int64:opcode, int64:data) never fails { drop begin_x(w, opcode, data); drop end_x(w); pass NIL; };
+pub func:x1 = NIL(XWire->:w, int64:opcode, int64:data, int64:a) never fails { drop begin_x(w, opcode, data); drop put32(w, a); drop end_x(w); pass NIL; };
+pub func:x2 = NIL(XWire->:w, int64:opcode, int64:data, int64:a, int64:b) never fails { drop begin_x(w, opcode, data); drop put32(w, a); drop put32(w, b); drop end_x(w); pass NIL; };
+pub func:x3 = NIL(XWire->:w, int64:opcode, int64:data, int64:a, int64:b, int64:c) never fails { drop begin_x(w, opcode, data); drop put32(w, a); drop put32(w, b); drop put32(w, c); drop end_x(w); pass NIL; };
+// A number of four bytes each, as a property
+pub func:set_numbers = NIL(XWire->:w, int64:window, int64:property, int64:kind, fixed int64[]:v) never fails {
+    drop begin_x(w, 18i64, 0i64);
+    drop put32(w, window);
+    drop put32(w, property);
+    drop put32(w, kind);
+    drop put32(w, 32i64);
+    drop put32(w, v.len);
+    int64:i = 0i64;
+    while (i < v.len) decreases (v.len - i) { drop put32(w, v[i]); i = i + 1i64; }
+    drop end_x(w);
+    pass NIL;
+};
+pub func:set_bytes = NIL(XWire->:w, int64:window, int64:property, int64:kind, fixed uint8[]:b) never fails {
+    drop begin_x(w, 18i64, 0i64);
+    drop put32(w, window);
+    drop put32(w, property);
+    drop put32(w, kind);
+    drop put32(w, 8i64);
+    drop put32(w, b.len);
+    drop put_all(w, b);
+    drop end_x(w);
+    pass NIL;
+};
+pub func:get_property = NIL(XWire->:w, int64:window, int64:property, bool:gone, int64:words, int64:what, int64:about, int64:more) never fails {
+    drop begin_x(w, 20i64, is (gone) : 1i64 : 0i64);
+    drop put32(w, window);
+    drop put32(w, property);
+    drop put32(w, 0i64);
+    drop put32(w, 0i64);
+    drop put32(w, words);
+    drop end_asking(w, what, about, more);
+    pass NIL;
+};
+pub func:one_number = NIL(XWire->:w, int64:window, int64:property, int64:kind, int64:v) never fails { int64[1]:all = [v]; drop set_numbers(w, window, property, kind, all[0i64...1i64]); pass NIL; };
+// An event of 32 bytes to a window: five numbers for somebody who knows what `kind` means
+pub func:tell_five = NIL(XWire->:w, int64:to, int64:mask, int64:window, int64:kind, int64:a, int64:b, int64:c, int64:d, int64:e) never fails {
+    drop begin_x(w, 25i64, 0i64);
+    drop put32(w, to);
+    drop put32(w, mask);
+    drop put8(w, 33i64);
+    drop put8(w, 32i64);
+    drop put16(w, 0i64);
+    drop put32(w, window);
+    drop put32(w, kind);
+    drop put32(w, a); drop put32(w, b); drop put32(w, c); drop put32(w, d); drop put32(w, e);
+    drop end_x(w);
+    pass NIL;
+};
+
+// --- What comes
+pub func:g8 = int64(XWire->:w, XMessage:m, int64:at) never fails { int64:i = m.from + at; if ((at < 0i64) || (i >= m.to) || (i >= w.line.got.count)) { pass 0i64; } pass w.line.got[i] => int64; };
+pub func:g16 = int64(XWire->:w, XMessage:m, int64:at) never fails { pass (raw g8(w, m, at)) | ((raw g8(w, m, at + 1i64)) << 8i64); };
+pub func:g32 = int64(XWire->:w, XMessage:m, int64:at) never fails { pass (raw g16(w, m, at)) | ((raw g16(w, m, at + 2i64)) << 16i64); };
+pub func:s16 = int64(XWire->:w, XMessage:m, int64:at) never fails { int64:v = raw g16(w, m, at); pass is (v >= 32768i64) : v - 65536i64 : v; };
+pub func:s32 = int64(XWire->:w, XMessage:m, int64:at) never fails { int64:v = raw g32(w, m, at); pass is (v >= 2147483648i64) : v - 4294967296i64 : v; };
+pub func:bytes_of = NIL(XWire->:w, XMessage:m, int64:at, int64:n, List<uint8>->:into) never fails {
+    int64:from = m.from + at;
+    int64:to = from + n;
+    if (to > m.to) { to = m.to; }
+    if (to > w.line.got.count) { to = w.line.got.count; }
+    while ((from >= m.from) && (from < to)) decreases (to - from) { drop list_push(into, w.line.got[from]); from = from + 1i64; }
+    pass NIL;
+};
+// The value of a property: how many bytes, and whether there is more of it
+pub func:property_bytes = int64(XWire->:w, XMessage:m) never fails {
+    int64:n = (raw g32(w, m, 16i64)) * ((raw g8(w, m, 1i64)) / 8i64);
+    int64:room = m.to - m.from - 32i64;
+    pass is (n > room) : (is (room < 0i64) : 0i64 : room) : n;
+};
+// How many requests an answer's 16 bits stand for: the nearest before now
+func:full_number = int64(XWire->:w, int64:low) never fails { pass w.number - ((w.number - low) & 65535i64); };
+pub func:next_x = XMessage(XWire->:w) never fails {
+    XMessage:m = XMessage{ kind: -1i64, sent: false, what: 0i64, about: 0i64, more: 0i64, from: w.line.read, to: w.line.read };
+    int64:have = w.line.got.count - w.line.read;
+    if ((have < 32i64) || w.line.gone) { pass m; }
+    m.to = m.from + 32i64;
+    int64:first = raw g8(w, m, 0i64);
+    int64:bytes = 32i64;
+    if ((first == 1i64) || ((first & 127i64) == 35i64)) { bytes = 32i64 + (4i64 * (raw g32(w, m, 4i64))); }
+    if (bytes > 268435456i64) { w.line.gone = true; pass m; }
+    if (have < bytes) { pass m; }
+    m.to = m.from + bytes;
+    w.line.read = m.to;
+    m.sent = (first & 128i64) != 0i64;
+    m.kind = first & 127i64;
+    if (first <= 1i64) {
+        int64:n = raw full_number(w, raw g16(w, m, 2i64));
+        // Those before it that were not answered were mistakes of requests without an answer, or never will be
+        while (w.first < w.asked.count) decreases (w.asked.count - w.first) {
+            XAsked:a = w.asked[w.first];
+            if (a.number > n) { break; }
+            w.first = w.first + 1i64;
+            if (a.number == n) { m.what = a.what; m.about = a.about; m.more = a.more; break; }
+        }
+        if (w.first >= w.asked.count) { drop list_clear(@w.asked); w.first = 0i64; }
+        else if (w.first > 256i64) {
+            int64:k = w.first;
+            while (k < w.asked.count) decreases (w.asked.count - k) { w.asked[k - w.first] = w.asked[k]; k = k + 1i64; }
+            drop list_truncate(@w.asked, w.asked.count - w.first);
+            w.first = 0i64;
+        }
+    }
+    pass m;
+};
+
+// --- The way to the server
+#[derive(Copy)]
+pub struct:XWhere = { int64:number; int64:host_from; int64:host_to; bool:good; };           // of DISPLAY: which server, and its host in the text, empty for this machine
+pub func:read_display = XWhere(fixed uint8[]:t) never fails {
+    XWhere:w = XWhere{ number: 0i64, host_from: 0i64, host_to: 0i64, good: false };
+    int64:colon = -1i64;
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) { if (t[i] == 58u8) { colon = i; } i = i + 1i64; }
+    if (colon < 0i64) { pass w; }
+    i = colon + 1i64;
+    while (i < t.len) decreases (t.len - i) { if ((t[i] < 48u8) || (t[i] > 57u8)) { break; } w.number = (w.number * 10i64) + ((t[i] => int64) - 48i64); if (w.number > 65535i64) { pass w; } i = i + 1i64; }
+    w.good = i > colon + 1i64;
+    // "unix:0" is this machine, too
+    w.host_to = is (raw same_text(t[0i64...colon], string_bytes("unix"))) : 0i64 : colon;
+    pass w;
+};
+// The address of another machine by its numbers, or of this one by its name; names are not looked up
+func:numbers_of = int64(fixed uint8[]:t) never fails {
+    if (raw same_text(t, string_bytes("localhost"))) { pass 16777343i64; }
+    int64:v = 0i64;
+    int64:part = 0i64;
+    int64:parts = 0i64;
+    int64:i = 0i64;
+    while (i <= t.len) decreases (t.len + 1i64 - i) {
+        bool:ends = i == t.len;
+        if (!ends) { ends = t[i] == 46u8; }
+        if (ends) { v = v | (part << (8i64 * parts)); parts = parts + 1i64; part = 0i64; if (parts > 4i64) { pass -1i64; } }
+        else { if ((t[i] < 48u8) || (t[i] > 57u8)) { pass -1i64; } part = (part * 10i64) + ((t[i] => int64) - 48i64); if (part > 255i64) { pass -1i64; } }
+        i = i + 1i64;
+    }
+    pass is (parts == 4i64) : v : -1i64;
+};
+pub func:connect_x = int32(fixed uint8[]:display) never fails {
+    XWhere:w = raw read_display(display);
+    if (!w.good) { pass -1i32; }
+    string:path = `/tmp/.X11-unix/X&{w.number}`;
+    if (w.host_to == 0i64) {
+        int32:s = connect_bus_socket(string_bytes(path), false) ?| -1i32;
+        if (s < 0i32) { s = connect_bus_socket(string_bytes(path), true) ?| -1i32; }
+        pass s;
+    }
+    int64:a = raw numbers_of(display[w.host_from...w.host_to]);
+    if (a < 0i64) { pass -1i32; }
+    int64:port = 6000i64 + w.number;
+    uint8[16]:address = [2u8, 0u8, ((port >> 8i64) & 255i64) =>! uint8, (port & 255i64) =>! uint8, (a & 255i64) =>! uint8, ((a >> 8i64) & 255i64) =>! uint8, ((a >> 16i64) & 255i64) =>! uint8, ((a >> 24i64) & 255i64) =>! uint8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    int64:s = raw answer_of(sys(41i64, 2i64, 524289i64, 0i64));
+    if (s < 0i64) { pass -1i32; }
+    if ((raw answer_of(sys(42i64, s, address[0i64...16i64].ptr, 16i64))) < 0i64) { drop close_it(s); pass -1i32; }
+    pass s =>! int32;
+};
+func:big16 = int64(fixed uint8[]:b, int64:at) never fails { if (at + 2i64 > b.len) { pass 0i64; } pass ((b[at] => int64) << 8i64) | (b[at + 1i64] => int64); };
+// The secret for a server out of a file as xauth writes it: sixteen bytes, or none. What fits this machine's name comes before what only has the right number
+pub func:cookie_for = List<uint8>(fixed uint8[]:file, int64:display, fixed uint8[]:machine) never fails {
+    List<uint8>:best = raw list_init::<uint8>(16i64);
+    int64:score = 0i64;
+    int64:at = 0i64;
+    while (at + 2i64 <= file.len) decreases (file.len - at) {
+        int64:family = raw big16(file, at);
+        int64[4]:from = [0i64, 0i64, 0i64, 0i64];
+        int64[4]:to = [0i64, 0i64, 0i64, 0i64];
+        int64:next = at + 2i64;
+        int64:k = 0i64;
+        while (k < 4i64) decreases (4i64 - k) { int64:n = raw big16(file, next); from[k] = next + 2i64; to[k] = from[k] + n; next = to[k]; if (next > file.len) { pass move(best); } k = k + 1i64; }
+        // Which machine, which server, what kind of secret, and the secret
+        int64:number = 0i64;
+        bool:every = to[1i64] == from[1i64];
+        k = from[1i64];
+        while (k < to[1i64]) decreases (to[1i64] - k) { number = is (number > 99999i64) : number : (number * 10i64) + ((file[k] => int64) - 48i64); k = k + 1i64; }
+        int64:s = is (!every && (number != display)) : 0i64 : (is ((family == 256i64) && (raw same_text(file[from[0i64]...to[0i64]], machine))) : 4i64 : (is (family == 65535i64) : 3i64 : (is (family == 256i64) : 2i64 : 1i64)));
+        if ((s > score) && (raw same_text(file[from[2i64]...to[2i64]], string_bytes("MIT-MAGIC-COOKIE-1")))) { score = s; drop list_clear(@best); drop add_all(@best, file[from[3i64]...to[3i64]]); }
+        at = next;
+    }
+    pass move(best);
+};
+pub func:own_cookie = List<uint8>(int64:display) never fails {
+    string:path = raw own_value("XAUTHORITY");
+    if (string_bytes(path).len == 0i64) { string:home = raw own_value("HOME"); path = string_concat(home, "/.Xauthority"); }
+    WholeFile:f = raw read_whole(string_bytes(path), 1048576i64);
+    // The name of this machine, as uname says it: behind 65 bytes with the system's
+    buffer:u = buffer_new(390i64);
+    discard(raw answer_of(sys(63i64, u[0i64...390i64].ptr)));
+    int64:n = 65i64;
+    while (n < 130i64) decreases (130i64 - n) { if (u[n] == 0u8) { break; } n = n + 1i64; }
+    pass (raw cookie_for(f.bytes[0i64...(is (f.good) : f.bytes.len : 0i64)], display, u[65i64...n]));
+};
+// The first words to a server
+pub func:greet_x = NIL(XWire->:w, fixed uint8[]:secret) never fails {
+    int64:n = is (secret.len == 16i64) : 18i64 : 0i64;
+    drop put8(w, 108i64);
+    drop put8(w, 0i64);
+    drop put16(w, 11i64);
+    drop put16(w, 0i64);
+    drop put16(w, n);
+    drop put16(w, is (n > 0i64) : 16i64 : 0i64);
+    drop put16(w, 0i64);
+    if (n > 0i64) { drop put_all(w, string_bytes("MIT-MAGIC-COOKIE-1")); drop put16(w, 0i64); drop put_all(w, secret); }
+    pass NIL;
+};

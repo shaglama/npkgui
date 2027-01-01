@@ -1,0 +1,75 @@
+mod:window_player;
+
+// A program of src/app in a real window: window_player wayland|x11|console gallery [light|dark|contrast]
+use "./batch.npk".*;
+use "../src/app/program.npk".*;
+use "../src/app/application.npk".*;
+use "../src/app/gallery.npk".*;
+use "../src/host/wayland_host.npk".*;
+use "../src/host/x11_host.npk".{x11_host, X11Host};
+use "../src/host/host_types.npk".*;
+use "../src/fonts/fonts.npk".{FontPolicy};
+use "../src/system/os_files.npk".{same_text};
+use "../src/ui/theme.npk".{ThemeKind};
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+use "../../npkbus/src/contracts/types_errors.npk".{EBusAddressTooLong, EBusNoBus};
+
+async func:main = int32(cstring[]:argv) {
+    if (argv.len < 3i64) { exit 0i32; }
+    AppDesc:d = raw app_desc("npkgui gallery", "npkgui.gallery");
+    d.fonts = FontPolicy.BundledOnly;
+    d.width = 900i64;
+    d.height = 640i64;
+    Gallery:g = raw new_gallery();
+    string:kind = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
+    if (raw same_text(string_bytes(kind), string_bytes("x11"))) {
+        X11Host:x = raw x11_host("");
+        if (!x.ok) { discard(raw write_full(STDERR, string_bytes(x.trouble))); exit 3i32; }
+        Result<AppEnd>:e = await run_on(@g, @x, @d);
+        if (e.is_error) { exit 2i32; }
+        string:o = `&{e.value.frames} frames, &{e.value.views} views`;
+        discard(raw write_full(STDOUT, string_bytes(o)));
+        exit 0i32;
+    }
+    WaylandHost:h = raw wayland_host("");
+    if (!h.ok) { discard(raw write_full(STDERR, string_bytes(h.trouble))); exit 3i32; }
+    Result<AppEnd>:r = await run_on(@g, @h, @d);
+    if (r.is_error) { exit 2i32; }
+    string:s = `&{r.value.frames} frames, &{r.value.views} views, &{is (r.value.lost) : 1i64 : 0i64} lost`;
+    discard(raw write_full(STDOUT, string_bytes(s)));
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (EBusAddressTooLong) { exit 90i32; },
+        (EBusNoBus) { exit 90i32; },
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

@@ -111,15 +111,14 @@ pub struct:UiLayer = {
     int64:gap;
 };
 #[derive(Copy)]
-pub enum:WishKind = { Copy; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; };
-#[derive(Copy)]
-pub struct:UiWish = { WishKind:kind; int64:from; int64:to; int64:n; };       // the bytes are `wish_bytes`
-
+struct:Swipe = { int64:time; int64:dx; int64:dy; };
 pub struct:Ui = {
     UiTools:tools;
     Theme:theme;
     int64:scale_120; int64:width; int64:height;             // of the window, in 1/64 of a logical pixel
     int64:now;                                  // in ns
+    int64:window; int64:states; bool:stays;     // which one of the program's windows; the WINDOW_ bits; whether it stays although somebody wants it closed
+    List<uint8>:handle;                         // what other programs know it by, for a portal that puts a dialog in front of it
     // What is shown
     LayoutTree:tree; List<UiNode>:nodes; List<uint8>:words; List<Drawn>:drawn; List<Content>:contents; List<UiLayer>:layers;
     List<Opened>:open;
@@ -142,6 +141,8 @@ pub struct:Ui = {
     int64:bar; bool:bar_across; int64:bar_from;             // a scroll bar that is being moved: of which memo
     bool:again;                                 // something was used: what was described before that may be different now
     // What is to come
+    Finger:finger; List<Swipe>:swipes; int64:swiped_x; int64:swiped_y;         // the finger on the screen; how a touchpad or a finger has moved something lately, and the keys of what was moved
+    List<uint8>:around; int64:around_at; int64:around_anchor; bool:secret; bool:many_lines;      // for an input method: the text round the caret, at most 4,000 bytes, and where caret and other end of what is chosen are in it
     int64:wake_at;                              // when something has to be drawn again although nothing happens; -1 for never
     int64:caret_since;                          // when a caret began to blink, -1 when there is none
     Pointer:pointer; List<UiWish>:wishes; List<uint8>:wish_bytes;
@@ -187,8 +188,11 @@ pub func:new_ui = Ui(UiTools:tools, Theme:theme) never fails {
         event: raw ui_event(UiEventKind.None), event_text: raw list_init::<uint8>(16i64), pointer_x: 0i64, pointer_y: 0i64, pointer_in: false, under: raw list_init::<int64>(16i64), pressed: 0i64, press_button: 0i64, press_x: 0i64, press_y: 0i64, press_time: -1000000000000i64,
         presses: 0i64, press_mods: 0i64, went_down: 0i64, clicked: 0i64, clicked_button: 0i64, key_there: false, chord: KeyChord{ key: 0i64, mods: 0i64 }, next_chord: KeyChord{ key: 0i64, mods: 0i64 }, chord_time: 0i64, focus: 0i64, ring: false, active: true,
         drag: 0i64, drag_kind: 0i64, dragged: raw list_init::<uint8>(16i64), dropped: false, drag_outside: false, shut: 0i64, bar: -1i64, bar_across: false, bar_from: 0i64, again: false, wake_at: -1i64, caret_since: -1i64, pointer: Pointer.Arrow,
-        wishes: raw list_init::<UiWish>(4i64), wish_bytes: raw list_init::<uint8>(64i64), caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, typing: false, focus_before: 0i64, hover_since: 0i64, steps: 0i64, menus: 1i64, menu_step: 0i64, focus_layers: raw list_init::<int64>(4i64), notes: raw list_init::<UiNote>(2i64), histories: raw list_init::<EditHistory>(4i64), shown: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), preedit_from: -1i64, preedit_to: -1i64, stripes: false };
+        wishes: raw list_init::<UiWish>(4i64), wish_bytes: raw list_init::<uint8>(64i64), caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, typing: false, window: 0i64, states: 0i64, stays: false, handle: raw list_init::<uint8>(16i64), around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, secret: false, many_lines: false, finger: Finger{ way: FingerWay.None, id: 0i64, x: 0i64, y: 0i64, last_x: 0i64, last_y: 0i64, began: 0i64 }, swipes: raw list_init::<Swipe>(32i64), swiped_x: 0i64, swiped_y: 0i64, focus_before: 0i64, hover_since: 0i64, steps: 0i64, menus: 1i64, menu_step: 0i64, focus_layers: raw list_init::<int64>(4i64), notes: raw list_init::<UiNote>(2i64), histories: raw list_init::<EditHistory>(4i64), shown: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), preedit_from: -1i64, preedit_to: -1i64, stripes: false };
 };
+// The same for a window of a list: what its program remembers is no address of the list, which the borrow checker can't see. Used at once, and never kept
+struct:HeldUi = { wild Ui->:at; };
+pub func:apart = Ui->(Ui->:ui) never fails { HeldUi:h = HeldUi{ at: ui =>! wild Ui-> }; int64:n = <-((@h) =>! wild int64->); pass ((#wild_ptr<Ui>(n)) =>! Ui->); };
 pub func:engine_of = TextEngine->(Ui->:ui) never fails { pass ((#wild_ptr<TextEngine>(ui.tools.engine)) =>! TextEngine->); };
 pub func:icons_of = Icons->(Ui->:ui) never fails { pass ((#wild_ptr<Icons>(ui.tools.icons)) =>! Icons->); };
 pub func:session_of = ShapeSession->(Ui->:ui) never fails { pass ((#wild_ptr<ShapeSession>(ui.tools.session)) =>! ShapeSession->); };
@@ -496,6 +500,29 @@ pub func:wish = NIL(Ui->:ui, WishKind:kind, fixed uint8[]:bytes, int64:n) never 
     pass NIL;
 };
 
+// In the view that gets the event CloseAsked: the program asks first whether something should be saved
+pub func:stay_open = NIL(Ui->:ui) never fails { ui.stays = true; pass NIL; };
+// Somebody types here, and an input method may: `text` is what it may know of the text, with the caret at a byte of it
+pub fixed int64:MOST_AROUND = 4000i64;
+pub func:typing_in = NIL(Ui->:ui, fixed uint8[]:text, int64:at, int64:anchor, bool:secret, bool:many_lines) never fails {
+    ui.typing = true;
+    ui.secret = secret;
+    ui.many_lines = many_lines;
+    drop list_clear(@ui.around);
+    ui.around_at = 0i64;
+    ui.around_anchor = 0i64;
+    if (secret || (at < 0i64) || (at > text.len)) { pass NIL; }
+    // As much before the caret as behind it, or more where the other side has less, in whole characters
+    int64:from = raw higher(0i64, raw lower(at - (MOST_AROUND / 2i64), text.len - MOST_AROUND));
+    int64:to = raw lower(text.len, from + MOST_AROUND);
+    while ((from < at) && (from > 0i64)) decreases (at - from) { if ((text[from] & 192u8) != 128u8) { break; } from = from + 1i64; }
+    while ((to > at) && (to < text.len)) decreases (to - at) { if ((text[to] & 192u8) != 128u8) { break; } to = to - 1i64; }
+    drop add_all(@ui.around, text[from...to]);
+    ui.around_at = at - from;
+    ui.around_anchor = raw higher(0i64, raw lower(anchor - from, to - from));
+    pass NIL;
+};
+
 // --- Scrolling
 fixed int64:BAR_ROOM = 640i64;                  // ten pixels at the edge belong to the bar
 fixed int64:WHEEL_TIME = 130000000i64;
@@ -550,7 +577,52 @@ func:wheel_moves = bool(Ui->:ui, int64:n, bool:across, int64:by, bool:fine) neve
     Motion:s = is (across) : m.scroll_x : m.scroll_y;
     if ((most == 0i64) || ((by > 0i64) && (s.to <= 0i64)) || ((by < 0i64) && (s.to >= most))) { pass false; }
     drop scroll_to(ui, q.key, across, s.to - by, is (fine) : 0i64 : WHEEL_TIME);
+    if (fine) { if (across) { ui.swiped_x = q.key; } else { ui.swiped_y = q.key; } }
     pass true;
+};
+// What fingers have moved goes on with their speed when they let go, slower and slower, and not beyond its end
+fixed int64:SWIPE_LOOKS = 100000000i64;         // the speed is that of the last tenth of a second
+fixed int64:GLIDE_TIME = 3000000000i64;              // after this it stands as good as still; it loses two thirds of its speed in a ninth of it
+fixed int64:SLOWEST = 3200i64;                  // fifty pixels a second are no swipe
+func:slide_on = NIL(Ui->:ui, int64:key, bool:across, int64:speed) never fails {
+    int64:i = raw find_memo(ui, key);
+    if ((i < 0i64) || ui.theme.still) { pass NIL; }
+    Motion:m = is (across) : ui.memos[i].scroll_x : ui.memos[i].scroll_y;
+    int64:at = (raw motion_at(@m, ui.now)).value;
+    int64:v = raw higher(raw lower(speed, 64000000i64), -64000000i64);
+    int64:way = ((v * (GLIDE_TIME / 1000000i64)) / 1000i64) * 100i64 / 923i64;
+    int64:to = raw higher(raw lower(at + way, raw scroll_range(@ui.memos[i], across)), 0i64);
+    if (to == at) { pass NIL; }
+    // Where the end comes sooner it takes less time to get there, with the same speed at first
+    int64:time = is (to == at + way) : GLIDE_TIME : (((GLIDE_TIME / 1000i64) * (to - at)) / way) * 1000i64;
+    Motion:next = Motion{ kind: MotionKind.Spring, from: at, to: to, speed: v, began: ui.now, time_ns: time };
+    if (across) { ui.memos[i].scroll_x = next; } else { ui.memos[i].scroll_y = next; }
+    pass NIL;
+};
+func:swipe_ends = NIL(Ui->:ui, int64:now) never fails {
+    int64:dx = 0i64;
+    int64:dy = 0i64;
+    int64:first = -1i64;
+    int64:last = -1i64;
+    int64:i = 0i64;
+    while (i < ui.swipes.count) decreases (ui.swipes.count - i) {
+        Swipe:s = ui.swipes[i];
+        // The first one says only since when
+        if (s.time > now - SWIPE_LOOKS) { if (first < 0i64) { first = s.time; } else { dx = dx + s.dx; dy = dy + s.dy; } last = s.time; }
+        i = i + 1i64;
+    }
+    drop list_clear(@ui.swipes);
+    int64:took = last - first;
+    // Fingers that have rested before they left throw nothing
+    if ((took >= 8000000i64) && (now - last < 50000000i64)) {
+        int64:vx = -((dx * 1000000i64) / (took / 1000i64));
+        int64:vy = -((dy * 1000000i64) / (took / 1000i64));
+        if ((ui.swiped_x != 0i64) && ((vx > SLOWEST) || (vx < -SLOWEST))) { drop slide_on(ui, ui.swiped_x, true, vx); }
+        if ((ui.swiped_y != 0i64) && ((vy > SLOWEST) || (vy < -SLOWEST))) { drop slide_on(ui, ui.swiped_y, false, vy); }
+    }
+    ui.swiped_x = 0i64;
+    ui.swiped_y = 0i64;
+    pass NIL;
 };
 
 // --- Taking an event: what it means is found with what the window looks like just now
@@ -744,7 +816,9 @@ pub func:feed = bool(Ui->:ui, UiEvents->:q, UiEvent:e) never fails {
                 ui.pressed = 0i64;
             }
         },
+        (UiEventKind.WheelEnd) { drop swipe_ends(ui, e.time_ns); },
         (UiEventKind.Wheel) {
+            if (e.fine) { if (ui.swipes.count >= 64i64) { int64:k = 32i64; while (k < ui.swipes.count) decreases (ui.swipes.count - k) { ui.swipes[k - 32i64] = ui.swipes[k]; k = k + 1i64; } drop list_truncate(@ui.swipes, ui.swipes.count - 32i64); } drop list_push(@ui.swipes, Swipe{ time: e.time_ns, dx: e.dx, dy: e.dy }); }
             bool:down_done = false;
             bool:across_done = false;
             int64:i = 0i64;
@@ -797,6 +871,7 @@ pub func:begin_view = NIL(Ui->:ui) never fails {
     ui.wake_at = -1i64;
     ui.caret_since = -1i64;
     ui.typing = false;
+    ui.stays = false;
     ui.pointer = Pointer.Arrow;
     Look:l = raw look(raw column_style(0i64));
     l.back = ui.theme.page;

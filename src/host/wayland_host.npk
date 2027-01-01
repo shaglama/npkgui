@@ -1,0 +1,1257 @@
+mod:wayland_host;
+
+// Windows of a Wayland compositor, without its library: what one has to say, and what comes back. Everything is asked for and nothing waited for, but for the first answers of all.
+use "../../../npkbus/src/transport/scm_socket.npk".{connect_bus_socket, close_file, copy_file};
+use "../../../npkrender-scene/src/contracts/renderer_types.npk".{FrameBuffer, BufferKind, SurfaceDesc, SurfaceKind, GpuWay, surface_desc};
+use "../../../npkrender-scene/src/contracts/geometry.npk".{PixelBox, BoxQ6};
+use "../../../npkrender-gpu/src/contracts/gpu_types.npk".{GpuDmaBufImage};
+use "../system/os_files.npk".{add_all, own_value, same_text, close_it};
+use "../ui/events.npk".*;
+use "./host_types.npk".*;
+use "./keyboard.npk".*;
+use "./keymap.npk".{read_keymap, Keymap, MOST_TEXT};
+use "./transfers.npk".*;
+use "./wayland_table.npk".*;
+use "./wayland_wire.npk".*;
+use "./socket_line.npk".{write_line, read_line, end_line};
+use "./cursor_pictures.npk".*;
+use "./waiting.npk".*;
+
+#[derive(Copy)]
+struct:WlGlobal = { int64:name; int64:kind; int64:version; int64:object; };             // what the compositor offers, and our object for it or 0
+#[derive(Copy)]
+struct:WlScreen = { int64:name; int64:object; int64:scale; };
+#[derive(Copy)]
+struct:WlOnScreen = { int64:window; int64:screen; };                                   // the object of the screen
+#[derive(Copy)]
+struct:WlPicture = { int64:window; int64:slot; int64:turn; int64:object; bool:busy; bool:stale; bool:handed; };
+#[derive(Copy)]
+struct:WlOffer = { int64:object; int64:kinds; bool:primary; bool:utf8_name; };          // `kinds`: AS_ bits. `utf8_name`: it has UTF8_STRING only, as programs of X have
+#[derive(Copy)]
+struct:WlWindow = {
+    bool:there; bool:popup;
+    int64:surface; int64:shell; int64:role; int64:viewport; int64:fraction; int64:frame; int64:decoration; int64:exported;
+    int64:width; int64:height; int64:wished_w; int64:wished_h; int64:most_w; int64:most_h;      // logical, without the shadow; the last are how much room there is, or 0
+    int64:next_w; int64:next_h; int64:next_states; int64:states; int64:can;
+    int64:serial;                               // of a configure that isn't answered yet, or -1
+    bool:ready; int64:scale_120; bool:own_frame; bool:server_frame_asked;
+    int64:shown_w; int64:shown_h; int64:shown_scale; int64:shown_margin;        // of the last picture; 0 before the first
+};
+pub struct:WaylandHost = {
+    bool:ok; string:trouble; Wire:wire; bool:told; bool:begins;
+    int64:registry; List<WlGlobal>:globals; List<WlScreen>:screens; List<WlOnScreen>:on_screens;
+    int64:compositor; int64:shm; int64:shell; int64:decorations; int64:viewporter; int64:fractions; int64:shapes; int64:data; int64:primary; int64:typing_maker; int64:activation; int64:exporter; int64:dmabuf; int64:surface_version;
+    List<WlWindow>:windows; List<WlPicture>:pictures;
+    // One seat: a pointer, a keyboard, a screen to touch
+    int64:seat; int64:pointer; int64:keys; int64:touch; int64:shape; int64:data_device; int64:primary_device; int64:text_input;
+    int64:under; int64:x; int64:y; int64:enter_serial; int64:press_serial; int64:any_serial; Pointer:wanted; bool:pointer_set;
+    int64:wheel_x; int64:wheel_y; int64:steps_x; int64:steps_y; bool:stepped; int64:wheel_kind; bool:wheel_ends;
+    int64:touched;                              // the window under the fingers
+    OtherClock:clock; Keyboard:keyboard;
+    List<WlOffer>:offers; int64:clip; int64:chosen; int64:dragged; int64:drag_window; int64:drag_serial; bool:drop_waits;      // objects of offers, or 0
+    int64:own_clip; int64:own_chosen; List<uint8>:clip_text; List<uint8>:chosen_text;
+    List<Transfer>:transfers;
+    // The input method
+    int64:typing_window; bool:typing_on; TypingState:typing; List<uint8>:around; List<uint8>:preedit; List<uint8>:written; int64:pre_from; int64:pre_to; int64:cut_before; int64:cut_after;
+    // DMA-BUF: pairs of format and modifier
+    List<int64>:formats; List<int64>:table; int64:device; int64:feedback; bool:fresh_formats;
+    List<uint8>:part; int64:cursor_surface; List<int64>:cursor_buffers; int64:cursor_scale;
+    string:own_token;
+};
+fixed int64:NOTCH = 54i64;                      // pixels for one step of a wheel: three lines
+fixed int64:ROUNDEST = 12i64;                   // no corner of ours is rounder
+pub fixed int64:GRIP = 8i64;                     // so far outside a window its edges can be taken hold of
+fixed int64:FIRST_WAIT = 5000000000i64;
+
+func:no_window = WlWindow() pure never fails {
+    pass WlWindow{ there: false, popup: false, surface: 0i64, shell: 0i64, role: 0i64, viewport: 0i64, fraction: 0i64, frame: 0i64, decoration: 0i64, exported: 0i64, width: 1i64, height: 1i64, wished_w: 1i64, wished_h: 1i64, most_w: 0i64, most_h: 0i64, next_w: 0i64, next_h: 0i64, next_states: 0i64, states: 0i64,
+                   can: WINDOW_MAY_MINIMIZE | WINDOW_MAY_MAXIMIZE, serial: -1i64, ready: false, scale_120: 120i64, own_frame: true, server_frame_asked: false, shown_w: 0i64, shown_h: 0i64, shown_scale: 0i64, shown_margin: 0i64 };
+};
+func:empty_host = WaylandHost(int32:socket) never fails {
+    pass WaylandHost{
+        ok: false, trouble: "", wire: raw wire_of(socket), told: false, begins: false, registry: 0i64, globals: raw list_init::<WlGlobal>(64i64), screens: raw list_init::<WlScreen>(2i64), on_screens: raw list_init::<WlOnScreen>(4i64),
+        compositor: 0i64, shm: 0i64, shell: 0i64, decorations: 0i64, viewporter: 0i64, fractions: 0i64, shapes: 0i64, data: 0i64, primary: 0i64, typing_maker: 0i64, activation: 0i64, exporter: 0i64, dmabuf: 0i64, surface_version: 1i64,
+        windows: raw list_init::<WlWindow>(4i64), pictures: raw list_init::<WlPicture>(8i64),
+        seat: 0i64, pointer: 0i64, keys: 0i64, touch: 0i64, shape: 0i64, data_device: 0i64, primary_device: 0i64, text_input: 0i64,
+        under: -1i64, x: 0i64, y: 0i64, enter_serial: 0i64, press_serial: 0i64, any_serial: 0i64, wanted: Pointer.Arrow, pointer_set: false,
+        wheel_x: 0i64, wheel_y: 0i64, steps_x: 0i64, steps_y: 0i64, stepped: false, wheel_kind: -1i64, wheel_ends: false, touched: -1i64,
+        clock: OtherClock{ known: false, behind: 0i64 }, keyboard: raw keyboard(),
+        offers: raw list_init::<WlOffer>(4i64), clip: 0i64, chosen: 0i64, dragged: 0i64, drag_window: -1i64, drag_serial: 0i64, drop_waits: false, own_clip: 0i64, own_chosen: 0i64, clip_text: raw list_init::<uint8>(16i64), chosen_text: raw list_init::<uint8>(16i64),
+        transfers: raw list_init::<Transfer>(2i64),
+        typing_window: -1i64, typing_on: false, typing: TypingState{ typing: false, secret: false, many_lines: false, caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, at: 0i64, anchor: 0i64 }, around: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), written: raw list_init::<uint8>(16i64),
+        pre_from: -1i64, pre_to: -1i64, cut_before: 0i64, cut_after: 0i64,
+        formats: raw list_init::<int64>(16i64), table: raw list_init::<int64>(16i64), device: 0i64, feedback: 0i64, fresh_formats: true,
+        part: raw list_init::<uint8>(64i64), cursor_surface: 0i64, cursor_buffers: raw list_init::<int64>(1i64), cursor_scale: 0i64, own_token: "" };
+};
+
+// --- What the compositor offers
+func:bind_global = int64(WaylandHost->:h, int64:i) never fails {
+    WlGlobal:g = h.globals[i];
+    int64:version = raw highest_version(g.kind);
+    if (g.version < version) { version = g.version; }
+    int64:id = raw new_object(@h.wire, g.kind, i);
+    string:name = raw interface_name(g.kind);
+    drop request(@h.wire, h.registry, RQ_WL_REGISTRY_BIND);
+    drop say(@h.wire, g.name);
+    drop say_text(@h.wire, string_bytes(name));
+    drop say(@h.wire, version);
+    drop say(@h.wire, id);
+    drop done(@h.wire);
+    h.globals[i].object = id;
+    h.globals[i].version = version;
+    pass id;
+};
+func:version_of = int64(WaylandHost->:h, int64:object) never fails {
+    int64:i = raw about_of(@h.wire, object);
+    pass is ((i >= 0i64) && (i < h.globals.count)) : h.globals[i].version : 1i64;
+};
+func:seat_ready = NIL(WaylandHost->:h) never fails {
+    if (h.seat == 0i64) { pass NIL; }
+    if ((h.data != 0i64) && (h.data_device == 0i64)) { h.data_device = raw new_object(@h.wire, OF_WL_DATA_DEVICE, 0i64); drop ask2(@h.wire, h.data, RQ_WL_DATA_DEVICE_MANAGER_GET_DATA_DEVICE, h.data_device, h.seat); }
+    if ((h.primary != 0i64) && (h.primary_device == 0i64)) { h.primary_device = raw new_object(@h.wire, OF_ZWP_PRIMARY_SELECTION_DEVICE_V1, 0i64); drop ask2(@h.wire, h.primary, RQ_ZWP_PRIMARY_SELECTION_DEVICE_MANAGER_V1_GET_DEVICE, h.primary_device, h.seat); }
+    if ((h.typing_maker != 0i64) && (h.text_input == 0i64)) { h.text_input = raw new_object(@h.wire, OF_ZWP_TEXT_INPUT_V3, 0i64); drop ask2(@h.wire, h.typing_maker, RQ_ZWP_TEXT_INPUT_MANAGER_V3_GET_TEXT_INPUT, h.text_input, h.seat); }
+    pass NIL;
+};
+func:global_there = NIL(WaylandHost->:h, WireEvent:e) never fails {
+    drop part_of(@h.wire, e, 1i64, @h.part);
+    int64:kind = 0i64;
+    int64:k = 1i64;
+    while (k <= KINDS) decreases (KINDS + 1i64 - k) { string:n = raw interface_name(k); if (raw same_text(string_bytes(n), h.part[0i64...h.part.count])) { kind = k; } k = k + 1i64; }
+    if ((kind == 0i64) || (h.globals.count >= 1024i64)) { pass NIL; }
+    int64:i = h.globals.count;
+    drop list_push(@h.globals, WlGlobal{ name: e.n[0i64], kind: kind, version: e.n[2i64], object: 0i64 });
+    pick (kind) {
+        (OF_WL_COMPOSITOR) { if (h.compositor == 0i64) { h.compositor = raw bind_global(h, i); h.surface_version = h.globals[i].version; } },
+        (OF_WL_SHM) { if (h.shm == 0i64) { h.shm = raw bind_global(h, i); } },
+        (OF_XDG_WM_BASE) { if (h.shell == 0i64) { h.shell = raw bind_global(h, i); } },
+        (OF_ZXDG_DECORATION_MANAGER_V1) { if (h.decorations == 0i64) { h.decorations = raw bind_global(h, i); } },
+        (OF_WP_VIEWPORTER) { if (h.viewporter == 0i64) { h.viewporter = raw bind_global(h, i); } },
+        (OF_WP_FRACTIONAL_SCALE_MANAGER_V1) { if (h.fractions == 0i64) { h.fractions = raw bind_global(h, i); } },
+        (OF_WP_CURSOR_SHAPE_MANAGER_V1) { if (h.shapes == 0i64) { h.shapes = raw bind_global(h, i); } },
+        (OF_WL_DATA_DEVICE_MANAGER) { if (h.data == 0i64) { h.data = raw bind_global(h, i); drop seat_ready(h); } },
+        (OF_ZWP_PRIMARY_SELECTION_DEVICE_MANAGER_V1) { if (h.primary == 0i64) { h.primary = raw bind_global(h, i); drop seat_ready(h); } },
+        (OF_ZWP_TEXT_INPUT_MANAGER_V3) { if (h.typing_maker == 0i64) { h.typing_maker = raw bind_global(h, i); drop seat_ready(h); } },
+        (OF_XDG_ACTIVATION_V1) { if (h.activation == 0i64) { h.activation = raw bind_global(h, i); } },
+        (OF_ZXDG_EXPORTER_V2) { if (h.exporter == 0i64) { h.exporter = raw bind_global(h, i); } },
+        (OF_ZWP_LINUX_DMABUF_V1) {
+            if ((h.dmabuf == 0i64) && (e.n[2i64] >= 3i64)) {
+                h.dmabuf = raw bind_global(h, i);
+                if (h.globals[i].version >= 4i64) { h.feedback = raw new_object(@h.wire, OF_ZWP_LINUX_DMABUF_FEEDBACK_V1, 0i64); drop ask1(@h.wire, h.dmabuf, RQ_ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK, h.feedback); }
+            }
+        },
+        (OF_WL_SEAT) { if (h.seat == 0i64) { h.seat = raw bind_global(h, i); drop seat_ready(h); } },
+        (OF_WL_OUTPUT) { if (e.n[2i64] >= 2i64) { int64:o = raw bind_global(h, i); drop list_push(@h.screens, WlScreen{ name: e.n[0i64], object: o, scale: 1i64 }); } },
+        (*) { }
+    }
+    pass NIL;
+};
+// The parts of the seat that are gone. What they held is let go
+func:without_pointer = NIL(WaylandHost->:h, HostEvents->:out) never fails {
+    if (h.shape != 0i64) { drop end_object(@h.wire, h.shape, RQ_WP_CURSOR_SHAPE_DEVICE_V1_DESTROY); h.shape = 0i64; }
+    if (h.pointer != 0i64) { if ((raw version_of(h, h.seat)) >= 3i64) { drop ask0(@h.wire, h.pointer, RQ_WL_POINTER_RELEASE); } drop drop_object(@h.wire, h.pointer); h.pointer = 0i64; }
+    if (h.under >= 0i64) { drop put_input(out, h.under, raw ui_event(UiEventKind.PointerLeave), h.part[0i64...0i64]); h.under = -1i64; }
+    pass NIL;
+};
+func:without_keys = NIL(WaylandHost->:h, int64:now, HostEvents->:out) never fails {
+    if (h.keys != 0i64) { if ((raw version_of(h, h.seat)) >= 3i64) { drop ask0(@h.wire, h.keys, RQ_WL_KEYBOARD_RELEASE); } drop drop_object(@h.wire, h.keys); h.keys = 0i64; }
+    drop give_keyboard(@h.keyboard, -1i64, now, out);
+    pass NIL;
+};
+func:without_touch = NIL(WaylandHost->:h, HostEvents->:out) never fails {
+    if (h.touch != 0i64) { if ((raw version_of(h, h.seat)) >= 3i64) { drop ask0(@h.wire, h.touch, RQ_WL_TOUCH_RELEASE); } drop drop_object(@h.wire, h.touch); h.touch = 0i64; }
+    if (h.touched >= 0i64) { drop put_input(out, h.touched, raw ui_event(UiEventKind.FingersGone), h.part[0i64...0i64]); h.touched = -1i64; }
+    pass NIL;
+};
+func:seat_can = NIL(WaylandHost->:h, int64:bits, int64:now, HostEvents->:out) never fails {
+    if ((bits & 1i64) != 0i64) {
+        if (h.pointer == 0i64) {
+            h.pointer = raw new_object(@h.wire, OF_WL_POINTER, 0i64);
+            drop ask1(@h.wire, h.seat, RQ_WL_SEAT_GET_POINTER, h.pointer);
+            if (h.shapes != 0i64) { h.shape = raw new_object(@h.wire, OF_WP_CURSOR_SHAPE_DEVICE_V1, 0i64); drop ask2(@h.wire, h.shapes, RQ_WP_CURSOR_SHAPE_MANAGER_V1_GET_POINTER, h.shape, h.pointer); }
+        }
+    }
+    else { drop without_pointer(h, out); }
+    if ((bits & 2i64) != 0i64) { if (h.keys == 0i64) { h.keys = raw new_object(@h.wire, OF_WL_KEYBOARD, 0i64); drop ask1(@h.wire, h.seat, RQ_WL_SEAT_GET_KEYBOARD, h.keys); } }
+    else { drop without_keys(h, now, out); }
+    if ((bits & 4i64) != 0i64) { if (h.touch == 0i64) { h.touch = raw new_object(@h.wire, OF_WL_TOUCH, 0i64); drop ask1(@h.wire, h.seat, RQ_WL_SEAT_GET_TOUCH, h.touch); } }
+    else { drop without_touch(h, out); }
+    pass NIL;
+};
+func:global_gone = NIL(WaylandHost->:h, int64:name, int64:now, HostEvents->:out) never fails {
+    int64:i = 0i64;
+    while (i < h.globals.count) decreases (h.globals.count - i) {
+        WlGlobal:g = h.globals[i];
+        if ((g.name == name) && (g.kind != 0i64)) {
+            h.globals[i].kind = 0i64;
+            if (g.kind == OF_WL_OUTPUT) {
+                int64:s = 0i64;
+                while (s < h.screens.count) decreases (h.screens.count - s) {
+                    if ((h.screens[s].name == name) && (h.screens[s].object != 0i64)) {
+                        int64:k = 0i64;
+                        while (k < h.on_screens.count) decreases (h.on_screens.count - k) { if (h.on_screens[k].screen == h.screens[s].object) { h.on_screens[k].screen = 0i64; } k = k + 1i64; }
+                        if (g.version >= 3i64) { drop ask0(@h.wire, h.screens[s].object, RQ_WL_OUTPUT_RELEASE); }
+                        drop drop_object(@h.wire, h.screens[s].object);
+                        h.screens[s].object = 0i64;
+                    }
+                    s = s + 1i64;
+                }
+            }
+            if ((g.kind == OF_WL_SEAT) && (g.object == h.seat)) {
+                drop without_pointer(h, out);
+                drop without_keys(h, now, out);
+                drop without_touch(h, out);
+                if (h.data_device != 0i64) { if ((raw version_of(h, h.data)) >= 2i64) { drop ask0(@h.wire, h.data_device, RQ_WL_DATA_DEVICE_RELEASE); } drop drop_object(@h.wire, h.data_device); h.data_device = 0i64; }
+                drop end_object(@h.wire, h.primary_device, RQ_ZWP_PRIMARY_SELECTION_DEVICE_V1_DESTROY);
+                h.primary_device = 0i64;
+                drop end_object(@h.wire, h.text_input, RQ_ZWP_TEXT_INPUT_V3_DESTROY);
+                h.text_input = 0i64;
+                h.typing_window = -1i64;
+                h.typing_on = false;
+                if (g.version >= 5i64) { drop ask0(@h.wire, h.seat, RQ_WL_SEAT_RELEASE); }
+                drop drop_object(@h.wire, h.seat);
+                h.seat = 0i64;
+                // Another one, if there is
+                int64:k = 0i64;
+                while (k < h.globals.count) decreases (h.globals.count - k) { if ((h.globals[k].kind == OF_WL_SEAT) && (h.seat == 0i64)) { h.seat = raw bind_global(h, k); } k = k + 1i64; }
+                drop seat_ready(h);
+            }
+        }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+
+// --- Windows
+func:window_ok = bool(WaylandHost->:h, int64:w) never fails { if ((w < 0i64) || (w >= h.windows.count)) { pass false; } pass h.windows[w].there; };
+func:window_of_surface = int64(WaylandHost->:h, int64:surface) never fails {
+    if ((surface == 0i64) || ((raw kind_of(@h.wire, surface)) != OF_WL_SURFACE)) { pass -1i64; }
+    int64:w = raw about_of(@h.wire, surface);
+    pass is (raw window_ok(h, w)) : w : -1i64;
+};
+func:states_now = int64(WlWindow:w) pure never fails {
+    int64:own = is (w.popup || !w.own_frame) : 0i64 : (WINDOW_OWN_FRAME | (is ((w.states & (WINDOW_MAXIMIZED | WINDOW_FULL | WINDOW_TILED)) == 0i64) : WINDOW_SHADOWED : 0i64));
+    pass w.states | w.can | own;
+};
+func:tell_size = NIL(WaylandHost->:h, int64:i, HostEvents->:out) never fails {
+    HostEvent:e = raw host_event(HostEventKind.Resized, i);
+    WlWindow:w = h.windows[i];
+    e.a = w.width;
+    e.b = w.height;
+    e.c = w.scale_120;
+    e.d = raw states_now(w);
+    drop put_host(out, e, h.part[0i64...0i64]);
+    pass NIL;
+};
+// The scale where the compositor doesn't say one for each window: the largest of the screens that it is on
+func:scale_by_screens = NIL(WaylandHost->:h, int64:i, HostEvents->:out) never fails {
+    if ((h.windows[i].fraction != 0i64) || (h.surface_version >= 6i64)) { pass NIL; }
+    int64:most = 0i64;
+    int64:k = 0i64;
+    while (k < h.on_screens.count) decreases (h.on_screens.count - k) {
+        if ((h.on_screens[k].window == i) && (h.on_screens[k].screen != 0i64)) {
+            int64:s = 0i64;
+            while (s < h.screens.count) decreases (h.screens.count - s) { if ((h.screens[s].object == h.on_screens[k].screen) && (h.screens[s].scale > most)) { most = h.screens[s].scale; } s = s + 1i64; }
+        }
+        k = k + 1i64;
+    }
+    if ((most > 0i64) && (most * 120i64 != h.windows[i].scale_120)) { h.windows[i].scale_120 = most * 120i64; if (h.windows[i].ready) { drop tell_size(h, i, out); drop may_draw(h, i, out); } }
+    pass NIL;
+};
+func:may_draw = NIL(WaylandHost->:h, int64:i, HostEvents->:out) never fails { if (h.windows[i].frame == 0i64) { drop put_host(out, raw host_event(HostEventKind.MayDraw, i), h.part[0i64...0i64]); } pass NIL; };
+func:new_scale = NIL(WaylandHost->:h, int64:i, int64:scale_120, HostEvents->:out) never fails {
+    int64:s = is (scale_120 < 30i64) : 30i64 : (is (scale_120 > 1920i64) : 1920i64 : scale_120);
+    if (h.windows[i].scale_120 == s) { pass NIL; }
+    h.windows[i].scale_120 = s;
+    if (h.windows[i].ready) { drop tell_size(h, i, out); drop may_draw(h, i, out); }
+    pass NIL;
+};
+// The compositor has said everything about how a window should be
+func:configured = NIL(WaylandHost->:h, int64:i, int64:serial, HostEvents->:out) never fails {
+    WlWindow:w = h.windows[i];
+    int64:nw = w.next_w;
+    int64:nh = w.next_h;
+    // 0 leaves it to us: what it was before, and no more than there is room for
+    if (nw <= 0i64) { nw = w.wished_w; if ((w.most_w > 0i64) && (nw > w.most_w)) { nw = w.most_w; } }
+    if (nh <= 0i64) { nh = w.wished_h; if ((w.most_h > 0i64) && (nh > w.most_h)) { nh = w.most_h; } }
+    nw = raw sane_size(nw);
+    nh = raw sane_size(nh);
+    bool:other = (nw != w.width) || (nh != w.height) || (w.states != w.next_states) || !w.ready;
+    h.windows[i].width = nw;
+    h.windows[i].height = nh;
+    h.windows[i].states = w.next_states;
+    h.windows[i].serial = serial;
+    h.windows[i].ready = true;
+    if (!w.popup && ((w.next_states & (WINDOW_MAXIMIZED | WINDOW_FULL | WINDOW_TILED)) == 0i64)) { h.windows[i].wished_w = nw; h.windows[i].wished_h = nh; }
+    WlWindow:n = h.windows[i];
+    if (other) { drop tell_size(h, i, out); }
+    if ((n.shown_w == nw) && (n.shown_h == nh) && (n.shown_scale == n.scale_120) && (n.shown_margin == raw shadow_of(raw states_now(n)))) {
+        // The picture that is there already fits
+        drop ask1(@h.wire, n.shell, RQ_XDG_SURFACE_ACK_CONFIGURE, serial);
+        drop ask0(@h.wire, n.surface, RQ_WL_SURFACE_COMMIT);
+        h.windows[i].serial = -1i64;
+    }
+    drop may_draw(h, i, out);
+    pass NIL;
+};
+func:room_for_window = int64(WaylandHost->:h) never fails {
+    int64:i = 0i64;
+    while (i < h.windows.count) decreases (h.windows.count - i) { if (!h.windows[i].there) { h.windows[i] = raw no_window(); pass i; } i = i + 1i64; }
+    drop list_push(@h.windows, raw no_window());
+    pass h.windows.count - 1i64;
+};
+func:surface_for = int64(WaylandHost->:h, int64:width, int64:height) never fails {
+    int64:i = raw room_for_window(h);
+    WlWindow:w = raw no_window();
+    w.there = true;
+    w.width = raw sane_size(width);
+    w.height = raw sane_size(height);
+    w.wished_w = w.width;
+    w.wished_h = w.height;
+    w.surface = raw new_object(@h.wire, OF_WL_SURFACE, i);
+    drop ask1(@h.wire, h.compositor, RQ_WL_COMPOSITOR_CREATE_SURFACE, w.surface);
+    w.shell = raw new_object(@h.wire, OF_XDG_SURFACE, i);
+    drop ask2(@h.wire, h.shell, RQ_XDG_WM_BASE_GET_XDG_SURFACE, w.shell, w.surface);
+    if (h.viewporter != 0i64) {
+        w.viewport = raw new_object(@h.wire, OF_WP_VIEWPORT, i);
+        drop ask2(@h.wire, h.viewporter, RQ_WP_VIEWPORTER_GET_VIEWPORT, w.viewport, w.surface);
+        if (h.fractions != 0i64) { w.fraction = raw new_object(@h.wire, OF_WP_FRACTIONAL_SCALE_V1, i); drop ask2(@h.wire, h.fractions, RQ_WP_FRACTIONAL_SCALE_MANAGER_V1_GET_FRACTIONAL_SCALE, w.fraction, w.surface); }
+    }
+    // Until the compositor says otherwise, as on the screens there are
+    int64:k = 0i64;
+    while (k < h.screens.count) decreases (h.screens.count - k) { if ((h.screens[k].object != 0i64) && (h.screens[k].scale * 120i64 > w.scale_120)) { w.scale_120 = h.screens[k].scale * 120i64; } k = k + 1i64; }
+    h.windows[i] = w;
+    pass i;
+};
+func:drop_picture = NIL(WaylandHost->:h, int64:k) never fails { drop end_object(@h.wire, h.pictures[k].object, RQ_WL_BUFFER_DESTROY); h.pictures[k].object = 0i64; pass NIL; };
+
+// --- Pictures
+func:picture_for = int64(WaylandHost->:h, int64:window, FrameBuffer:p, GpuDmaBufImage:image) never fails {
+    int64:free = -1i64;
+    int64:k = 0i64;
+    while (k < h.pictures.count) decreases (h.pictures.count - k) {
+        WlPicture:q = h.pictures[k];
+        if (q.object == 0i64) { free = k; }
+        else if ((q.window == window) && (q.slot == p.slot) && !q.stale) {
+            if (q.turn == p.turn) { pass k; }
+            // Its place has another file now. Until the compositor is done with the old one, that stays
+            if (q.busy) { h.pictures[k].stale = true; } else { drop drop_picture(h, k); free = k; }
+        }
+        k = k + 1i64;
+    }
+    int64:id = 0i64;
+    if (p.kind == BufferKind.Shared) {
+        int64:pool = raw new_object(@h.wire, OF_WL_SHM_POOL, 0i64);
+        drop request(@h.wire, h.shm, RQ_WL_SHM_CREATE_POOL);
+        drop say(@h.wire, pool);
+        drop say_file(@h.wire, p.file);
+        drop say(@h.wire, p.file_bytes);
+        drop done(@h.wire);
+        id = raw new_object(@h.wire, OF_WL_BUFFER, 0i64);
+        drop request(@h.wire, pool, RQ_WL_SHM_POOL_CREATE_BUFFER);
+        drop say(@h.wire, id);
+        drop say(@h.wire, p.offset);
+        drop say(@h.wire, p.width);
+        drop say(@h.wire, p.height);
+        drop say(@h.wire, p.stride);
+        drop say(@h.wire, 0i64);
+        drop done(@h.wire);
+        drop end_object(@h.wire, pool, RQ_WL_SHM_POOL_DESTROY);
+    }
+    else {
+        if ((h.dmabuf == 0i64) || (image.file < 0i64) || (image.planes < 1i64) || (image.planes > 4i64)) { pass -1i64; }
+        int64:parts = raw new_object(@h.wire, OF_ZWP_LINUX_BUFFER_PARAMS_V1, 0i64);
+        drop ask1(@h.wire, h.dmabuf, RQ_ZWP_LINUX_DMABUF_V1_CREATE_PARAMS, parts);
+        int64:n = 0i64;
+        while (n < image.planes) decreases (image.planes - n) {
+            drop request(@h.wire, parts, RQ_ZWP_LINUX_BUFFER_PARAMS_V1_ADD);
+            drop say_file(@h.wire, image.file);
+            drop say(@h.wire, n);
+            drop say(@h.wire, image.offset[n]);
+            drop say(@h.wire, image.pitch[n]);
+            drop say(@h.wire, (image.modifier >> 32i64) & 4294967295i64);
+            drop say(@h.wire, image.modifier & 4294967295i64);
+            drop done(@h.wire);
+            n = n + 1i64;
+        }
+        id = raw new_object(@h.wire, OF_WL_BUFFER, 0i64);
+        drop request(@h.wire, parts, RQ_ZWP_LINUX_BUFFER_PARAMS_V1_CREATE_IMMED);
+        drop say(@h.wire, id);
+        drop say(@h.wire, image.width);
+        drop say(@h.wire, image.height);
+        drop say(@h.wire, image.fourcc);
+        drop say(@h.wire, 0i64);
+        drop done(@h.wire);
+        drop end_object(@h.wire, parts, RQ_ZWP_LINUX_BUFFER_PARAMS_V1_DESTROY);
+    }
+    WlPicture:n = WlPicture{ window: window, slot: p.slot, turn: p.turn, object: id, busy: false, stale: false, handed: p.kind == BufferKind.Handed };
+    if (free >= 0i64) { h.pictures[free] = n; }
+    else { free = h.pictures.count; drop list_push(@h.pictures, n); }
+    drop about_object(@h.wire, id, free);
+    pass free;
+};
+
+// --- The pointer
+func:shape_number = int64(Pointer:p) pure never fails {
+    pick (p) {
+        (Pointer.Arrow) { pass 1i64; }, (Pointer.Hand) { pass 4i64; }, (Pointer.Text) { pass 9i64; }, (Pointer.Wait) { pass 6i64; }, (Pointer.Cross) { pass 8i64; }, (Pointer.Move) { pass 13i64; }, (Pointer.NotAllowed) { pass 15i64; }, (Pointer.Grab) { pass 16i64; },
+        (Pointer.Grabbing) { pass 17i64; }, (Pointer.ResizeX) { pass 26i64; }, (Pointer.ResizeY) { pass 27i64; }, (Pointer.ResizeDown) { pass 29i64; }, (Pointer.ResizeUp) { pass 28i64; }, (Pointer.Hidden) { pass 0i64; }
+    }
+};
+func:show_pointer = NIL(WaylandHost->:h) never fails {
+    if ((h.pointer == 0i64) || (h.under < 0i64)) { pass NIL; }
+    h.pointer_set = true;
+    if (h.wanted == Pointer.Hidden) { drop ask4(@h.wire, h.pointer, RQ_WL_POINTER_SET_CURSOR, h.enter_serial, 0i64, 0i64, 0i64); pass NIL; }
+    if (h.shape != 0i64) { drop ask2(@h.wire, h.shape, RQ_WP_CURSOR_SHAPE_DEVICE_V1_SET_SHAPE, h.enter_serial, raw shape_number(h.wanted)); pass NIL; }
+    // The compositor draws none: our own
+    int64:scale = is (h.surface_version >= 3i64) : (h.windows[h.under].scale_120 + 119i64) / 120i64 : 1i64;
+    if (scale > 4i64) { scale = 4i64; }
+    if (h.cursor_scale != scale) {
+        CursorSheet:s = raw cursor_sheet(scale);
+        if (s.file < 0i64) { pass NIL; }
+        int64:pool = raw new_object(@h.wire, OF_WL_SHM_POOL, 0i64);
+        drop request(@h.wire, h.shm, RQ_WL_SHM_CREATE_POOL);
+        drop say(@h.wire, pool);
+        drop say_file(@h.wire, s.file);
+        drop say(@h.wire, s.bytes);
+        drop done(@h.wire);
+        drop close_it(s.file);
+        int64:k = 0i64;
+        while (k < h.cursor_buffers.count) decreases (h.cursor_buffers.count - k) { drop end_object(@h.wire, h.cursor_buffers[k], RQ_WL_BUFFER_DESTROY); k = k + 1i64; }
+        drop list_clear(@h.cursor_buffers);
+        int64:side = CURSOR_SIDE * scale;
+        k = 0i64;
+        while (k < CURSORS) decreases (CURSORS - k) {
+            int64:id = raw new_object(@h.wire, OF_WL_BUFFER, -1i64);
+            drop request(@h.wire, pool, RQ_WL_SHM_POOL_CREATE_BUFFER);
+            drop say(@h.wire, id);
+            drop say(@h.wire, k * side * side * 4i64);
+            drop say(@h.wire, side);
+            drop say(@h.wire, side);
+            drop say(@h.wire, side * 4i64);
+            drop say(@h.wire, 0i64);
+            drop done(@h.wire);
+            drop list_push(@h.cursor_buffers, id);
+            k = k + 1i64;
+        }
+        drop end_object(@h.wire, pool, RQ_WL_SHM_POOL_DESTROY);
+        if (h.cursor_surface == 0i64) { h.cursor_surface = raw new_object(@h.wire, OF_WL_SURFACE, -1i64); drop ask1(@h.wire, h.compositor, RQ_WL_COMPOSITOR_CREATE_SURFACE, h.cursor_surface); }
+        if (h.surface_version >= 3i64) { drop ask1(@h.wire, h.cursor_surface, RQ_WL_SURFACE_SET_BUFFER_SCALE, scale); }
+        h.cursor_scale = scale;
+    }
+    CursorPlace:c = raw cursor_of(h.wanted);
+    drop ask3(@h.wire, h.cursor_surface, RQ_WL_SURFACE_ATTACH, h.cursor_buffers[c.picture], 0i64, 0i64);
+    drop ask4(@h.wire, h.cursor_surface, RQ_WL_SURFACE_DAMAGE, 0i64, 0i64, CURSOR_SIDE, CURSOR_SIDE);
+    drop ask0(@h.wire, h.cursor_surface, RQ_WL_SURFACE_COMMIT);
+    drop ask4(@h.wire, h.pointer, RQ_WL_POINTER_SET_CURSOR, h.enter_serial, h.cursor_surface, c.x, c.y);
+    pass NIL;
+};
+// A place on a surface, in 1/256 pixels, as one in the window in 1/64
+func:place_at = NIL(WaylandHost->:h, int64:w, int64:x, int64:y) never fails {
+    int64:m = (raw shadow_of(raw states_now(h.windows[w]))) << 6i64;
+    h.x = (x >> 2i64) - m;
+    h.y = (y >> 2i64) - m;
+    pass NIL;
+};
+func:pointer_event = UiEvent(WaylandHost->:h, UiEventKind:kind, int64:time) never fails {
+    UiEvent:e = raw ui_event(kind);
+    e.time_ns = time;
+    e.x = h.x;
+    e.y = h.y;
+    e.mods = raw event_mods(@h.keyboard);
+    pass e;
+};
+func:end_of_frame = NIL(WaylandHost->:h, int64:now, HostEvents->:out) never fails {
+    if (h.under >= 0i64) {
+        if ((h.wheel_x != 0i64) || (h.wheel_y != 0i64) || h.stepped) {
+            UiEvent:e = raw pointer_event(h, UiEventKind.Wheel, now);
+            if (h.stepped) { e.dx = 0i64 - ((h.steps_x * NOTCH * 64i64) / 120i64); e.dy = 0i64 - ((h.steps_y * NOTCH * 64i64) / 120i64); }
+            else { e.dx = 0i64 - (h.wheel_x / 4i64); e.dy = 0i64 - (h.wheel_y / 4i64); e.fine = true; }
+            drop put_input(out, h.under, e, h.part[0i64...0i64]);
+        }
+        if (h.wheel_ends) { drop put_input(out, h.under, raw pointer_event(h, UiEventKind.WheelEnd, now), h.part[0i64...0i64]); }
+    }
+    h.wheel_x = 0i64;
+    h.wheel_y = 0i64;
+    h.steps_x = 0i64;
+    h.steps_y = 0i64;
+    h.stepped = false;
+    h.wheel_ends = false;
+    h.wheel_kind = -1i64;
+    pass NIL;
+};
+func:button_number = int64(int64:b) pure never fails {
+    pick (b) { (272i64) { pass 1i64; }, (273i64) { pass 3i64; }, (274i64) { pass 2i64; }, (275i64) { pass 8i64; }, (276i64) { pass 9i64; }, (277i64) { pass 9i64; }, (278i64) { pass 8i64; }, (*) { pass 0i64; } }
+};
+func:on_pointer = NIL(WaylandHost->:h, WireEvent:e, int64:now, HostEvents->:out) never fails {
+    bool:framed = (raw version_of(h, h.seat)) >= 5i64;
+    pick (e.what) {
+        (EV_WL_POINTER_ENTER) {
+            int64:w = raw window_of_surface(h, e.n[1i64]);
+            h.enter_serial = e.n[0i64];
+            h.under = w;
+            if (w < 0i64) { pass NIL; }
+            drop place_at(h, w, e.n[2i64], e.n[3i64]);
+            drop show_pointer(h);
+            drop put_input(out, w, raw pointer_event(h, UiEventKind.PointerMove, now), h.part[0i64...0i64]);
+        },
+        (EV_WL_POINTER_LEAVE) { if (h.under >= 0i64) { drop end_of_frame(h, now, out); drop put_input(out, h.under, raw pointer_event(h, UiEventKind.PointerLeave, now), h.part[0i64...0i64]); } h.under = -1i64; },
+        (EV_WL_POINTER_MOTION) {
+            if (h.under < 0i64) { pass NIL; }
+            drop place_at(h, h.under, e.n[1i64], e.n[2i64]);
+            drop put_input(out, h.under, raw pointer_event(h, UiEventKind.PointerMove, raw our_time(@h.clock, e.n[0i64], now)), h.part[0i64...0i64]);
+        },
+        (EV_WL_POINTER_BUTTON) {
+            if (e.n[3i64] == 1i64) { h.press_serial = e.n[0i64]; h.any_serial = e.n[0i64]; }
+            int64:b = raw button_number(e.n[2i64]);
+            if ((h.under < 0i64) || (b == 0i64)) { pass NIL; }
+            UiEvent:u = raw pointer_event(h, is (e.n[3i64] == 1i64) : UiEventKind.ButtonDown : UiEventKind.ButtonUp, raw our_time(@h.clock, e.n[1i64], now));
+            u.button = b;
+            drop put_input(out, h.under, u, h.part[0i64...0i64]);
+        },
+        (EV_WL_POINTER_AXIS) { if (e.n[1i64] == 0i64) { h.wheel_y = h.wheel_y + e.n[2i64]; } else { h.wheel_x = h.wheel_x + e.n[2i64]; } if (!framed) { drop end_of_frame(h, now, out); } },
+        (EV_WL_POINTER_AXIS_SOURCE) { h.wheel_kind = e.n[0i64]; },
+        (EV_WL_POINTER_AXIS_STOP) { if (h.wheel_kind == 1i64) { h.wheel_ends = true; } },
+        (EV_WL_POINTER_AXIS_DISCRETE) { h.stepped = true; if (e.n[0i64] == 0i64) { h.steps_y = h.steps_y + ((raw small_number(e.n[1i64])) * 120i64); } else { h.steps_x = h.steps_x + ((raw small_number(e.n[1i64])) * 120i64); } },
+        (EV_WL_POINTER_AXIS_VALUE120) { h.stepped = true; if (e.n[0i64] == 0i64) { h.steps_y = h.steps_y + (raw small_number(e.n[1i64])); } else { h.steps_x = h.steps_x + (raw small_number(e.n[1i64])); } },
+        (EV_WL_POINTER_FRAME) { drop end_of_frame(h, now, out); },
+        (*) { }
+    }
+    pass NIL;
+};
+func:small_number = int64(int64:v) pure never fails { pass is (v > 1000000i64) : 1000000i64 : (is (v < -1000000i64) : -1000000i64 : v); };
+func:on_touch = NIL(WaylandHost->:h, WireEvent:e, int64:now, HostEvents->:out) never fails {
+    pick (e.what) {
+        (EV_WL_TOUCH_DOWN) {
+            int64:w = raw window_of_surface(h, e.n[2i64]);
+            if (w < 0i64) { pass NIL; }
+            h.press_serial = e.n[0i64];
+            h.any_serial = e.n[0i64];
+            h.touched = w;
+            drop place_at(h, w, e.n[4i64], e.n[5i64]);
+            UiEvent:u = raw pointer_event(h, UiEventKind.FingerDown, raw our_time(@h.clock, e.n[1i64], now));
+            u.button = e.n[3i64];
+            drop put_input(out, w, u, h.part[0i64...0i64]);
+        },
+        (EV_WL_TOUCH_UP) {
+            if (h.touched < 0i64) { pass NIL; }
+            UiEvent:u = raw pointer_event(h, UiEventKind.FingerUp, raw our_time(@h.clock, e.n[1i64], now));
+            u.button = e.n[2i64];
+            drop put_input(out, h.touched, u, h.part[0i64...0i64]);
+        },
+        (EV_WL_TOUCH_MOTION) {
+            if (h.touched < 0i64) { pass NIL; }
+            drop place_at(h, h.touched, e.n[2i64], e.n[3i64]);
+            UiEvent:u = raw pointer_event(h, UiEventKind.FingerMove, raw our_time(@h.clock, e.n[0i64], now));
+            u.button = e.n[1i64];
+            drop put_input(out, h.touched, u, h.part[0i64...0i64]);
+        },
+        (EV_WL_TOUCH_CANCEL) { if (h.touched >= 0i64) { drop put_input(out, h.touched, raw pointer_event(h, UiEventKind.FingersGone, now), h.part[0i64...0i64]); } h.touched = -1i64; },
+        (*) { }
+    }
+    pass NIL;
+};
+
+// --- The keyboard
+func:on_keys = NIL(WaylandHost->:h, WireEvent:e, int64:now, HostEvents->:out) never fails {
+    pick (e.what) {
+        (EV_WL_KEYBOARD_KEYMAP) {
+            if ((e.n[0i64] == 1i64) && (e.n[2i64] > 0i64) && (e.n[2i64] <= MOST_TEXT + 1i64)) {
+                List<uint8>:t = raw file_bytes(e.file => int64, 0i64, e.n[2i64]);
+                while (t.count > 0i64) decreases (t.count) { if (t[t.count - 1i64] != 0u8) { break; } discard(raw list_pop(@t)); }
+                Keymap:m = raw read_keymap(t[0i64...t.count]);
+                if (m.ok) { h.keyboard.map = move(m); h.keyboard.held = -1i64; h.keyboard.again_at = -1i64; }
+            }
+        },
+        (EV_WL_KEYBOARD_ENTER) { h.any_serial = e.n[0i64]; drop give_keyboard(@h.keyboard, raw window_of_surface(h, e.n[1i64]), now, out); },
+        (EV_WL_KEYBOARD_LEAVE) { drop give_keyboard(@h.keyboard, -1i64, now, out); },
+        (EV_WL_KEYBOARD_KEY) { if (e.n[3i64] != 0i64) { h.any_serial = e.n[0i64]; } if (e.n[2i64] < 65536i64) { drop key_moved(@h.keyboard, e.n[2i64] + 8i64, e.n[3i64] != 0i64, raw our_time(@h.clock, e.n[1i64], now), now, out); } },
+        (EV_WL_KEYBOARD_MODIFIERS) { h.keyboard.mods = ((e.n[1i64] | e.n[2i64] | e.n[3i64]) & 4294967295i64) =>! uint32; h.keyboard.group = e.n[4i64] & 255i64; },
+        (EV_WL_KEYBOARD_REPEAT_INFO) { drop set_rate(@h.keyboard, e.n[0i64], e.n[1i64]); },
+        (*) { }
+    }
+    pass NIL;
+};
+
+// --- What is copied, chosen and dragged
+func:offer_at = int64(WaylandHost->:h, int64:object) never fails { int64:k = 0i64; while (k < h.offers.count) decreases (h.offers.count - k) { if ((h.offers[k].object == object) && (object != 0i64)) { pass k; } k = k + 1i64; } pass -1i64; };
+func:new_offer = NIL(WaylandHost->:h, int64:object, bool:primary) never fails {
+    if (!(raw their_object(@h.wire, object, is (primary) : OF_ZWP_PRIMARY_SELECTION_OFFER_V1 : OF_WL_DATA_OFFER, 0i64))) { pass NIL; }
+    WlOffer:o = WlOffer{ object: object, kinds: 0i64, primary: primary, utf8_name: false };
+    int64:k = raw offer_at(h, object);
+    if (k >= 0i64) { h.offers[k] = o; pass NIL; }
+    k = 0i64;
+    while (k < h.offers.count) decreases (h.offers.count - k) { if (h.offers[k].object == 0i64) { h.offers[k] = o; pass NIL; } k = k + 1i64; }
+    if (h.offers.count >= 256i64) { h.wire.line.gone = true; pass NIL; }
+    drop list_push(@h.offers, o);
+    pass NIL;
+};
+func:end_offer = NIL(WaylandHost->:h, int64:object) never fails {
+    int64:k = raw offer_at(h, object);
+    if (k < 0i64) { pass NIL; }
+    drop end_object(@h.wire, object, is (h.offers[k].primary) : RQ_ZWP_PRIMARY_SELECTION_OFFER_V1_DESTROY : RQ_WL_DATA_OFFER_DESTROY);
+    h.offers[k].object = 0i64;
+    pass NIL;
+};
+func:say_kind = NIL(WaylandHost->:h, int64:kind, bool:utf8_name) never fails {
+    if (kind == AS_FILES) { drop say_text(@h.wire, string_bytes("text/uri-list")); }
+    else if (kind == AS_UTF8) { if (utf8_name) { drop say_text(@h.wire, string_bytes("UTF8_STRING")); } else { drop say_text(@h.wire, string_bytes("text/plain;charset=utf-8")); } }
+    else if (kind == AS_TEXT) { drop say_text(@h.wire, string_bytes("text/plain")); }
+    else { drop say_text(@h.wire, string_bytes("STRING")); }
+    pass NIL;
+};
+func:best_kind = int64(int64:kinds, bool:files) pure never fails {
+    if (files && ((kinds & AS_FILES) != 0i64)) { pass AS_FILES; }
+    if ((kinds & AS_UTF8) != 0i64) { pass AS_UTF8; }
+    if ((kinds & AS_TEXT) != 0i64) { pass AS_TEXT; }
+    if ((kinds & AS_LATIN) != 0i64) { pass AS_LATIN; }
+    pass kinds & AS_FILES;
+};
+fixed int64:FOR_PASTE = 16i64;
+fixed int64:FOR_DROP = 32i64;
+func:ask_offer = NIL(WaylandHost->:h, int64:object, int64:window, int64:purpose, int64:now) never fails {
+    int64:k = raw offer_at(h, object);
+    if (k < 0i64) { pass NIL; }
+    int64:kind = raw best_kind(h.offers[k].kinds, purpose == FOR_DROP);
+    if (kind == 0i64) { pass NIL; }
+    PipeEnds:p = raw new_pipe();
+    if (p.reads < 0i64) { pass NIL; }
+    drop request(@h.wire, object, is (h.offers[k].primary) : RQ_ZWP_PRIMARY_SELECTION_OFFER_V1_RECEIVE : RQ_WL_DATA_OFFER_RECEIVE);
+    drop say_kind(h, kind, h.offers[k].utf8_name);
+    drop say_file(@h.wire, p.writes);
+    drop done(@h.wire);
+    drop close_it(p.writes);
+    List<uint8>:b = raw list_init::<uint8>(1024i64);
+    drop add_transfer(@h.transfers, Transfer{ file: p.reads, comes: true, bytes: move(b), at: 0i64, until: now + PATIENCE, what: kind | purpose, window: window });
+    pass NIL;
+};
+// One of ours is asked for what it offers
+func:send_text = NIL(WaylandHost->:h, WireEvent:e, bool:primary, int64:now) never fails {
+    List<uint8>:b = raw list_init::<uint8>(16i64);
+    if (primary) { drop add_all(@b, h.chosen_text[0i64...h.chosen_text.count]); } else { drop add_all(@b, h.clip_text[0i64...h.clip_text.count]); }
+    drop add_transfer(@h.transfers, Transfer{ file: (raw copy_file(e.file)) => int64, comes: false, bytes: move(b), at: 0i64, until: now + PATIENCE, what: 0i64, window: -1i64 });
+    pass NIL;
+};
+func:set_text = NIL(WaylandHost->:h, bool:primary, fixed uint8[]:bytes) never fails {
+    if (primary) {
+        drop list_clear(@h.chosen_text);
+        drop add_all(@h.chosen_text, bytes);
+        if (h.primary_device == 0i64) { pass NIL; }
+        drop end_object(@h.wire, h.own_chosen, RQ_ZWP_PRIMARY_SELECTION_SOURCE_V1_DESTROY);
+        h.own_chosen = raw new_object(@h.wire, OF_ZWP_PRIMARY_SELECTION_SOURCE_V1, 0i64);
+        drop ask1(@h.wire, h.primary, RQ_ZWP_PRIMARY_SELECTION_DEVICE_MANAGER_V1_CREATE_SOURCE, h.own_chosen);
+        drop offer_texts(h, h.own_chosen, RQ_ZWP_PRIMARY_SELECTION_SOURCE_V1_OFFER);
+        drop ask2(@h.wire, h.primary_device, RQ_ZWP_PRIMARY_SELECTION_DEVICE_V1_SET_SELECTION, h.own_chosen, h.any_serial);
+        pass NIL;
+    }
+    drop list_clear(@h.clip_text);
+    drop add_all(@h.clip_text, bytes);
+    if (h.data_device == 0i64) { pass NIL; }
+    drop end_object(@h.wire, h.own_clip, RQ_WL_DATA_SOURCE_DESTROY);
+    h.own_clip = raw new_object(@h.wire, OF_WL_DATA_SOURCE, 0i64);
+    drop ask1(@h.wire, h.data, RQ_WL_DATA_DEVICE_MANAGER_CREATE_DATA_SOURCE, h.own_clip);
+    drop offer_texts(h, h.own_clip, RQ_WL_DATA_SOURCE_OFFER);
+    drop ask2(@h.wire, h.data_device, RQ_WL_DATA_DEVICE_SET_SELECTION, h.own_clip, h.any_serial);
+    pass NIL;
+};
+func:offer_texts = NIL(WaylandHost->:h, int64:source, int64:what) never fails {
+    drop ask_text(@h.wire, source, what, string_bytes("text/plain;charset=utf-8"));
+    drop ask_text(@h.wire, source, what, string_bytes("UTF8_STRING"));
+    drop ask_text(@h.wire, source, what, string_bytes("text/plain"));
+    drop ask_text(@h.wire, source, what, string_bytes("TEXT"));
+    drop ask_text(@h.wire, source, what, string_bytes("STRING"));
+    pass NIL;
+};
+func:paste = NIL(WaylandHost->:h, int64:window, bool:primary, int64:now, HostEvents->:out) never fails {
+    // Our own text needs no way through the compositor
+    if (primary && (h.own_chosen != 0i64)) { drop put_input(out, window, raw ui_event(UiEventKind.Paste), h.chosen_text[0i64...h.chosen_text.count]); pass NIL; }
+    if (!primary && (h.own_clip != 0i64)) { drop put_input(out, window, raw ui_event(UiEventKind.Paste), h.clip_text[0i64...h.clip_text.count]); pass NIL; }
+    drop ask_offer(h, is (primary) : h.chosen : h.clip, window, FOR_PASTE, now);
+    pass NIL;
+};
+func:end_drag = NIL(WaylandHost->:h) never fails { drop end_offer(h, h.dragged); h.dragged = 0i64; h.drag_window = -1i64; h.drop_waits = false; pass NIL; };
+func:drag_event = NIL(WaylandHost->:h, UiEventKind:kind, int64:now, HostEvents->:out) never fails {
+    int64:k = raw offer_at(h, h.dragged);
+    if ((h.drag_window < 0i64) || (k < 0i64)) { pass NIL; }
+    int64:b = raw best_kind(h.offers[k].kinds, true);
+    if (b == 0i64) { pass NIL; }
+    UiEvent:e = raw pointer_event(h, kind, now);
+    e.from = is (b == AS_FILES) : 1i64 : 0i64;
+    drop put_input(out, h.drag_window, e, h.part[0i64...0i64]);
+    pass NIL;
+};
+func:on_data_device = NIL(WaylandHost->:h, WireEvent:e, int64:now, HostEvents->:out) never fails {
+    pick (e.what) {
+        (EV_WL_DATA_DEVICE_DATA_OFFER) { drop new_offer(h, e.n[0i64], false); },
+        (EV_WL_DATA_DEVICE_SELECTION) { if (h.clip != e.n[0i64]) { drop end_offer(h, h.clip); } h.clip = e.n[0i64]; },
+        (EV_WL_DATA_DEVICE_ENTER) {
+            drop end_drag(h);
+            h.dragged = e.n[4i64];
+            h.drag_serial = e.n[0i64];
+            h.drag_window = raw window_of_surface(h, e.n[1i64]);
+            int64:k = raw offer_at(h, h.dragged);
+            if ((k < 0i64) || (h.drag_window < 0i64)) { pass NIL; }
+            drop place_at(h, h.drag_window, e.n[2i64], e.n[3i64]);
+            int64:b = raw best_kind(h.offers[k].kinds, true);
+            drop request(@h.wire, h.dragged, RQ_WL_DATA_OFFER_ACCEPT);
+            drop say(@h.wire, h.drag_serial);
+            if (b == 0i64) { drop say(@h.wire, 0i64); } else { drop say_kind(h, b, h.offers[k].utf8_name); }
+            drop done(@h.wire);
+            if ((raw version_of(h, h.data)) >= 3i64) { drop ask2(@h.wire, h.dragged, RQ_WL_DATA_OFFER_SET_ACTIONS, is (b == 0i64) : 0i64 : 1i64, is (b == 0i64) : 0i64 : 1i64); }
+            drop drag_event(h, UiEventKind.DragOver, now, out);
+        },
+        (EV_WL_DATA_DEVICE_MOTION) { if (h.drag_window < 0i64) { pass NIL; } drop place_at(h, h.drag_window, e.n[1i64], e.n[2i64]); drop drag_event(h, UiEventKind.DragOver, raw our_time(@h.clock, e.n[0i64], now), out); },
+        (EV_WL_DATA_DEVICE_LEAVE) { if (!h.drop_waits) { drop drag_event(h, UiEventKind.DragLeft, now, out); drop end_drag(h); } },
+        (EV_WL_DATA_DEVICE_DROP) { h.drop_waits = true; drop ask_offer(h, h.dragged, h.drag_window, FOR_DROP, now); },
+        (*) { }
+    }
+    pass NIL;
+};
+func:transfer_ends = NIL(WaylandHost->:h, int64:i, bool:well, int64:now, HostEvents->:out) never fails {
+    int64:what = h.transfers[i].what;
+    int64:window = h.transfers[i].window;
+    bool:comes = h.transfers[i].comes;
+    if (comes && well) {
+        int64:n = h.transfers[i].bytes.count;
+        bool:files = (what & AS_FILES) != 0i64;
+        List<uint8>:t = is (files) : raw paths_of(h.transfers[i].bytes[0i64...n]) : raw clean_text(h.transfers[i].bytes[0i64...n], (what & AS_LATIN) != 0i64);
+        UiEvent:e = raw pointer_event(h, is ((what & FOR_DROP) != 0i64) : UiEventKind.Dropped : UiEventKind.Paste, now);
+        e.from = is (files) : 1i64 : 0i64;
+        drop put_input(out, window, e, t[0i64...t.count]);
+    }
+    if ((what & FOR_DROP) != 0i64) {
+        if (!well) { drop drag_event(h, UiEventKind.DragLeft, now, out); }
+        else if ((raw version_of(h, h.data)) >= 3i64) { drop ask0(@h.wire, h.dragged, RQ_WL_DATA_OFFER_FINISH); }
+        drop end_drag(h);
+    }
+    drop end_transfer(@h.transfers[i]);
+    pass NIL;
+};
+
+// --- The input method
+func:send_typing = NIL(WaylandHost->:h, bool:all) never fails {
+    if ((h.text_input == 0i64) || (h.typing_window < 0i64)) { pass NIL; }
+    if (!h.typing.typing) { if (h.typing_on) { drop ask0(@h.wire, h.text_input, RQ_ZWP_TEXT_INPUT_V3_DISABLE); drop ask0(@h.wire, h.text_input, RQ_ZWP_TEXT_INPUT_V3_COMMIT); h.typing_on = false; } pass NIL; }
+    if (!h.typing_on || all) { drop ask0(@h.wire, h.text_input, RQ_ZWP_TEXT_INPUT_V3_ENABLE); h.typing_on = true; }
+    if (!h.typing.secret) {
+        drop request(@h.wire, h.text_input, RQ_ZWP_TEXT_INPUT_V3_SET_SURROUNDING_TEXT);
+        List<uint8>:around = raw list_init::<uint8>(h.around.count + 1i64);
+        drop add_all(@around, h.around[0i64...h.around.count]);
+        drop say_text(@h.wire, around[0i64...around.count]);
+        drop say(@h.wire, h.typing.at);
+        drop say(@h.wire, h.typing.anchor);
+        drop done(@h.wire);
+    }
+    drop ask2(@h.wire, h.text_input, RQ_ZWP_TEXT_INPUT_V3_SET_CONTENT_TYPE, (is (h.typing.secret) : 192i64 : 0i64) | (is (h.typing.many_lines) : 512i64 : 0i64), is (h.typing.secret) : 8i64 : 0i64);
+    int64:m = raw shadow_of(raw states_now(h.windows[h.typing_window]));
+    BoxQ6:c = h.typing.caret;
+    drop ask4(@h.wire, h.text_input, RQ_ZWP_TEXT_INPUT_V3_SET_CURSOR_RECTANGLE, (c.x0 >> 6i64) + m, (c.y0 >> 6i64) + m, is (c.x1 - c.x0 < 64i64) : 1i64 : (c.x1 - c.x0) >> 6i64, is (c.y1 - c.y0 < 64i64) : 1i64 : (c.y1 - c.y0) >> 6i64);
+    drop ask0(@h.wire, h.text_input, RQ_ZWP_TEXT_INPUT_V3_COMMIT);
+    pass NIL;
+};
+func:on_text_input = NIL(WaylandHost->:h, WireEvent:e, int64:now, HostEvents->:out) never fails {
+    pick (e.what) {
+        (EV_ZWP_TEXT_INPUT_V3_ENTER) { h.typing_window = raw window_of_surface(h, e.n[0i64]); h.typing_on = false; drop send_typing(h, true); },
+        (EV_ZWP_TEXT_INPUT_V3_LEAVE) {
+            if (h.typing_window >= 0i64) { drop put_input(out, h.typing_window, raw ui_event(UiEventKind.Preedit), h.part[0i64...0i64]); }
+            if (h.typing_on) { drop ask0(@h.wire, h.text_input, RQ_ZWP_TEXT_INPUT_V3_DISABLE); drop ask0(@h.wire, h.text_input, RQ_ZWP_TEXT_INPUT_V3_COMMIT); }
+            h.typing_window = -1i64;
+            h.typing_on = false;
+        },
+        (EV_ZWP_TEXT_INPUT_V3_PREEDIT_STRING) { drop part_of(@h.wire, e, 0i64, @h.preedit); h.pre_from = e.n[1i64]; h.pre_to = e.n[2i64]; },
+        (EV_ZWP_TEXT_INPUT_V3_COMMIT_STRING) { drop part_of(@h.wire, e, 0i64, @h.written); },
+        (EV_ZWP_TEXT_INPUT_V3_DELETE_SURROUNDING_TEXT) { h.cut_before = e.n[0i64]; h.cut_after = e.n[1i64]; },
+        (EV_ZWP_TEXT_INPUT_V3_DONE) {
+            if (h.typing_window >= 0i64) {
+                // In the order that the protocol gives
+                if ((h.cut_before > 0i64) || (h.cut_after > 0i64)) { UiEvent:u = raw ui_event(UiEventKind.DeleteAround); u.time_ns = now; u.from = h.cut_before; u.to = h.cut_after; drop put_input(out, h.typing_window, u, h.part[0i64...0i64]); }
+                if (h.written.count > 0i64) { UiEvent:u = raw ui_event(UiEventKind.Text); u.time_ns = now; drop put_input(out, h.typing_window, u, h.written[0i64...h.written.count]); }
+                UiEvent:p = raw ui_event(UiEventKind.Preedit);
+                p.time_ns = now;
+                p.from = h.pre_from;
+                p.to = h.pre_to;
+                drop put_input(out, h.typing_window, p, h.preedit[0i64...h.preedit.count]);
+            }
+            drop list_clear(@h.preedit);
+            drop list_clear(@h.written);
+            h.pre_from = -1i64;
+            h.pre_to = -1i64;
+            h.cut_before = 0i64;
+            h.cut_after = 0i64;
+        },
+        (*) { }
+    }
+    pass NIL;
+};
+
+// --- Pictures of the GPU
+func:add_format = NIL(WaylandHost->:h, int64:fourcc, int64:modifier) never fails {
+    if (((fourcc == 875713112i64) || (fourcc == 875713089i64)) && (h.formats.count < 8192i64)) { drop list_push(@h.formats, fourcc); drop list_push(@h.formats, modifier); }
+    pass NIL;
+};
+func:on_feedback = NIL(WaylandHost->:h, WireEvent:e) never fails {
+    pick (e.what) {
+        (EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_FORMAT_TABLE) {
+            drop list_clear(@h.table);
+            if ((e.n[1i64] <= 0i64) || (e.n[1i64] > 1048576i64)) { pass NIL; }
+            List<uint8>:t = raw file_bytes(e.file => int64, 0i64, e.n[1i64]);
+            int64:k = 0i64;
+            while (k + 16i64 <= t.count) decreases (t.count - k) {
+                int64:f = 0i64;
+                int64:m = 0i64;
+                int64:b = 0i64;
+                while (b < 4i64) decreases (4i64 - b) { f = f | ((t[k + b] => int64) << (8i64 * b)); b = b + 1i64; }
+                b = 0i64;
+                while (b < 8i64) decreases (8i64 - b) { m = m | ((t[k + 8i64 + b] => int64) << (8i64 * b)); b = b + 1i64; }
+                drop list_push(@h.table, f);
+                drop list_push(@h.table, m);
+                k = k + 16i64;
+            }
+        },
+        (EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_MAIN_DEVICE) { h.device = raw first_number(h, e); },
+        (EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_TRANCHE_FORMATS) {
+            if (h.fresh_formats) { drop list_clear(@h.formats); h.fresh_formats = false; }
+            drop part_of(@h.wire, e, 0i64, @h.part);
+            int64:k = 0i64;
+            while (k + 2i64 <= h.part.count) decreases (h.part.count - k) {
+                int64:n = ((h.part[k] => int64) | ((h.part[k + 1i64] => int64) << 8i64)) * 2i64;
+                if (n + 1i64 < h.table.count) { drop add_format(h, h.table[n], h.table[n + 1i64]); }
+                k = k + 2i64;
+            }
+        },
+        (EV_ZWP_LINUX_DMABUF_FEEDBACK_V1_DONE) { h.fresh_formats = true; },
+        (*) { }
+    }
+    pass NIL;
+};
+func:first_number = int64(WaylandHost->:h, WireEvent:e) never fails {
+    drop part_of(@h.wire, e, 0i64, @h.part);
+    int64:v = 0i64;
+    int64:b = 0i64;
+    while ((b < 8i64) && (b < h.part.count)) decreases (8i64 - b) { v = v | ((h.part[b] => int64) << (8i64 * b)); b = b + 1i64; }
+    pass v;
+};
+
+// --- Everything that comes
+func:on_event = NIL(WaylandHost->:h, WireEvent:e, int64:now, HostEvents->:out) never fails {
+    pick (e.kind) {
+        (OF_WL_DISPLAY) {
+            drop part_of(@h.wire, e, 2i64, @h.part);
+            fixed uint8[]:said = h.part[0i64...h.part.count];
+            string:why = string_concat(string_from_bytes(said.ptr, said.len), "");
+            string:who = raw interface_name(raw kind_of(@h.wire, e.n[0i64]));
+            h.trouble = string_concat(string_concat(who, ": "), why);
+            h.wire.line.gone = true;
+        },
+        (OF_WL_REGISTRY) { if (e.what == EV_WL_REGISTRY_GLOBAL) { drop global_there(h, e); } else { drop global_gone(h, e.n[0i64], now, out); } },
+        (OF_WL_CALLBACK) {
+            drop drop_object(@h.wire, e.object);
+            if (raw window_ok(h, e.about)) { if (h.windows[e.about].frame == e.object) { h.windows[e.about].frame = 0i64; drop may_draw(h, e.about, out); } }
+            else if (e.about == -2i64) { h.told = true; }
+        },
+        (OF_WL_BUFFER) {
+            if ((e.about < 0i64) || (e.about >= h.pictures.count)) { pass NIL; }
+            WlPicture:p = h.pictures[e.about];
+            if (p.object != e.object) { pass NIL; }
+            h.pictures[e.about].busy = false;
+            if (raw window_ok(h, p.window)) { HostEvent:r = raw host_event(HostEventKind.Released, p.window); r.a = p.slot; r.b = p.turn; r.c = is (p.handed) : 1i64 : 0i64; drop put_host(out, r, h.part[0i64...0i64]); }
+            if (p.stale) { drop drop_picture(h, e.about); }
+        },
+        (OF_WL_SURFACE) {
+            if (!(raw window_ok(h, e.about))) { pass NIL; }
+            if (e.what == EV_WL_SURFACE_ENTER) { drop list_push(@h.on_screens, WlOnScreen{ window: e.about, screen: e.n[0i64] }); drop scale_by_screens(h, e.about, out); }
+            else if (e.what == EV_WL_SURFACE_LEAVE) {
+                int64:k = 0i64;
+                while (k < h.on_screens.count) decreases (h.on_screens.count - k) {
+                    if ((h.on_screens[k].window == e.about) && (h.on_screens[k].screen == e.n[0i64])) { h.on_screens[k] = h.on_screens[h.on_screens.count - 1i64]; discard(raw list_pop(@h.on_screens)); break; }
+                    k = k + 1i64;
+                }
+                drop scale_by_screens(h, e.about, out);
+            }
+            else if ((e.what == EV_WL_SURFACE_PREFERRED_BUFFER_SCALE) && (h.windows[e.about].fraction == 0i64)) { drop new_scale(h, e.about, (raw small_number(e.n[0i64])) * 120i64, out); }
+        },
+        (OF_WL_OUTPUT) {
+            if (e.what != EV_WL_OUTPUT_SCALE) { pass NIL; }
+            int64:s = 0i64;
+            while (s < h.screens.count) decreases (h.screens.count - s) { if (h.screens[s].object == e.object) { h.screens[s].scale = is (e.n[0i64] < 1i64) : 1i64 : (is (e.n[0i64] > 16i64) : 16i64 : e.n[0i64]); } s = s + 1i64; }
+            s = 0i64;
+            while (s < h.windows.count) decreases (h.windows.count - s) { if (h.windows[s].there) { drop scale_by_screens(h, s, out); } s = s + 1i64; }
+        },
+        (OF_WP_FRACTIONAL_SCALE_V1) { if (raw window_ok(h, e.about)) { drop new_scale(h, e.about, e.n[0i64], out); } },
+        (OF_XDG_WM_BASE) { drop ask1(@h.wire, h.shell, RQ_XDG_WM_BASE_PONG, e.n[0i64]); },
+        (OF_XDG_SURFACE) { if (raw window_ok(h, e.about)) { drop configured(h, e.about, e.n[0i64], out); } },
+        (OF_XDG_TOPLEVEL) { if (raw window_ok(h, e.about)) { drop on_toplevel(h, e, out); } },
+        (OF_XDG_POPUP) {
+            if (!(raw window_ok(h, e.about))) { pass NIL; }
+            if (e.what == EV_XDG_POPUP_CONFIGURE) { h.windows[e.about].next_w = e.n[2i64]; h.windows[e.about].next_h = e.n[3i64]; }
+            else if (e.what == EV_XDG_POPUP_POPUP_DONE) { drop put_host(out, raw host_event(HostEventKind.CloseAsked, e.about), h.part[0i64...0i64]); }
+        },
+        (OF_ZXDG_TOPLEVEL_DECORATION_V1) {
+            if (!(raw window_ok(h, e.about))) { pass NIL; }
+            bool:own = e.n[0i64] != 2i64;
+            if (own != h.windows[e.about].own_frame) { h.windows[e.about].own_frame = own; if (h.windows[e.about].ready) { drop tell_size(h, e.about, out); drop may_draw(h, e.about, out); } }
+        },
+        (OF_WL_SEAT) { if (e.what == EV_WL_SEAT_CAPABILITIES) { drop seat_can(h, e.n[0i64], now, out); } },
+        (OF_WL_POINTER) { drop on_pointer(h, e, now, out); },
+        (OF_WL_KEYBOARD) { drop on_keys(h, e, now, out); },
+        (OF_WL_TOUCH) { drop on_touch(h, e, now, out); },
+        (OF_WL_DATA_DEVICE) { drop on_data_device(h, e, now, out); },
+        (OF_WL_DATA_OFFER) { if (e.what == EV_WL_DATA_OFFER_OFFER) { drop offer_has(h, e); } },
+        (OF_ZWP_PRIMARY_SELECTION_OFFER_V1) { drop offer_has(h, e); },
+        (OF_ZWP_PRIMARY_SELECTION_DEVICE_V1) {
+            if (e.what == EV_ZWP_PRIMARY_SELECTION_DEVICE_V1_DATA_OFFER) { drop new_offer(h, e.n[0i64], true); }
+            else { if (h.chosen != e.n[0i64]) { drop end_offer(h, h.chosen); } h.chosen = e.n[0i64]; }
+        },
+        (OF_WL_DATA_SOURCE) {
+            if (e.what == EV_WL_DATA_SOURCE_SEND) { drop send_text(h, e, false, now); }
+            else if (e.what == EV_WL_DATA_SOURCE_CANCELLED) { drop end_object(@h.wire, e.object, RQ_WL_DATA_SOURCE_DESTROY); if (h.own_clip == e.object) { h.own_clip = 0i64; } }
+        },
+        (OF_ZWP_PRIMARY_SELECTION_SOURCE_V1) {
+            if (e.what == EV_ZWP_PRIMARY_SELECTION_SOURCE_V1_SEND) { drop send_text(h, e, true, now); }
+            else { drop end_object(@h.wire, e.object, RQ_ZWP_PRIMARY_SELECTION_SOURCE_V1_DESTROY); if (h.own_chosen == e.object) { h.own_chosen = 0i64; } }
+        },
+        (OF_ZWP_TEXT_INPUT_V3) { drop on_text_input(h, e, now, out); },
+        (OF_ZWP_LINUX_DMABUF_V1) { if (e.what == EV_ZWP_LINUX_DMABUF_V1_MODIFIER) { drop add_format(h, e.n[0i64], (e.n[1i64] << 32i64) | e.n[2i64]); } },
+        (OF_ZWP_LINUX_DMABUF_FEEDBACK_V1) { drop on_feedback(h, e); },
+        (OF_XDG_ACTIVATION_TOKEN_V1) { drop part_of(@h.wire, e, 0i64, @h.part); drop put_host(out, raw host_event(HostEventKind.Token, e.about), h.part[0i64...h.part.count]); drop end_object(@h.wire, e.object, RQ_XDG_ACTIVATION_TOKEN_V1_DESTROY); },
+        (OF_ZXDG_EXPORTED_V2) { List<uint8>:own = raw list_init::<uint8>(64i64); drop part_of(@h.wire, e, 0i64, @own); drop list_clear(@h.part); drop add_all(@h.part, string_bytes("wayland:")); drop add_all(@h.part, own[0i64...own.count]); drop put_host(out, raw host_event(HostEventKind.KnownAs, e.about), h.part[0i64...h.part.count]); },
+        (*) { }
+    }
+    pass NIL;
+};
+func:offer_has = NIL(WaylandHost->:h, WireEvent:e) never fails {
+    int64:k = raw offer_at(h, e.object);
+    if (k < 0i64) { pass NIL; }
+    drop part_of(@h.wire, e, 0i64, @h.part);
+    int64:kind = raw mime_kind(h.part[0i64...h.part.count]);
+    if (kind == AS_UTF8) {
+        bool:short = h.part.count < 12i64;
+        if (!short) { h.offers[k].utf8_name = false; } else if ((h.offers[k].kinds & AS_UTF8) == 0i64) { h.offers[k].utf8_name = true; }
+    }
+    h.offers[k].kinds = h.offers[k].kinds | kind;
+    pass NIL;
+};
+func:on_toplevel = NIL(WaylandHost->:h, WireEvent:e, HostEvents->:out) never fails {
+    int64:i = e.about;
+    if (e.what == EV_XDG_TOPLEVEL_CLOSE) { drop put_host(out, raw host_event(HostEventKind.CloseAsked, i), h.part[0i64...0i64]); pass NIL; }
+    if (e.what == EV_XDG_TOPLEVEL_CONFIGURE_BOUNDS) { h.windows[i].most_w = e.n[0i64]; h.windows[i].most_h = e.n[1i64]; pass NIL; }
+    int64:list = is (e.what == EV_XDG_TOPLEVEL_CONFIGURE) : 2i64 : 0i64;
+    drop part_of(@h.wire, e, list, @h.part);
+    int64:states = 0i64;
+    int64:can = 0i64;
+    int64:k = 0i64;
+    while (k + 4i64 <= h.part.count) decreases (h.part.count - k) {
+        int64:v = (h.part[k] => int64) | ((h.part[k + 1i64] => int64) << 8i64);
+        if (v == 1i64) { states = states | WINDOW_MAXIMIZED; }
+        else if (v == 2i64) { states = states | WINDOW_FULL; can = can | WINDOW_MAY_MAXIMIZE; }
+        else if (v == 4i64) { states = states | WINDOW_ACTIVE; can = can | WINDOW_MAY_MINIMIZE; }
+        else if ((v >= 5i64) && (v <= 8i64)) { states = states | WINDOW_TILED; }
+        else if (v == 9i64) { states = states | WINDOW_ASLEEP; }
+        k = k + 4i64;
+    }
+    if (list == 2i64) { h.windows[i].next_w = e.n[0i64]; h.windows[i].next_h = e.n[1i64]; h.windows[i].next_states = states; }
+    else { h.windows[i].can = can; if (h.windows[i].ready) { drop tell_size(h, i, out); } }
+    pass NIL;
+};
+
+// --- Beginning
+// Waits until the compositor has answered everything until here, or until the time is over
+func:round_trip = NIL(WaylandHost->:h, HostEvents->:out, int64:until) never fails {
+    h.told = false;
+    h.begins = true;
+    drop ask1(@h.wire, 1i64, RQ_WL_DISPLAY_SYNC, raw new_object(@h.wire, OF_WL_CALLBACK, -2i64));
+    int64:turns = 100000i64;
+    while (!h.told && !h.wire.line.gone && (turns > 0i64)) decreases turns {
+        turns = turns - 1i64;
+        drop take_in_from(h, raw monotonic_ns(), out);
+        if (h.told || h.wire.line.gone) { break; }
+        if ((raw monotonic_ns()) >= until) { h.wire.line.gone = true; break; }
+        List<WaitFile>:f = raw list_init::<WaitFile>(4i64);
+        drop list_push(@f, WaitFile{ file: h.wire.line.socket => int64, reads: true, writes: h.wire.line.out.count > 0i64 });
+        drop wait_for(f[0i64...f.count], until);
+    }
+    h.begins = false;
+    pass NIL;
+};
+// `name`: as WAYLAND_DISPLAY says it, or "" for what the environment says. Not `ok` when there is none, or it lacks what every window needs
+pub func:wayland_host = WaylandHost(string:name) never fails {
+    int32:s = -1i32;
+    string:given = raw own_value("WAYLAND_SOCKET");
+    if ((string_bytes(name).len == 0i64) && (string_bytes(given).len > 0i64)) { s = (raw number_in_text(string_bytes(given))) =>! int32; drop quick_file(s => int64); }
+    if (s < 0i32) {
+        string:d = string_concat(name, "");
+        if (string_bytes(d).len == 0i64) { d = raw own_value("WAYLAND_DISPLAY"); }
+        if (string_bytes(d).len == 0i64) { d = "wayland-0"; }
+        if (string_bytes(d)[0i64] != 47u8) { string:folder = raw own_value("XDG_RUNTIME_DIR"); d = string_concat(string_concat(folder, "/"), d); }
+        if (string_bytes(d)[0i64] == 47u8) { s = connect_bus_socket(string_bytes(d), false) ?| -1i32; }
+    }
+    pass (raw wayland_host_on(s, (raw monotonic_ns()) + FIRST_WAIT));
+};
+// The same with a socket that is connected already, and until when the compositor may take for its first answers
+pub func:wayland_host_on = WaylandHost(int32:s, int64:until) never fails {
+    WaylandHost:h = raw empty_host(s);
+    if (s < 0i32) { h.wire.line.gone = true; h.trouble = "no Wayland compositor"; pass move(h); }
+    h.registry = raw new_object(@h.wire, OF_WL_REGISTRY, 0i64);
+    drop ask1(@h.wire, 1i64, RQ_WL_DISPLAY_GET_REGISTRY, h.registry);
+    HostEvents:none = raw host_events();
+    drop round_trip(@h, @none, until);
+    // And once more for what the new objects say of themselves
+    drop round_trip(@h, @none, until);
+    h.ok = !h.wire.line.gone && (h.compositor != 0i64) && (h.shm != 0i64) && (h.shell != 0i64);
+    if (!h.ok && (string_bytes(h.trouble).len == 0i64)) { h.trouble = is (h.wire.line.gone) : "the compositor doesn't answer" : "the compositor lacks wl_compositor, wl_shm or xdg_wm_base"; }
+    h.own_token = raw own_value("XDG_ACTIVATION_TOKEN");
+    pass move(h);
+};
+func:number_in_text = int64(fixed uint8[]:t) never fails { int64:v = 0i64; int64:i = 0i64; while ((i < t.len) && (i < 8i64)) decreases (t.len - i) { if ((t[i] < 48u8) || (t[i] > 57u8)) { pass -1i64; } v = (v * 10i64) + ((t[i] => int64) - 48i64); i = i + 1i64; } pass is (t.len == 0i64) : -1i64 : v; };
+func:take_in_from = NIL(WaylandHost->:h, int64:now, HostEvents->:out) never fails {
+    if (h.wire.line.gone) { pass NIL; }
+    drop read_line(@h.wire.line);
+    bool:ended = h.wire.line.gone;
+    h.wire.line.gone = false;
+    int64:turns = h.wire.line.got.count + 1i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        WireEvent:e = raw next_message(@h.wire);
+        if (e.kind == 0i64) { break; }
+        drop on_event(h, e, now, out);
+        if (e.file >= 0i32) { drop close_file(e.file); }
+        if (h.wire.line.gone || (h.begins && h.told)) { break; }
+    }
+    // What it has still said comes first, its reason for instance
+    if (ended) { h.wire.line.gone = true; }
+    drop write_line(@h.wire.line);
+    pass NIL;
+};
+
+impl:WaylandHost:Host = {
+    func:files_of = NIL(Self->:self, List<WaitFile>->:out) never fails {
+        if (!self.wire.line.gone) { drop list_push(out, WaitFile{ file: self.wire.line.socket => int64, reads: true, writes: self.wire.line.out.count > 0i64 }); }
+        int64:k = 0i64;
+        while (k < self.transfers.count) decreases (self.transfers.count - k) {
+            if (self.transfers[k].file >= 0i64) { drop list_push(out, WaitFile{ file: self.transfers[k].file, reads: self.transfers[k].comes, writes: !self.transfers[k].comes }); }
+            k = k + 1i64;
+        }
+        pass NIL;
+    };
+    func:next_moment = int64(Self->:self) never fails {
+        int64:t = self.keyboard.again_at;
+        int64:k = 0i64;
+        while (k < self.transfers.count) decreases (self.transfers.count - k) { if (self.transfers[k].file >= 0i64) { if ((t < 0i64) || (self.transfers[k].until < t)) { t = self.transfers[k].until; } } k = k + 1i64; }
+        pass t;
+    };
+    func:take_in = NIL(Self->:self, int64:now, HostEvents->:out) never fails {
+        bool:was = self.wire.line.gone;
+        drop take_in_from(self, now, out);
+        drop repeat_keys(@self.keyboard, now, out);
+        int64:k = 0i64;
+        while (k < self.transfers.count) decreases (self.transfers.count - k) {
+            if (self.transfers[k].file >= 0i64) { TransferStep:s = raw step_transfer(@self.transfers[k], now); if (s != TransferStep.Waits) { drop transfer_ends(self, k, s == TransferStep.Done, now, out); } }
+            k = k + 1i64;
+        }
+        if (self.wire.line.gone && !was) { drop put_host(out, raw host_event(HostEventKind.Lost, -1i64), string_bytes(self.trouble)); }
+        pass NIL;
+    };
+    func:write_out = NIL(Self->:self) never fails { if (!self.wire.line.gone) { drop write_line(@self.wire.line); } pass NIL; };
+    func:open_window = int64(Self->:self, WindowWish->:w) never fails {
+        if (self.wire.line.gone || !self.ok) { pass -1i64; }
+        int64:i = raw surface_for(self, w.width, w.height);
+        int64:role = raw new_object(@self.wire, OF_XDG_TOPLEVEL, i);
+        self.windows[i].role = role;
+        drop ask1(@self.wire, self.windows[i].shell, RQ_XDG_SURFACE_GET_TOPLEVEL, role);
+        drop ask_text(@self.wire, role, RQ_XDG_TOPLEVEL_SET_TITLE, string_bytes(w.title));
+        drop ask_text(@self.wire, role, RQ_XDG_TOPLEVEL_SET_APP_ID, string_bytes(w.name));
+        if ((w.least_w > 0i64) || (w.least_h > 0i64)) { drop ask2(@self.wire, role, RQ_XDG_TOPLEVEL_SET_MIN_SIZE, w.least_w, w.least_h); }
+        if (w.full) { drop ask1(@self.wire, role, RQ_XDG_TOPLEVEL_SET_FULLSCREEN, 0i64); }
+        if (self.decorations != 0i64) {
+            int64:d = raw new_object(@self.wire, OF_ZXDG_TOPLEVEL_DECORATION_V1, i);
+            self.windows[i].decoration = d;
+            drop ask2(@self.wire, self.decorations, RQ_ZXDG_DECORATION_MANAGER_V1_GET_TOPLEVEL_DECORATION, d, role);
+            drop ask1(@self.wire, d, RQ_ZXDG_TOPLEVEL_DECORATION_V1_SET_MODE, is (w.framed) : 2i64 : 1i64);
+        }
+        if (self.exporter != 0i64) { int64:x = raw new_object(@self.wire, OF_ZXDG_EXPORTED_V2, i); self.windows[i].exported = x; drop ask2(@self.wire, self.exporter, RQ_ZXDG_EXPORTER_V2_EXPORT_TOPLEVEL, x, self.windows[i].surface); }
+        drop ask0(@self.wire, self.windows[i].surface, RQ_WL_SURFACE_COMMIT);
+        // Who has started this program has given it the focus
+        if ((self.activation != 0i64) && (string_bytes(self.own_token).len > 0i64)) {
+            drop request(@self.wire, self.activation, RQ_XDG_ACTIVATION_V1_ACTIVATE);
+            string:token = string_concat(self.own_token, "");
+            drop say_text(@self.wire, string_bytes(token));
+            drop say(@self.wire, self.windows[i].surface);
+            drop done(@self.wire);
+            self.own_token = "";
+        }
+        pass i;
+    };
+    func:open_popup = int64(Self->:self, int64:parent, PopupWish:w) never fails {
+        if (self.wire.line.gone || !(raw window_ok(self, parent))) { pass -1i64; }
+        if (self.windows[parent].shown_w == 0i64) { pass -1i64; }
+        int64:i = raw surface_for(self, w.width, w.height);
+        self.windows[i].popup = true;
+        self.windows[i].own_frame = false;
+        self.windows[i].scale_120 = self.windows[parent].scale_120;
+        int64:p = raw new_object(@self.wire, OF_XDG_POSITIONER, 0i64);
+        drop ask1(@self.wire, self.shell, RQ_XDG_WM_BASE_CREATE_POSITIONER, p);
+        drop ask2(@self.wire, p, RQ_XDG_POSITIONER_SET_SIZE, self.windows[i].width, self.windows[i].height);
+        drop ask4(@self.wire, p, RQ_XDG_POSITIONER_SET_ANCHOR_RECT, w.x, w.y, is (w.w < 1i64) : 1i64 : w.w, is (w.h < 1i64) : 1i64 : w.h);
+        // Under it from its left corner on, or to its right from its upper corner on; to the other side where there is no room, and moved along where that helps
+        drop ask1(@self.wire, p, RQ_XDG_POSITIONER_SET_ANCHOR, is (w.beside) : 7i64 : 6i64);
+        drop ask1(@self.wire, p, RQ_XDG_POSITIONER_SET_GRAVITY, 8i64);
+        drop ask1(@self.wire, p, RQ_XDG_POSITIONER_SET_CONSTRAINT_ADJUSTMENT, is (w.beside) : 6i64 : 9i64);
+        int64:role = raw new_object(@self.wire, OF_XDG_POPUP, i);
+        self.windows[i].role = role;
+        drop ask3(@self.wire, self.windows[i].shell, RQ_XDG_SURFACE_GET_POPUP, role, self.windows[parent].shell, p);
+        drop end_object(@self.wire, p, RQ_XDG_POSITIONER_DESTROY);
+        if (w.grabs && (self.seat != 0i64)) { drop ask2(@self.wire, role, RQ_XDG_POPUP_GRAB, self.seat, self.any_serial); }
+        drop ask0(@self.wire, self.windows[i].surface, RQ_WL_SURFACE_COMMIT);
+        pass i;
+    };
+    func:close_window = NIL(Self->:self, int64:window) never fails {
+        if (!(raw window_ok(self, window))) { pass NIL; }
+        WlWindow:w = self.windows[window];
+        self.windows[window].there = false;
+        int64:k = self.on_screens.count;
+        while (k > 0i64) decreases k { k = k - 1i64; if (self.on_screens[k].window == window) { self.on_screens[k] = self.on_screens[self.on_screens.count - 1i64]; discard(raw list_pop(@self.on_screens)); } }
+        k = 0i64;
+        while (k < self.transfers.count) decreases (self.transfers.count - k) { if ((self.transfers[k].file >= 0i64) && self.transfers[k].comes && (self.transfers[k].window == window)) { drop end_transfer(@self.transfers[k]); } k = k + 1i64; }
+        if (w.frame != 0i64) { drop about_object(@self.wire, w.frame, -1i64); }
+        drop end_object(@self.wire, w.exported, RQ_ZXDG_EXPORTED_V2_DESTROY);
+        drop end_object(@self.wire, w.fraction, RQ_WP_FRACTIONAL_SCALE_V1_DESTROY);
+        drop end_object(@self.wire, w.viewport, RQ_WP_VIEWPORT_DESTROY);
+        drop end_object(@self.wire, w.decoration, RQ_ZXDG_TOPLEVEL_DECORATION_V1_DESTROY);
+        drop end_object(@self.wire, w.role, is (w.popup) : RQ_XDG_POPUP_DESTROY : RQ_XDG_TOPLEVEL_DESTROY);
+        drop end_object(@self.wire, w.shell, RQ_XDG_SURFACE_DESTROY);
+        drop end_object(@self.wire, w.surface, RQ_WL_SURFACE_DESTROY);
+        // Nothing shows its pictures any more
+        k = 0i64;
+        while (k < self.pictures.count) decreases (self.pictures.count - k) { if ((self.pictures[k].window == window) && (self.pictures[k].object != 0i64)) { drop drop_picture(self, k); } k = k + 1i64; }
+        if (self.under == window) { self.under = -1i64; }
+        if (self.touched == window) { self.touched = -1i64; }
+        if (self.keyboard.window == window) { self.keyboard.window = -1i64; self.keyboard.held = -1i64; self.keyboard.again_at = -1i64; }
+        if (self.typing_window == window) { self.typing_window = -1i64; self.typing_on = false; }
+        if (self.drag_window == window) { drop end_drag(self); }
+        pass NIL;
+    };
+    func:surface_of = SurfaceDesc(Self->:self, int64:window, bool:gpu) never fails {
+        bool:there = raw window_ok(self, window);
+        WlWindow:w = is (there) : self.windows[window] : raw no_window();
+        int64:m = 2i64 * (raw shadow_of(raw states_now(w)));
+        SurfaceDesc:d = raw surface_desc(SurfaceKind.Shared, raw scaled(w.width + m, w.scale_120), raw scaled(w.height + m, w.scale_120));
+        // A window may get a shadow at any time, so its pictures always have an alpha, and what is opaque is said to the compositor
+        d.see_through = true;
+        if (gpu && (self.dmabuf != 0i64)) {
+            d.fourcc = 875713089i64;
+            int64:k = 0i64;
+            while (k + 1i64 < self.formats.count) decreases (self.formats.count - k) { if ((self.formats[k] == d.fourcc) && (d.modifiers.count < 64i64)) { drop list_push(@d.modifiers, self.formats[k + 1i64]); } k = k + 2i64; }
+            if (d.modifiers.count > 0i64) { d.way = GpuWay.Handed; }
+        }
+        pass move(d);
+    };
+    func:show = NIL(Self->:self, int64:window, FrameBuffer:picture, GpuDmaBufImage:image, fixed PixelBox[]:damage) never fails {
+        if (!(raw window_ok(self, window)) || self.wire.line.gone) { pass NIL; }
+        WlWindow:w = self.windows[window];
+        if (!w.ready) { pass NIL; }
+        int64:margin = raw shadow_of(raw states_now(w));
+        int64:k = raw picture_for(self, window, picture, image);
+        if (k < 0i64) { pass NIL; }
+        if (w.serial >= 0i64) { drop ask1(@self.wire, w.shell, RQ_XDG_SURFACE_ACK_CONFIGURE, w.serial); self.windows[window].serial = -1i64; }
+        bool:other = (w.shown_w != w.width) || (w.shown_h != w.height) || (w.shown_margin != margin) || (w.shown_scale != w.scale_120);
+        if (other) {
+            drop ask4(@self.wire, w.shell, RQ_XDG_SURFACE_SET_WINDOW_GEOMETRY, margin, margin, w.width, w.height);
+            if (w.viewport != 0i64) { drop ask2(@self.wire, w.viewport, RQ_WP_VIEWPORT_SET_DESTINATION, w.width + (2i64 * margin), w.height + (2i64 * margin)); }
+            else if ((self.surface_version >= 3i64) && ((w.scale_120 % 120i64) == 0i64)) { drop ask1(@self.wire, w.surface, RQ_WL_SURFACE_SET_BUFFER_SCALE, w.scale_120 / 120i64); }
+            // The pointer finds the edges some way outside, and nothing of us further out
+            int64:region = 0i64;
+            if (margin > 0i64) { region = raw new_object(@self.wire, OF_WL_REGION, 0i64); drop ask1(@self.wire, self.compositor, RQ_WL_COMPOSITOR_CREATE_REGION, region); drop ask4(@self.wire, region, RQ_WL_REGION_ADD, margin - GRIP, margin - GRIP, w.width + (2i64 * GRIP), w.height + (2i64 * GRIP)); }
+            drop ask1(@self.wire, w.surface, RQ_WL_SURFACE_SET_INPUT_REGION, region);
+            drop end_object(@self.wire, region, RQ_WL_REGION_DESTROY);
+            region = raw new_object(@self.wire, OF_WL_REGION, 0i64);
+            drop ask1(@self.wire, self.compositor, RQ_WL_COMPOSITOR_CREATE_REGION, region);
+            int64:round = is ((margin > 0i64) || w.popup) : ROUNDEST : 0i64;
+            drop ask4(@self.wire, region, RQ_WL_REGION_ADD, margin, margin + round, w.width, w.height - (2i64 * round));
+            if (round > 0i64) { drop ask4(@self.wire, region, RQ_WL_REGION_ADD, margin + round, margin, w.width - (2i64 * round), w.height); }
+            drop ask1(@self.wire, w.surface, RQ_WL_SURFACE_SET_OPAQUE_REGION, region);
+            drop end_object(@self.wire, region, RQ_WL_REGION_DESTROY);
+            self.windows[window].shown_w = w.width;
+            self.windows[window].shown_h = w.height;
+            self.windows[window].shown_margin = margin;
+            self.windows[window].shown_scale = w.scale_120;
+        }
+        drop ask3(@self.wire, w.surface, RQ_WL_SURFACE_ATTACH, self.pictures[k].object, 0i64, 0i64);
+        self.pictures[k].busy = true;
+        int64:n = 0i64;
+        bool:exact = self.surface_version >= 4i64;
+        while (exact && (n < damage.len) && (n < 64i64)) decreases (damage.len - n) { drop ask4(@self.wire, w.surface, RQ_WL_SURFACE_DAMAGE_BUFFER, damage[n].x0, damage[n].y0, damage[n].x1 - damage[n].x0, damage[n].y1 - damage[n].y0); n = n + 1i64; }
+        if (!exact || (damage.len > 64i64) || (damage.len == 0i64) || other) { drop ask4(@self.wire, w.surface, RQ_WL_SURFACE_DAMAGE, 0i64, 0i64, 2147483647i64, 2147483647i64); }
+        if (w.frame == 0i64) {
+            int64:f = raw new_object(@self.wire, OF_WL_CALLBACK, window);
+            drop ask1(@self.wire, w.surface, RQ_WL_SURFACE_FRAME, f);
+            self.windows[window].frame = f;
+        }
+        drop ask0(@self.wire, w.surface, RQ_WL_SURFACE_COMMIT);
+        pass NIL;
+    };
+    func:do_wish = NIL(Self->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, int64:now, HostEvents->:out) never fails {
+        if (self.wire.line.gone) { pass NIL; }
+        pick (wish.kind) {
+            (WishKind.Copy) { drop set_text(self, false, bytes); },
+            (WishKind.CopyChosen) { drop set_text(self, true, bytes); },
+            (WishKind.Paste) { drop paste(self, window, false, now, out); },
+            (WishKind.PasteChosen) { drop paste(self, window, true, now, out); },
+            (*) { }
+        }
+        if (!(raw window_ok(self, window))) { pass NIL; }
+        WlWindow:w = self.windows[window];
+        if (w.popup) { pass NIL; }
+        pick (wish.kind) {
+            (WishKind.Title) { drop ask_text(@self.wire, w.role, RQ_XDG_TOPLEVEL_SET_TITLE, bytes); },
+            (WishKind.Minimize) { drop ask0(@self.wire, w.role, RQ_XDG_TOPLEVEL_SET_MINIMIZED); },
+            (WishKind.Maximize) { drop ask0(@self.wire, w.role, is ((w.states & WINDOW_MAXIMIZED) != 0i64) : RQ_XDG_TOPLEVEL_UNSET_MAXIMIZED : RQ_XDG_TOPLEVEL_SET_MAXIMIZED); },
+            (WishKind.FullScreen) { if ((w.states & WINDOW_FULL) != 0i64) { drop ask0(@self.wire, w.role, RQ_XDG_TOPLEVEL_UNSET_FULLSCREEN); } else { drop ask1(@self.wire, w.role, RQ_XDG_TOPLEVEL_SET_FULLSCREEN, 0i64); } },
+            (WishKind.Move) { if (self.seat != 0i64) { drop ask2(@self.wire, w.role, RQ_XDG_TOPLEVEL_MOVE, self.seat, self.press_serial); } },
+            (WishKind.Resize) { if ((self.seat != 0i64) && (wish.n > 0i64) && (wish.n < 11i64)) { drop ask3(@self.wire, w.role, RQ_XDG_TOPLEVEL_RESIZE, self.seat, self.press_serial, wish.n); } },
+            (WishKind.WindowMenu) { if (self.seat != 0i64) { drop ask4(@self.wire, w.role, RQ_XDG_TOPLEVEL_SHOW_WINDOW_MENU, self.seat, self.press_serial, self.x >> 6i64, self.y >> 6i64); } },
+            (WishKind.Raise) {
+                // With a token from who has asked us to come forward, or a new one of our own for somebody else
+                if (self.activation == 0i64) { pass NIL; }
+                if (bytes.len > 0i64) { drop request(@self.wire, self.activation, RQ_XDG_ACTIVATION_V1_ACTIVATE); drop say_text(@self.wire, bytes); drop say(@self.wire, w.surface); drop done(@self.wire); }
+            },
+            (WishKind.Token) {
+                if (self.activation == 0i64) { drop put_host(out, raw host_event(HostEventKind.Token, window), self.part[0i64...0i64]); pass NIL; }
+                int64:t = raw new_object(@self.wire, OF_XDG_ACTIVATION_TOKEN_V1, window);
+                drop ask1(@self.wire, self.activation, RQ_XDG_ACTIVATION_V1_GET_ACTIVATION_TOKEN, t);
+                if (self.seat != 0i64) { drop ask2(@self.wire, t, RQ_XDG_ACTIVATION_TOKEN_V1_SET_SERIAL, self.any_serial, self.seat); }
+                drop ask1(@self.wire, t, RQ_XDG_ACTIVATION_TOKEN_V1_SET_SURFACE, w.surface);
+                drop ask0(@self.wire, t, RQ_XDG_ACTIVATION_TOKEN_V1_COMMIT);
+            },
+            (*) { }
+        }
+        pass NIL;
+    };
+    func:set_pointer = NIL(Self->:self, int64:window, Pointer:p) never fails {
+        if (window != self.under) { pass NIL; }
+        if ((self.wanted == p) && self.pointer_set) { pass NIL; }
+        self.wanted = p;
+        drop show_pointer(self);
+        pass NIL;
+    };
+    func:set_typing = NIL(Self->:self, int64:window, TypingState:t, fixed uint8[]:around) never fails {
+        // Kept also when the input method isn't there yet: it may come
+        if ((window != self.keyboard.window) && (window != self.typing_window)) { pass NIL; }
+        TypingState:o = self.typing;
+        bool:same = (o.typing == t.typing) && (o.secret == t.secret) && (o.many_lines == t.many_lines) && (o.caret.x0 == t.caret.x0) && (o.caret.y0 == t.caret.y0) && (o.caret.x1 == t.caret.x1) && (o.caret.y1 == t.caret.y1) && (o.at == t.at) && (o.anchor == t.anchor) && (raw same_text(self.around[0i64...self.around.count], around));
+        if (same) { pass NIL; }
+        bool:anew = o.typing && t.typing && (o.secret != t.secret);
+        self.typing = t;
+        drop list_clear(@self.around);
+        drop add_all(@self.around, around);
+        drop send_typing(self, anew);
+        pass NIL;
+    };
+    func:end_host = NIL(Self->:self) never fails {
+        int64:k = 0i64;
+        while (k < self.windows.count) decreases (self.windows.count - k) { drop self.close_window(k); k = k + 1i64; }
+        k = 0i64;
+        while (k < self.transfers.count) decreases (self.transfers.count - k) { drop end_transfer(@self.transfers[k]); k = k + 1i64; }
+        if (!self.wire.line.gone) { drop write_line(@self.wire.line); }
+        drop end_line(@self.wire.line);
+        pass NIL;
+    };
+};

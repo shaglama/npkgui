@@ -2,7 +2,7 @@ mod:keymap_player;
 
 // What keymaps and sequences say, for tests/tk37_keymap.py. n[0] 1: the bytes are a keymap; for each of n[1] groups and each mask of modifiers behind it (n[2] bytes of text, then numbers) and each key from 8 to 255 its keysym and what it has
 // consumed; then for each key whether it repeats and its name in a shortcut. 2: keysyms as numbers; what they write, their capitals and small letters. 3: a sequence of keysyms for the compose keys: after each of them what is going on and what was
-// written.
+// written. 5: as 1, but what an X server answers to XkbGetMap.
 use "./batch.npk".*;
 use "./words.npk".{Out, out_make, put64, get64};
 use "../src/host/keymap.npk".*;
@@ -20,9 +20,9 @@ func:main = int32(cstring[]:argv) {
         fixed uint8[]:b = all[c.from...c.to];
         Out:o = raw out_make();
         int64:took = 0i64;
-        if (c.n[0i64] == 1i64) {
+        if ((c.n[0i64] == 1i64) || (c.n[0i64] == 5i64)) {
             int64:began = mono_now();
-            Keymap:k = raw read_keymap(b[0i64...c.n[2i64]]);
+            Keymap:k = is (c.n[0i64] == 1i64) : raw read_keymap(b[0i64...c.n[2i64]]) : raw keymap_of_server(b[0i64...c.n[2i64]]);
             took = mono_now() - began;
             drop put64(@o, is (k.ok) : 1i64 : 0i64);
             drop put64(@o, k.layouts);

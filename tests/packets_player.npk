@@ -1,0 +1,129 @@
+mod:packets_player;
+
+// Hosts that hear what a file says: packets_player wayland|x11 FILE. A case is what came from the window system in three parts: before there is a window, before its first picture, and after it. Its numbers: how long the first two parts
+// are, and how many files come with each part. The answer: how many events there were, whether the connection is still there, and how many files are open more than before.
+use "./batch.npk".*;
+use "../../npkbus/src/transport/scm_socket.npk".{sendmsg_with_fds, close_file};
+use "../../npkbus/src/contracts/types_errors.npk".{EBusAddressTooLong, EBusNoBus};
+use "../../npkrender-gpu/src/contracts/gpu_types.npk".{GpuDmaBufImage};
+use "../../npkrender-scene/src/contracts/renderer_types.npk".{FrameBuffer, BufferKind};
+use "../../npkrender-scene/src/contracts/geometry.npk".{PixelBox, BoxQ6};
+use "../src/host/host_types.npk".*;
+use "../src/host/waiting.npk".*;
+use "../src/host/wayland_host.npk".{wayland_host_on, WaylandHost};
+use "../src/host/x11_host.npk".{x11_host_on, X11Host};
+use "../src/system/os_files.npk".{answer_of, close_it, same_text};
+use "../src/ui/events.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+func:memory_file = int64(int64:bytes) never fails {
+    string:name = "packets";
+    int64:f = raw answer_of(sys(319i64, (string_bytes(name).ptr) =>! uint8->, 1i64));
+    discard(raw answer_of(sys(77i64, f, bytes)));
+    pass f;
+};
+func:lowest_free = int64() never fails { int64:f = raw answer_of(sys(32i64, 0i64)); drop close_it(f); pass f; };
+func:put_part = NIL(int64:peer, uint8[]:bytes, int64:files) never fails {
+    List<int32>:f = raw list_init::<int32>(4i64);
+    int64:i = 0i64;
+    while ((i < files) && (i < 8i64)) decreases (files - i) { drop list_push(@f, (raw memory_file(4096i64)) =>! int32); i = i + 1i64; }
+    int64:at = 0i64;
+    while (at < bytes.len) decreases (bytes.len - at) { int64:n = (raw sendmsg_with_fds(peer =>! int32, bytes[at...bytes.len], f[0i64...(is (at == 0i64) : f.count : 0i64)])).bytes; if (n <= 0i64) { break; } at = at + n; }
+    i = 0i64;
+    while (i < f.count) decreases (f.count - i) { drop close_file(f[i]); i = i + 1i64; }
+    pass NIL;
+};
+func:hear<H: Host> = int64(H->:h, HostEvents->:q) never fails {
+    int64:n = 0i64;
+    int64:turns = 4i64;
+    while (turns > 0i64) decreases turns { turns = turns - 1i64; drop h.take_in(raw monotonic_ns(), q); while (raw has_host(q)) decreases ((<-q).list.count - (<-q).next) { discard(raw take_host(q)); n = n + 1i64; } }
+    pass n;
+};
+func:live<H: Host> = int64(H->:h, int64:peer, uint8[]:before, uint8[]:after, int64:files_b, int64:files_c, int64:picture) never fails {
+    HostEvents:q = raw host_events();
+    WindowWish:w = WindowWish{ title: "Host player", name: "npkgui.host_player", width: 400i64, height: 300i64, least_w: 100i64, least_h: 80i64, full: false, framed: false };
+    int64:n = raw hear(h, @q);
+    int64:i = raw h.open_window(@w);
+    drop put_part(peer, before, files_b);
+    n = n + (raw hear(h, @q));
+    FrameBuffer:p = FrameBuffer{ kind: BufferKind.Shared, slot: 0i64, turn: 1i64, file: picture, file_bytes: 1048576i64, offset: 0i64, width: 448i64, height: 348i64, stride: 1792i64 };
+    GpuDmaBufImage:none = GpuDmaBufImage{ file: -1i64, fourcc: 0i64, modifier: 0i64, width: 0i64, height: 0i64, planes: 0i64, offset: [], pitch: [] };
+    PixelBox[1]:all = [PixelBox{ x0: 0i64, y0: 0i64, x1: 448i64, y1: 348i64 }];
+    drop h.show(i, p, none, all[0i64...1i64]);
+    drop h.write_out();
+    drop put_part(peer, after, files_c);
+    n = n + (raw hear(h, @q));
+    // And somebody goes on working with whatever is left
+    uint8[3]:t = [97u8, 98u8, 99u8];
+    drop h.do_wish(i, UiWish{ kind: WishKind.Copy, from: 0i64, to: 0i64, n: 0i64 }, t[0i64...3i64], raw monotonic_ns(), @q);
+    drop h.do_wish(i, UiWish{ kind: WishKind.PasteChosen, from: 0i64, to: 0i64, n: 0i64 }, t[0i64...0i64], raw monotonic_ns(), @q);
+    drop h.do_wish(i, UiWish{ kind: WishKind.Maximize, from: 0i64, to: 0i64, n: 0i64 }, t[0i64...0i64], raw monotonic_ns(), @q);
+    drop h.set_pointer(i, Pointer.Text);
+    drop h.set_typing(i, TypingState{ typing: true, secret: false, many_lines: false, caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 64i64, y1: 640i64 }, at: 1i64, anchor: 2i64 }, t[0i64...3i64]);
+    p.slot = 1i64;
+    drop h.show(i, p, none, all[0i64...1i64]);
+    drop h.write_out();
+    n = n + (raw hear(h, @q));
+    drop h.close_window(i);
+    drop h.end_host();
+    pass n;
+};
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 3i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[2i64].ptr, argv[2i64].len));
+    string:kind = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
+    bool:x11 = raw same_text(string_bytes(kind), string_bytes("x11"));
+    int64:picture = raw memory_file(1048576i64);
+    int64:at = 0i64;
+    while (at < file.bytes.len) decreases (file.bytes.len - at) {
+        Case:c = raw case_at(file.bytes[0i64...file.bytes.len], at);
+        at = c.to;
+        int64:free = raw lowest_free();
+        int32[2]:s = [-1i32, -1i32];
+        discard(raw answer_of(sys(53i64, 1i64, 526337i64, 0i64, s[0i64...2i64].ptr)));
+        int64:a = c.from + c.n[0i64];
+        int64:b = a + c.n[1i64];
+        drop put_part(s[1i64] => int64, file.bytes[c.from...a], c.n[2i64]);
+        bool:ok = false;
+        int64:n = 0i64;
+        if (x11) { X11Host:h = raw x11_host_on(s[0i64], file.bytes[0i64...0i64], 0i64, (raw monotonic_ns()) + 30000000i64); ok = h.ok; n = raw live(@h, s[1i64] => int64, file.bytes[a...b], file.bytes[b...c.to], c.n[3i64], c.n[4i64], picture); }
+        else { WaylandHost:h = raw wayland_host_on(s[0i64], (raw monotonic_ns()) + 30000000i64); ok = h.ok; n = raw live(@h, s[1i64] => int64, file.bytes[a...b], file.bytes[b...c.to], c.n[3i64], c.n[4i64], picture); }
+        drop close_file(s[1i64]);
+        drop answer(n, is (ok) : 1i64 : 0i64, (raw lowest_free()) - free, 0i64, file.bytes[0i64...0i64]);
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (EBusAddressTooLong) { exit 90i32; },
+        (EBusNoBus) { exit 90i32; },
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

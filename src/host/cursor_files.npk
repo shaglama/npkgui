@@ -1,0 +1,109 @@
+mod:cursor_files;
+
+// The pointers of the desktop's theme, out of the files that programs of X have for them.
+use "../system/os_files.npk".{add_all, own_value, read_whole, WholeFile, same_text};
+use "../ui/events.npk".{Pointer};
+
+pub struct:CursorPicture = { bool:good; int64:width; int64:height; int64:x; int64:y; List<uint8>:pixels; };         // 32 bits for each pixel, blue first, with the colours multiplied by the alpha
+func:no_picture = CursorPicture() never fails { pass CursorPicture{ good: false, width: 0i64, height: 0i64, x: 0i64, y: 0i64, pixels: raw list_init::<uint8>(1i64) }; };
+func:n32 = int64(fixed uint8[]:b, int64:at) never fails { if ((at < 0i64) || (at + 4i64 > b.len)) { pass 0i64; } pass (b[at] => int64) | ((b[at + 1i64] => int64) << 8i64) | ((b[at + 2i64] => int64) << 16i64) | ((b[at + 3i64] => int64) << 24i64); };
+// The picture whose size is nearest to the one that is wanted; of something that moves the first
+pub func:read_cursor = CursorPicture(fixed uint8[]:b, int64:size) never fails {
+    CursorPicture:p = raw no_picture();
+    if ((raw n32(b, 0i64)) != 1920295768i64) { pass move(p); }              // "Xcur"
+    int64:count = raw n32(b, 12i64);
+    int64:head = raw n32(b, 4i64);
+    if ((count > 4096i64) || (head > b.len)) { pass move(p); }
+    int64:best = -1i64;
+    int64:off = 0i64;
+    int64:i = 0i64;
+    while (i < count) decreases (count - i) {
+        int64:at = head + (12i64 * i);
+        if ((raw n32(b, at)) == 4294770690i64) {                            // a picture
+            int64:d = (raw n32(b, at + 4i64)) - size;
+            if (d < 0i64) { d = 0i64 - d; }
+            if ((best < 0i64) || (d < off)) { best = raw n32(b, at + 8i64); off = d; }
+        }
+        i = i + 1i64;
+    }
+    if (best < 0i64) { pass move(p); }
+    int64:w = raw n32(b, best + 16i64);
+    int64:h = raw n32(b, best + 20i64);
+    if ((w < 1i64) || (h < 1i64) || (w > 1024i64) || (h > 1024i64) || (best + 36i64 + (4i64 * w * h) > b.len)) { pass move(p); }
+    p.width = w;
+    p.height = h;
+    p.x = raw n32(b, best + 24i64);
+    p.y = raw n32(b, best + 28i64);
+    if ((p.x >= w) || (p.y >= h)) { p.x = 0i64; p.y = 0i64; }
+    drop list_reserve(@p.pixels, 4i64 * w * h);
+    drop add_all(@p.pixels, b[best + 36i64...best + 36i64 + (4i64 * w * h)]);
+    p.good = true;
+    pass move(p);
+};
+// Names that a pointer has in themes, one in each line: those of CSS, and older ones
+func:names_of = string(Pointer:p) never fails {
+    pick (p) {
+        (Pointer.Arrow) { pass "default\nleft_ptr"; }, (Pointer.Hand) { pass "pointer\nhand2\nhand1"; }, (Pointer.Text) { pass "text\nxterm"; }, (Pointer.Wait) { pass "wait\nwatch"; }, (Pointer.Cross) { pass "crosshair\ncross"; }, (Pointer.Move) { pass "move\nfleur"; },
+        (Pointer.NotAllowed) { pass "not-allowed\ncrossed_circle\ncircle"; }, (Pointer.Grab) { pass "grab\nopenhand\nhand1"; }, (Pointer.Grabbing) { pass "grabbing\nclosedhand\nfleur"; }, (Pointer.ResizeX) { pass "ew-resize\nsb_h_double_arrow"; },
+        (Pointer.ResizeY) { pass "ns-resize\nsb_v_double_arrow"; }, (Pointer.ResizeDown) { pass "nwse-resize\nbottom_right_corner"; }, (Pointer.ResizeUp) { pass "nesw-resize\nbottom_left_corner"; }, (Pointer.Hidden) { pass ""; }
+    }
+};
+func:line_at = int64(fixed uint8[]:t, int64:from) never fails { int64:i = from; while (i < t.len) decreases (t.len - i) { if (t[i] == 10u8) { break; } i = i + 1i64; } pass i; };
+func:text_of_bytes = string(fixed uint8[]:b) never fails { pass string_concat(string_from_bytes(b.ptr, b.len), ""); };
+// What a theme falls back to, of its index.theme: the first name of Inherits
+pub func:inherited = string(fixed uint8[]:t) never fails {
+    int64:at = 0i64;
+    while (at < t.len) decreases (t.len - at) {
+        int64:to = raw line_at(t, at);
+        int64:eq = at;
+        while ((eq < to) && (t[is (eq < t.len) : eq : 0i64] != 61u8)) decreases (to - eq) { eq = eq + 1i64; }
+        int64:name_to = eq;
+        while (name_to > at) decreases (name_to - at) { if (t[name_to - 1i64] != 32u8) { break; } name_to = name_to - 1i64; }
+        if (raw same_text(t[at...name_to], string_bytes("Inherits"))) {
+            int64:from = eq + 1i64;
+            while (from < to) decreases (to - from) { if ((t[from] != 32u8) && (t[from] != 34u8)) { break; } from = from + 1i64; }
+            int64:stop = from;
+            while (stop < to) decreases (to - stop) { uint8:c = t[stop]; if ((c == 44u8) || (c == 59u8) || (c == 58u8) || (c == 34u8) || (c == 32u8) || (c == 13u8)) { break; } stop = stop + 1i64; }
+            pass (raw text_of_bytes(t[from...stop]));
+        }
+        at = to + 1i64;
+    }
+    pass "";
+};
+func:is_plain_name = bool(fixed uint8[]:t) never fails { int64:i = 0i64; while (i < t.len) decreases (t.len - i) { if (t[i] == 47u8) { pass false; } i = i + 1i64; } pass t.len > 0i64; };
+// A pointer of a theme, looked for where such files are; else what the theme falls back to, and the desktop's own
+pub func:cursor_of_theme = CursorPicture(string:theme, Pointer:p, int64:size) never fails {
+    string:home = raw own_value("HOME");
+    string:names = raw names_of(p);
+    string:now = string_concat(theme, "");
+    bool:was_default = false;
+    int64:turns = 6i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        string:next = "";
+        int64:place = 0i64;
+        while ((place < 4i64) && (raw is_plain_name(string_bytes(now)))) decreases (4i64 - place) {
+            string:folder = is (place == 0i64) : string_concat(home, "/.icons/") : (is (place == 1i64) : string_concat(home, "/.local/share/icons/") : (is (place == 2i64) : "/usr/share/icons/" : "/usr/share/pixmaps/"));
+            string:own = string_concat(folder, now);
+            fixed uint8[]:n = string_bytes(names);
+            int64:at = 0i64;
+            while (at < n.len) decreases (n.len - at) {
+                int64:to = raw line_at(n, at);
+                string:name = raw text_of_bytes(n[at...to]);
+                string:path = string_concat(string_concat(own, "/cursors/"), name);
+                WholeFile:f = raw read_whole(string_bytes(path), 16777216i64);
+                if (f.good && (f.bytes.len > 0i64)) { CursorPicture:c = raw read_cursor(f.bytes[0i64...f.bytes.len], size); if (c.good) { pass move(c); } }
+                at = to + 1i64;
+            }
+            if (string_bytes(next).len == 0i64) {
+                string:path = string_concat(own, "/index.theme");
+                WholeFile:f = raw read_whole(string_bytes(path), 1048576i64);
+                if (f.good && (f.bytes.len > 0i64)) { next = raw inherited(f.bytes[0i64...f.bytes.len]); }
+            }
+            place = place + 1i64;
+        }
+        if (string_bytes(next).len == 0i64) { if (was_default) { next = "Adwaita"; } else { next = "default"; was_default = true; } }
+        now = move(next);
+    }
+    pass (raw no_picture());
+};

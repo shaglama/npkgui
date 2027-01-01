@@ -1,0 +1,189 @@
+mod:wayland_wire;
+
+// Wayland's messages: a line of bytes to the compositor and one from it, with files beside them. Nothing here knows what they mean. What comes is not trusted: a message that doesn't fit what the protocol says ends the connection.
+use "../../../npkbus/src/transport/scm_socket.npk".{close_file};
+use "./socket_line.npk".*;
+use "./wayland_table.npk".*;
+
+fixed int64:FIRST_OF_SERVER = 4278190080i64;    // numbers from here on are given by the compositor
+fixed int64:MOST_OBJECTS = 65536i64;
+#[derive(Copy)]
+struct:WireObject = { int64:kind; int64:about; bool:dropped; bool:freed; };             // kind 0 when the number is free. `dropped`: we are done with it, and only the compositor isn't yet
+pub struct:Wire = { SocketLine:line; List<WireObject>:ours; List<WireObject>:theirs; List<int64>:free; };
+#[derive(Copy)]
+pub struct:WireEvent = {
+    int64:object; int64:kind; int64:about; int64:what;          // kind 0: no event is left. `about` is what new_object was told; `what` one of the EV_ numbers
+    int64[8]:n; int64[8]:len;                                   // its parts: numbers and objects as they are, and of texts and arrays the place in `got` and the length; length -1 for no text
+    int32:file;                                                 // the receiver closes it
+};
+pub func:wire_of = Wire(int32:socket) never fails {
+    Wire:w = Wire{ line: raw line_of(socket), ours: raw list_init::<WireObject>(64i64), theirs: raw list_init::<WireObject>(16i64), free: raw list_init::<int64>(16i64) };
+    WireObject:none = WireObject{ kind: 0i64, about: 0i64, dropped: false, freed: false };
+    drop list_push(@w.ours, none);
+    WireObject:display = WireObject{ kind: OF_WL_DISPLAY, about: 0i64, dropped: false, freed: false };
+    drop list_push(@w.ours, display);
+    pass move(w);
+};
+
+// --- Objects
+pub func:new_object = int64(Wire->:w, int64:kind, int64:about) never fails {
+    WireObject:o = WireObject{ kind: kind, about: about, dropped: false, freed: false };
+    if (w.free.count > 0i64) {
+        int64:id = w.free[w.free.count - 1i64];
+        discard(raw list_pop(@w.free));
+        w.ours[id] = o;
+        pass id;
+    }
+    if (w.ours.count >= MOST_OBJECTS) { w.line.gone = true; pass 0i64; }
+    drop list_push(@w.ours, o);
+    pass w.ours.count - 1i64;
+};
+// The compositor has made one. False when it may not have that number
+pub func:their_object = bool(Wire->:w, int64:id, int64:kind, int64:about) never fails {
+    int64:i = id - FIRST_OF_SERVER;
+    if ((i < 0i64) || (i >= MOST_OBJECTS)) { w.line.gone = true; pass false; }
+    WireObject:none = WireObject{ kind: 0i64, about: 0i64, dropped: false, freed: false };
+    while (w.theirs.count <= i) decreases (i + 1i64 - w.theirs.count) { drop list_push(@w.theirs, none); }
+    w.theirs[i] = WireObject{ kind: kind, about: about, dropped: false, freed: false };
+    pass true;
+};
+pub func:about_object = NIL(Wire->:w, int64:id, int64:about) never fails {
+    if ((id > 0i64) && (id < w.ours.count)) { w.ours[id].about = about; }
+    else if ((id >= FIRST_OF_SERVER) && (id - FIRST_OF_SERVER < w.theirs.count)) { w.theirs[id - FIRST_OF_SERVER].about = about; }
+    pass NIL;
+};
+func:object_at = WireObject(Wire->:w, int64:id) never fails {
+    if ((id > 0i64) && (id < w.ours.count)) { pass w.ours[id]; }
+    if ((id >= FIRST_OF_SERVER) && (id - FIRST_OF_SERVER < w.theirs.count)) { pass w.theirs[id - FIRST_OF_SERVER]; }
+    pass WireObject{ kind: 0i64, about: 0i64, dropped: false, freed: false };
+};
+pub func:kind_of = int64(Wire->:w, int64:id) never fails { WireObject:o = raw object_at(w, id); pass is (o.dropped) : 0i64 : o.kind; };
+pub func:about_of = int64(Wire->:w, int64:id) never fails { WireObject:o = raw object_at(w, id); pass is (o.dropped || (o.kind == 0i64)) : -1i64 : o.about; };
+// We don't need it any more, and have said so: what still comes for it is for nobody, and its number is used again when the compositor says that it may be
+pub func:drop_object = NIL(Wire->:w, int64:id) never fails {
+    if ((id > 1i64) && (id < w.ours.count)) {
+        if (w.ours[id].kind == 0i64) { pass NIL; }
+        if (w.ours[id].freed) { w.ours[id].kind = 0i64; drop list_push(@w.free, id); } else { w.ours[id].dropped = true; }
+    }
+    else if ((id >= FIRST_OF_SERVER) && (id - FIRST_OF_SERVER < w.theirs.count)) { w.theirs[id - FIRST_OF_SERVER].kind = 0i64; }
+    pass NIL;
+};
+func:object_freed = NIL(Wire->:w, int64:id) never fails {
+    if ((id > 1i64) && (id < w.ours.count)) {
+        if (w.ours[id].kind == 0i64) { pass NIL; }
+        if (w.ours[id].dropped) { w.ours[id].kind = 0i64; drop list_push(@w.free, id); } else { w.ours[id].freed = true; }
+    }
+    pass NIL;
+};
+
+// --- Requests: request, its parts, and done
+pub func:say = NIL(Wire->:w, int64:v) never fails {
+    uint32:u = (v & 4294967295i64) =>! uint32;
+    drop list_push(@w.line.out, (u & 255u32) =>! uint8);
+    drop list_push(@w.line.out, ((u >> 8u32) & 255u32) =>! uint8);
+    drop list_push(@w.line.out, ((u >> 16u32) & 255u32) =>! uint8);
+    drop list_push(@w.line.out, ((u >> 24u32) & 255u32) =>! uint8);
+    pass NIL;
+};
+pub func:request = NIL(Wire->:w, int64:object, int64:what) never fails { w.line.begun = w.line.out.count; drop say(w, object); drop say(w, what); pass NIL; };
+pub func:say_text = NIL(Wire->:w, fixed uint8[]:t) never fails {
+    // A message has at most 65,535 bytes, and a compositor takes as many as 4,096 at once. No text may have a 0 in it
+    int64:n = is (t.len > 4000i64) : 4000i64 : t.len;
+    while (n < t.len) decreases (is (n > 0i64) : n : 0i64) { if ((n <= 0i64) || ((t[n] & 192u8) != 128u8)) { break; } n = n - 1i64; }
+    drop say(w, n + 1i64);
+    int64:i = 0i64;
+    while (i < n) decreases (n - i) { drop list_push(@w.line.out, is (t[i] == 0u8) : 32u8 : t[i]); i = i + 1i64; }
+    drop list_push(@w.line.out, 0u8);
+    while ((w.line.out.count & 3i64) != 0i64) decreases (4i64 - (w.line.out.count & 3i64)) { drop list_push(@w.line.out, 0u8); }
+    pass NIL;
+};
+pub func:say_file = NIL(Wire->:w, int64:file) never fails { drop send_file(@w.line, file); pass NIL; };
+pub func:done = NIL(Wire->:w) never fails {
+    int64:bytes = w.line.out.count - w.line.begun;
+    w.line.out[w.line.begun + 6i64] = (bytes & 255i64) =>! uint8;
+    w.line.out[w.line.begun + 7i64] = ((bytes >> 8i64) & 255i64) =>! uint8;
+    pass NIL;
+};
+pub func:ask0 = NIL(Wire->:w, int64:object, int64:what) never fails { drop request(w, object, what); drop done(w); pass NIL; };
+pub func:ask1 = NIL(Wire->:w, int64:object, int64:what, int64:a) never fails { drop request(w, object, what); drop say(w, a); drop done(w); pass NIL; };
+pub func:ask2 = NIL(Wire->:w, int64:object, int64:what, int64:a, int64:b) never fails { drop request(w, object, what); drop say(w, a); drop say(w, b); drop done(w); pass NIL; };
+pub func:ask3 = NIL(Wire->:w, int64:object, int64:what, int64:a, int64:b, int64:c) never fails { drop request(w, object, what); drop say(w, a); drop say(w, b); drop say(w, c); drop done(w); pass NIL; };
+pub func:ask4 = NIL(Wire->:w, int64:object, int64:what, int64:a, int64:b, int64:c, int64:d) never fails { drop request(w, object, what); drop say(w, a); drop say(w, b); drop say(w, c); drop say(w, d); drop done(w); pass NIL; };
+pub func:ask_text = NIL(Wire->:w, int64:object, int64:what, fixed uint8[]:t) never fails { drop request(w, object, what); drop say_text(w, t); drop done(w); pass NIL; };
+// Says that an object isn't needed any more, by the request that does so
+pub func:end_object = NIL(Wire->:w, int64:id, int64:what) never fails { if (id > 0i64) { drop ask0(w, id, what); drop drop_object(w, id); } pass NIL; };
+
+// --- Events
+func:number_at = int64(Wire->:w, int64:at) never fails { pass (w.line.got[at] => int64) | ((w.line.got[at + 1i64] => int64) << 8i64) | ((w.line.got[at + 2i64] => int64) << 16i64) | ((w.line.got[at + 3i64] => int64) << 24i64); };
+fixed WireEvent:NO_EVENT = WireEvent{ object: 0i64, kind: 0i64, about: 0i64, what: 0i64, n: [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64], len: [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64], file: -1i32 };
+// The next whole message. Those for objects that are dropped, and what only this layer needs, are left out
+pub func:next_message = WireEvent(Wire->:w) never fails {
+    int64:turns = w.line.got.count - w.line.read;
+    while ((w.line.got.count - w.line.read >= 8i64) && !w.line.gone && (turns > 0i64)) decreases turns {
+        turns = turns - 8i64;
+        int64:id = raw number_at(w, w.line.read);
+        int64:second = raw number_at(w, w.line.read + 4i64);
+        int64:bytes = second >> 16i64;
+        int64:what = second & 65535i64;
+        if ((bytes < 8i64) || ((bytes & 3i64) != 0i64)) { w.line.gone = true; break; }
+        if (w.line.got.count - w.line.read < bytes) { break; }
+        int64:from = w.line.read + 8i64;
+        int64:to = w.line.read + bytes;
+        w.line.read = to;
+        WireObject:o = raw object_at(w, id);
+        if (o.kind == 0i64) { if (id >= FIRST_OF_SERVER) { continue; } w.line.gone = true; break; }
+        // Where the letters of this event are
+        string:letters = raw event_letters();
+        int64:row = EVENT_ROWS[o.kind - 1i64] + what;
+        if (row >= EVENT_ROWS[o.kind]) { w.line.gone = true; break; }
+        int64:l = 0i64;
+        while ((row > 0i64) && (l < string_bytes(letters).len)) decreases (string_bytes(letters).len - l) { if (string_bytes(letters)[l] == 32u8) { row = row - 1i64; } l = l + 1i64; }
+        WireEvent:e = NO_EVENT;
+        e.object = id;
+        e.kind = o.kind;
+        e.about = o.about;
+        e.what = what;
+        int64:i = 0i64;
+        while ((l < string_bytes(letters).len) && (i < 8i64) && !w.line.gone) decreases (8i64 - i) {
+            uint8:c = string_bytes(letters)[l];
+            if (c == 32u8) { break; }
+            if (c == 104u8) {
+                if (e.file >= 0i32) { w.line.gone = true; break; }
+                e.file = raw take_file(@w.line);
+                if (e.file < 0i32) { w.line.gone = true; break; }
+            }
+            else {
+                if (from + 4i64 > to) { w.line.gone = true; break; }
+                int64:v = raw number_at(w, from);
+                from = from + 4i64;
+                if ((c == 115u8) || (c == 97u8)) {
+                    int64:room = (v + 3i64) & ~3i64;
+                    if (from + room > to) { w.line.gone = true; break; }
+                    e.n[i] = from;
+                    e.len[i] = v;
+                    if (c == 115u8) { if (v > 0i64) { if (w.line.got[from + v - 1i64] != 0u8) { w.line.gone = true; break; } } e.len[i] = v - 1i64; }
+                    from = from + room;
+                }
+                else { e.n[i] = is (((c == 105u8) || (c == 102u8)) && (v >= 2147483648i64)) : v - 4294967296i64 : v; }
+            }
+            l = l + 1i64;
+            i = i + 1i64;
+        }
+        if (w.line.gone) { drop close_file(e.file); break; }
+        if (o.kind == OF_WL_DISPLAY) { if (what == EV_WL_DISPLAY_DELETE_ID) { drop object_freed(w, e.n[0i64]); continue; } }
+        if (o.dropped) {
+            drop close_file(e.file);
+            // What the compositor has made for it is of no use to anybody, and dropped the same way
+            continue;
+        }
+        pass e;
+    }
+    pass NO_EVENT;
+};
+// Text or array number i of an event, copied
+pub func:part_of = NIL(Wire->:w, WireEvent:e, int64:i, List<uint8>->:into) never fails {
+    drop list_clear(into);
+    int64:k = 0i64;
+    while (k < e.len[i]) decreases (e.len[i] - k) { drop list_push(into, w.line.got[e.n[i] + k]); k = k + 1i64; }
+    pass NIL;
+};

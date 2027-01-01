@@ -6,14 +6,14 @@ use "../system/hash_index.npk".*;
 use "./keysym_table.npk".*;
 
 pub fixed uint32:NO_SYM = 0u32;
-fixed int64:MOST_TEXT = 1048576i64;
+pub fixed int64:MOST_TEXT = 1048576i64;
 fixed int64:MOST_CODE = 4096i64;
 // Bits of a mask of modifiers: the eight real ones, and behind them the virtual ones, which stand for real ones until everything is read
 pub fixed uint32:REAL_SHIFT = 1u32;
 pub fixed uint32:REAL_LOCK = 2u32;
 pub fixed uint32:REAL_CTRL = 4u32;
 #[derive(Copy)]
-struct:TypeEntry = { uint32:mods; uint32:mask; uint32:keeps; int64:level; };            // `mods` as written, `mask` real; `keeps`: those that count further
+struct:TypeEntry = { uint32:mods; uint32:mask; uint32:keeps; int64:level; bool:counts; };            // `mods` as written, `mask` real; `keeps`: those that count further; whether all of its modifiers are something on this keyboard
 #[derive(Copy)]
 pub struct:KeyType = { uint32:mods; uint32:mask; int64:first; int64:count; int64:levels; int64:name; };      // entries of `entries`; the name is a hash
 #[derive(Copy)]
@@ -292,7 +292,7 @@ func:entry_for = int64(XkbReader->:r, KeyType->:y, uint32:mods) never fails {
     int64:i = 0i64;
     while (i < y.count) decreases (y.count - i) { if (r.k.entries[y.first + i].mods == mods) { pass y.first + i; } i = i + 1i64; }
     if (r.k.entries.count >= 65536i64) { pass -1i64; }
-    drop list_push(@r.k.entries, TypeEntry{ mods: mods, mask: 0u32, keeps: 0u32, level: 0i64 });
+    drop list_push(@r.k.entries, TypeEntry{ mods: mods, mask: 0u32, keeps: 0u32, level: 0i64, counts: true });
     y.count = y.count + 1i64;
     pass r.k.entries.count - 1i64;
 };
@@ -501,12 +501,19 @@ func:resolved_mods = uint32(Keymap->:k, uint32:mods) never fails {
     while (i < 24u32) decreases ((24u32 - i) => int64) { if (((mods >> (8u32 + i)) & 1u32) != 0u32) { m = m | k.virtual[i => int64]; } i = i + 1u32; }
     pass m;
 };
+func:all_bound = bool(Keymap->:k, uint32:mods) never fails {
+    uint32:i = 0u32;
+    while (i < 24u32) decreases ((24u32 - i) => int64) { if ((((mods >> (8u32 + i)) & 1u32) != 0u32) && (k.virtual[i => int64] == 0u32)) { pass false; } i = i + 1u32; }
+    pass true;
+};
 func:work_out = NIL(XkbReader->:r) never fails {
     int64:i = 0i64;
     while (i < r.k.keys.count) decreases (r.k.keys.count - i) {
         KeyRow:q = r.k.keys[i];
         bool:said = (q.redirect >> 40i64) != 0i64;
         q.redirect = q.redirect & 1023i64;
+        // A key that says what it does has to say, too, that it repeats
+        if (q.own && !said) { q.repeats = false; }
         if (!q.own) {
             int64:g = 0i64;
             // The lowest level says whether it repeats, and one without a symbol there doesn't
@@ -534,7 +541,7 @@ func:work_out = NIL(XkbReader->:r) never fails {
     i = 0i64;
     while (i < r.k.types.count) decreases (r.k.types.count - i) { uint32:m = raw resolved_mods(@r.k, r.k.types[i].mods); r.k.types[i].mask = m; i = i + 1i64; }
     i = 0i64;
-    while (i < r.k.entries.count) decreases (r.k.entries.count - i) { TypeEntry:e = r.k.entries[i]; e.mask = raw resolved_mods(@r.k, e.mods); e.keeps = raw resolved_mods(@r.k, e.keeps); r.k.entries[i] = e; i = i + 1i64; }
+    while (i < r.k.entries.count) decreases (r.k.entries.count - i) { TypeEntry:e = r.k.entries[i]; e.mask = raw resolved_mods(@r.k, e.mods); e.counts = raw all_bound(@r.k, e.mods); e.keeps = raw resolved_mods(@r.k, e.keeps); r.k.entries[i] = e; i = i + 1i64; }
     pass NIL;
 };
 func:interpret_for = int64(XkbReader->:r, uint32:s, int64:level, uint32:modmap) never fails {
@@ -617,8 +624,7 @@ pub func:key_sym = KeyFound(Keymap->:k, int64:code, uint32:mods, int64:group) ne
     int64:i = 0i64;
     while (i < y.count) decreases (y.count - i) {
         TypeEntry:e = k.entries[y.first + i];
-        // One whose modifiers are nothing on this keyboard never counts
-        if ((e.mask == own) && ((e.mods == 0u32) || (e.mask != 0u32))) { level = e.level; keeps = e.keeps; break; }
+        if ((e.mask == own) && e.counts) { level = e.level; keeps = e.keeps; break; }
         i = i + 1i64;
     }
     uint32:sym = raw sym_in(k, @g, level);
@@ -660,6 +666,103 @@ pub func:shortcut_sym = uint32(Keymap->:k, int64:code, int64:group) never fails 
     fixed uint8[]:us = string_bytes("1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./");
     if ((code >= 10i64) && (code - 10i64 < us.len)) { uint8:c = us[code - 10i64]; if (c != 32u8) { pass c => uint32; } }
     pass own;
+};
+
+// --- From an X server
+func:byte_of = int64(fixed uint8[]:b, int64:at) never fails { pass is ((at >= 0i64) && (at < b.len)) : b[at] => int64 : 0i64; };
+func:word_of = int64(fixed uint8[]:b, int64:at) never fails { pass (raw byte_of(b, at)) | ((raw byte_of(b, at + 1i64)) << 8i64) | ((raw byte_of(b, at + 2i64)) << 16i64) | ((raw byte_of(b, at + 3i64)) << 24i64); };
+// Its answer to XkbGetMap with types, symbols and the modifiers' map
+pub func:keymap_of_server = Keymap(fixed uint8[]:b) never fails {
+    Keymap:k = raw empty_keymap();
+    int64:type_count = raw byte_of(b, 15i64);
+    int64:first_sym = raw byte_of(b, 17i64);
+    int64:sym_keys = raw byte_of(b, 20i64);
+    int64:first_mod = raw byte_of(b, 31i64);
+    int64:mod_rows = raw byte_of(b, 33i64);
+    int64:at = 40i64;
+    int64:i = 0i64;
+    while ((i < type_count) && (at < b.len)) decreases (type_count - i) {
+        int64:n = raw byte_of(b, at + 5i64);
+        bool:keeps = (raw byte_of(b, at + 6i64)) != 0i64;
+        uint32:mask = (raw byte_of(b, at)) =>! uint32;
+        KeyType:y = KeyType{ mods: mask, mask: mask, first: k.entries.count, count: 0i64, levels: raw byte_of(b, at + 4i64), name: 0i64 };
+        int64:e = 0i64;
+        while (e < n) decreases (n - e) {
+            int64:p = at + 8i64 + (8i64 * e);
+            uint32:own = (raw byte_of(b, p + 1i64)) =>! uint32;
+            // One that isn't active stands for a modifier that this keyboard doesn't have
+            if ((raw byte_of(b, p)) != 0i64) {
+                drop list_push(@k.entries, TypeEntry{ mods: own, mask: own, keeps: is (keeps) : (raw byte_of(b, at + 8i64 + (8i64 * n) + (4i64 * e))) =>! uint32 : 0u32, level: raw byte_of(b, p + 2i64), counts: true });
+                y.count = y.count + 1i64;
+            }
+            e = e + 1i64;
+        }
+        drop list_push(@k.types, y);
+        at = at + 8i64 + (8i64 * n) + (is (keeps) : 4i64 * n : 0i64);
+        i = i + 1i64;
+    }
+    KeyRow:none = KeyRow{ first: 0i64, groups: 0i64, modmap: 0u32, vmods: 0u32, repeats: true, own: true, out_of: 0i64, redirect: 0i64 };
+    i = 0i64;
+    while (i < 256i64) decreases (256i64 - i) { drop list_push(@k.keys, none); i = i + 1i64; }
+    i = 0i64;
+    while ((i < sym_keys) && (at < b.len)) decreases (sym_keys - i) {
+        int64:info = raw byte_of(b, at + 4i64);
+        int64:width = raw byte_of(b, at + 5i64);
+        int64:n = (raw byte_of(b, at + 6i64)) | ((raw byte_of(b, at + 7i64)) << 8i64);
+        int64:groups = info & 15i64;
+        if (groups > 4i64) { groups = 4i64; }
+        if (groups > k.layouts) { k.layouts = groups; }
+        int64:code = first_sym + i;
+        if (code < 256i64) {
+            KeyRow:q = none;
+            q.first = k.groups.count;
+            q.groups = groups;
+            q.out_of = is ((info & 128i64) != 0i64) : 2i64 : (is ((info & 64i64) != 0i64) : 1i64 : 0i64);
+            q.redirect = (info >> 4i64) & 3i64;
+            k.keys[code] = q;
+            int64:g = 0i64;
+            while (g < groups) decreases (groups - g) {
+                int64:kind = raw byte_of(b, at + g);
+                int64:levels = is (kind < k.types.count) : k.types[is (kind < k.types.count) : kind : 0i64].levels : width;
+                if (levels > width) { levels = width; }
+                KeyGroup:o = KeyGroup{ kind: kind, first: k.syms.count, levels: levels };
+                drop list_push(@k.groups, o);
+                int64:l = 0i64;
+                while (l < levels) decreases (levels - l) { int64:s = (g * width) + l; drop list_push(@k.syms, is (s < n) : (raw word_of(b, at + 8i64 + (4i64 * s))) =>! uint32 : NO_SYM); l = l + 1i64; }
+                g = g + 1i64;
+            }
+        }
+        at = at + 8i64 + (4i64 * n);
+        i = i + 1i64;
+    }
+    i = 0i64;
+    while (i < mod_rows) decreases (mod_rows - i) {
+        int64:code = raw byte_of(b, at + (2i64 * i));
+        uint32:m = (raw byte_of(b, at + (2i64 * i) + 1i64)) =>! uint32;
+        if ((code >= first_mod) && (code < 256i64)) {
+            k.keys[code].modmap = m;
+            KeyRow:q = k.keys[code];
+            int64:g = 0i64;
+            while (g < q.groups) decreases (q.groups - g) {
+                KeyGroup:o = k.groups[q.first + g];
+                int64:l = 0i64;
+                while (l < o.levels) decreases (o.levels - l) {
+                    uint32:s = k.syms[o.first + l];
+                    if ((s == 65513u32) || (s == 65514u32)) { k.alt = k.alt | m; }
+                    else if ((s == 65511u32) || (s == 65512u32)) { k.meta = k.meta | m; }
+                    else if ((s == 65515u32) || (s == 65516u32)) { k.super = k.super | m; }
+                    else if (s == 65407u32) { k.num = k.num | m; }
+                    else if ((s == 65027u32) || (s == 65406u32)) { k.level3 = k.level3 | m; }
+                    else if (s == 65041u32) { k.level5 = k.level5 | m; }
+                    l = l + 1i64;
+                }
+                g = g + 1i64;
+            }
+        }
+        i = i + 1i64;
+    }
+    k.ok = k.groups.count > 0i64;
+    pass move(k);
 };
 
 // --- Modifiers as keys are pressed, for a screen without a window system: others are told by their server
