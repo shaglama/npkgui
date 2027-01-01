@@ -1,0 +1,630 @@
+mod:paragraph;
+
+// A paragraph: text with styles, cut into items that have one font, script, direction and shape each, and shaped. None of this depends on how wide it may be: lines are made of it in text_lines.npk, again and again for other widths.
+use "../../../npktext-bidi/src/contracts/handles.npk".{ParaId, NO_PARA};
+use "../../../npktext-bidi/src/contracts/bidi_types.npk".{BidiRun, ParagraphDir, SyntaxSpan, SpoofDiag, PARA_PURE_LTR, PROP_OPEN, PROP_CLOSE, RunDir};
+use "../../../npktext-bidi/src/contracts/errors.npk".{BIDI_DEFAULT_LIMITS};
+use "../../../npktext-bidi/src/session/bidi_session.npk".{BidiSession, session_init};
+use "../../../npktext-bidi/src/ucd/ucd_lookup.npk".{lookup_bidi_props, lookup_mirror_cp};
+use "../../../npktext-bidi/src/core/implicit_i1_i2.npk".{analyze_paragraph, release_paragraph, paragraph_level, paragraph_flags, paragraph_level_runs};
+use "../../../npktext-bidi/src/security/trojan_hl4.npk".{analyze_code_line, audit_trojan_source};
+use "../../../npktext-shape/src/contracts/handles.npk".{FaceId, FontId};
+use "../../../npktext-shape/src/contracts/ot_types.npk".{Direction};
+use "../../../npktext-shape/src/contracts/buffer_types.npk".{ShapeProps, ShapeOutcome, ClusterLevel, GlyphInfo, GlyphPos, NO_GLYPH, NO_POSITION, GLYPH_FLAG_UNSAFE_TO_BREAK, Feature, WHOLE_RUN};
+use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
+use "../../../npktext-shape/src/shapers/shape_run.npk".{shape, shape_output};
+use "../../../npktext-shape/src/ucd/ucd_lookup.npk".{lookup_script, script_extensions, char_props, props_ignorable};
+use "../../../npktext-shape/src/layout/gdef_common.npk".{lig_carets};
+use "../fonts/fonts.npk".*;
+use "../fonts/font_lists.npk".{HanKind};
+use "../system/os_files.npk".{add_all};
+use "../system/hash_index.npk".{mixed};
+use "./utf8.npk".*;
+use "./text_tables_u18.npk".*;
+use "./segmenter.npk".*;
+use "./text_styles.npk".*;
+use "./run_cache.npk".*;
+
+// What all paragraphs of a program share. One thread at a time may use it, as the ShapeSession that the renderer has.
+pub struct:TextEngine = {
+    Fonts:fonts; TextStyles:styles;
+    BidiSession:bidi; TextMarks:marks;
+    List<BidiRun>:levels;                       // of the paragraph that is being cut
+    ParaId:open; int64:open_from;               // directions that are known while lines are made: of the segment that begins there, -1 for none
+    List<GlyphInfo>:infos; List<GlyphPos>:places; List<Feature>:features;
+    List<TextGlyph>:fresh;                      // what shape_part has made
+    RunCache:cache;
+    bool:long_way;                              // for tests: nothing is taken from the cache, and no text goes a shorter way
+    int64:shaped;                               // how many bytes went through the shaper so far
+};
+pub func:text_engine = TextEngine(FontPolicy:policy) never fails {
+    TextEngine:e = TextEngine{ fonts: raw fonts(policy), styles: raw text_styles(), bidi: raw session_init(BIDI_DEFAULT_LIMITS), marks: raw text_marks(), levels: raw list_init::<BidiRun>(16i64), open: NO_PARA, open_from: -1i64, infos: raw list_init::<GlyphInfo>(256i64),
+                               places: raw list_init::<GlyphPos>(256i64), features: raw list_init::<Feature>(8i64), fresh: raw list_init::<TextGlyph>(256i64), cache: raw run_cache(16777216i64), long_way: false, shaped: 0i64 };
+    int64:i = 0i64;
+    while (i < 256i64) decreases (256i64 - i) { drop list_push(@e.infos, NO_GLYPH); drop list_push(@e.places, NO_POSITION); i = i + 1i64; }
+    pass move(e);
+};
+pub func:font_families_in = int64(TextEngine->:e, string:families) never fails { pass (raw font_families(@e.fonts, families)); };
+pub func:text_style = int64(TextEngine->:e, SpanStyle:s) never fails { pass (raw style_in(@e.styles, s)); };
+pub func:text_features = int64(TextEngine->:e, string:features) never fails { pass (raw features_in(@e.styles, features)); };
+pub func:text_language = int64(TextEngine->:e, string:name) never fails { pass (raw language_in(@e.styles, name)); };
+
+#[derive(Copy)]
+pub enum:TextDirection = { Auto; LeftToRight; RightToLeft; };       // Auto: as its first letter with a direction
+#[derive(Copy)]
+pub enum:TextAlign = { Start; End; Left; Right; Center; Justify; };
+#[derive(Copy)]
+pub enum:TextWrap = { Words; Anywhere; None; };                     // Words: a word is only cut when a line alone isn't wide enough for it
+#[derive(Copy)]
+pub enum:TextOverflow = { Shown; EllipsisEnd; EllipsisStart; EllipsisMiddle; };
+#[derive(Copy)]
+pub struct:ParagraphStyle = {
+    TextDirection:direction; TextAlign:align; TextWrap:wrap; TextOverflow:overflow;
+    int64:most_lines;                           // 0 for any number
+    int64:tab;                                  // how many spaces a tab is at most
+    int64:indent;                               // of lines that go on after a break, in 1/64 of a logical pixel
+    int64:line_height;                          // of every line, the same unit; 0 when the fonts decide
+    int64:line_factor;                          // or that many times the size of the text, with 16 fractional bits; 0 for none
+    int64:scale_120;                            // pixels of the screen for 120 logical ones: lines stand on whole ones
+    bool:code;                                  // source code: nothing in one token moves another one, whatever its direction
+};
+pub func:paragraph_style = ParagraphStyle() never fails {
+    pass ParagraphStyle{ direction: TextDirection.Auto, align: TextAlign.Start, wrap: TextWrap.Words, overflow: TextOverflow.Shown, most_lines: 0i64, tab: 8i64, indent: 0i64, line_height: 0i64, line_factor: 0i64, scale_120: 120i64, code: false };
+};
+#[derive(Copy)]
+pub struct:StyleSpan = { int64:from; int64:style; };                // from this byte on, until the next one begins
+// Something that isn't text and stands in it, at a U+FFFC: a picture, a button, a formula
+#[derive(Copy)]
+pub struct:InlineBox = { int64:width; int64:ascent; int64:descent; };
+
+// From here on lengths have 16 fractional bits, so that a thousand of them add up right
+#[derive(Copy)]
+pub enum:ItemKind = { Text; Tab; Box; Break; Missing; };            // Missing: no font has these characters
+#[derive(Copy)]
+pub struct:TextItem = {
+    ItemKind:kind; int64:from; int64:to;
+    int64:level; uint32:script; int64:style;
+    int64:font; int64:units; int64:size;        // the instance, how many units its em has, and how large that is, in 1/64 of a pixel
+    int64:first_glyph; int64:glyphs;
+    int64:box;
+};
+// Between two graphemes, or at the end: a caret can stand there, and with STOP_LINE a line can end there
+#[derive(Copy)]
+pub struct:TextStop = { int64:x; int32:at; int32:flags; };          // `x` is how wide all before it is on one line, but for tabs
+pub fixed int64:STOP_LINE = 2i64;               // as MARK_LINE and MARK_MUST
+pub fixed int64:STOP_MUST = 4i64;
+pub fixed int64:STOP_UNSAFE = 32i64;            // who cuts here has to shape again what is around it
+pub fixed int64:STOP_SPACE = 64i64;             // a space follows, which hangs over the end of a line
+pub fixed int64:STOP_GAP = 128i64;              // and can be made wider
+pub fixed int64:STOP_TAB = 256i64;
+pub fixed int64:STOP_BREAK = 512i64;            // the end of a line follows
+pub fixed int64:STOP_SOFT = 1024i64;            // behind a soft hyphen
+#[derive(Copy)]
+pub struct:TextSegment = { int64:from; int64:to; int64:level; bool:plain; };        // what bidi calls a paragraph; plain when everything goes from left to right
+
+pub struct:Paragraph = {
+    List<uint8>:text; List<StyleSpan>:spans; List<InlineBox>:boxes; List<SyntaxSpan>:syntax;
+    ParagraphStyle:style;
+    int64:epoch;                                // of the fonts that it was shaped with; 0 when it isn't
+    List<uint8>:marks;                          // of segmenter.npk, for each byte and the end
+    List<TextSegment>:segments; List<TextItem>:items; List<TextGlyph>:glyphs; List<TextStop>:stops;
+    int64:wanted;                               // how wide the lines may be that there are; -1 when there are none
+    List<TextLine>:lines; List<TextRun>:runs; List<TextGlyph>:more;
+    int64:width; int64:height;                  // of all lines, in 1/64 of a logical pixel
+    bool:cut;                                   // whether something is left out for want of room
+};
+// Lines, and the runs that they are made of, from left to right. Both are described in text_lines.npk, which makes them
+#[derive(Copy)]
+pub struct:TextLine = {
+    int64:from; int64:to; int64:shown_to;       // bytes: all, and without the spaces that hang over its end
+    int64:x; int64:width;                       // in 1/64 of a logical pixel: where it begins, and how wide it is without these spaces
+    int64:top; int64:height; int64:baseline;    // the same unit, from the top of the paragraph
+    int64:top_px; int64:height_px; int64:baseline_px;       // whole pixels of the screen
+    int64:first_run; int64:runs;
+    int64:hidden_from; int64:hidden_to;         // bytes that an ellipsis stands for; the same when there are none
+    bool:rtl; bool:hard;                        // its direction, and whether the text says that it ends here
+    int64:gap_more; int64:gaps;                 // what all its spaces get together, and how many share it
+};
+#[derive(Copy)]
+pub struct:TextRun = {
+    ItemKind:kind; int64:from; int64:to; int64:level; int64:style; uint32:script;
+    int64:font; int64:units; int64:size; int64:box;
+    bool:own; int64:first_glyph; int64:glyphs;  // in `more` when it is its own, and else in `glyphs`
+    int64:x; int64:width;                       // from the left end of the line, with 16 fractional bits
+    int64:gaps_before;                          // how many spaces of the line that get more come before it, in the order of reading
+};
+
+pub func:new_paragraph = Paragraph() never fails {
+    pass Paragraph{ text: raw list_init::<uint8>(16i64), spans: raw list_init::<StyleSpan>(1i64), boxes: raw list_init::<InlineBox>(1i64), syntax: raw list_init::<SyntaxSpan>(1i64), style: raw paragraph_style(), epoch: 0i64, marks: raw list_init::<uint8>(16i64),
+        segments: raw list_init::<TextSegment>(1i64), items: raw list_init::<TextItem>(2i64), glyphs: raw list_init::<TextGlyph>(16i64), stops: raw list_init::<TextStop>(16i64), wanted: -1i64, lines: raw list_init::<TextLine>(1i64), runs: raw list_init::<TextRun>(2i64),
+        more: raw list_init::<TextGlyph>(1i64), width: 0i64, height: 0i64, cut: false };
+};
+// Another text. `spans` say from where on which style holds; the first one holds from the beginning.
+pub func:set_text = NIL(Paragraph->:p, fixed uint8[]:utf8, fixed StyleSpan[]:spans, ParagraphStyle:style) never fails {
+    drop list_clear(@p.text);
+    drop add_all(@p.text, utf8);
+    drop list_clear(@p.boxes);
+    drop list_clear(@p.syntax);
+    p.style = style;
+    drop set_spans(p, spans);
+    pass NIL;
+};
+// The same text with other styles. When only colours differ nothing is shaped again.
+pub func:set_spans = NIL(Paragraph->:p, fixed StyleSpan[]:spans) never fails {
+    drop list_clear(@p.spans);
+    int64:i = 0i64;
+    while (i < spans.len) decreases (spans.len - i) { StyleSpan:s = spans[i]; if (p.spans.count == 0i64) { s.from = 0i64; } drop list_push(@p.spans, s); i = i + 1i64; }
+    if (p.spans.count == 0i64) { drop list_push(@p.spans, StyleSpan{ from: 0i64, style: 0i64 }); }
+    p.epoch = 0i64;
+    p.wanted = -1i64;
+    pass NIL;
+};
+// What the next U+FFFC of the text stands for
+pub func:add_inline_box = NIL(Paragraph->:p, InlineBox:b) never fails { drop list_push(@p.boxes, b); p.epoch = 0i64; p.wanted = -1i64; pass NIL; };
+// Tokens of source code, for a paragraph with `code`
+pub func:add_token = NIL(Paragraph->:p, SyntaxSpan:s) never fails { drop list_push(@p.syntax, s); p.epoch = 0i64; p.wanted = -1i64; pass NIL; };
+
+// Characters in source code that make it look otherwise than compilers read it (CVE-2021-42574), and names that mix directions: for each the byte where it stands, the character, and one of npktext-bidi's SPOOF_ flags. An editor shows a sign
+// there.
+pub func:tricks_in = List<SpoofDiag>(Paragraph->:p) never fails {
+    List<SpoofDiag>:l = raw list_init::<SpoofDiag>(1i64);
+    int64:at = 0i64;
+    int64:turns = p.text.count + 1i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        SpoofDiag:z = SpoofDiag{ byte_off: 0i64, cp: 0u32, flag: 0u32 };
+        SpoofDiag[16]:some = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+        int64:n = audit_trojan_source(p.text[0i64...p.text.count], p.syntax[0i64...p.syntax.count], at, some[0i64...16i64]) ?| 0i64;
+        int64:i = 0i64;
+        while ((i < n) && (i < 16i64)) decreases (n - i) { drop list_push(@l, some[i]); at = some[i].byte_off + 1i64; i = i + 1i64; }
+        if (n < 16i64) { break; }
+        // On to the next character
+        while ((at < p.text.count) && (((p.text[at] => int64) & 192i64) == 128i64)) decreases (p.text.count - at) { at = at + 1i64; }
+    }
+    pass move(l);
+};
+
+// --- From units of a font to lengths
+// `units` at a size in 1/64 of a pixel, with 16 fractional bits
+pub func:length_of = int64(int64:units, int64:size, int64:em) pure never fails {
+    int64:v = (raw near_enough(units)) * size * 1024i64;
+    int64:half = em >> 1i64;
+    pass (is (v >= 0i64) : (v + half) / em : -((half - v) / em));
+};
+func:near_enough = int64(int64:v) pure never fails { pass (is (v > 4294967296i64) : 4294967296i64 : (is (v < -4294967296i64) : -4294967296i64 : v)); };
+pub func:to_q6 = int64(int64:v) pure never fails { pass (v + 512i64) >> 10i64; };
+
+// --- Cutting
+fixed uint32:COMMON = 1517910393u32;            // Zyyy
+fixed uint32:INHERITED = 1516858984u32;         // Zinh
+fixed uint32:UNKNOWN = 1517976186u32;           // Zzzz
+fixed uint32:LATIN = 1281455214u32;
+fixed uint32:HAN = 1214344809u32;
+fixed uint32:HIRAGANA = 1214870113u32;
+fixed uint32:KATAKANA = 1264676449u32;
+fixed uint32:HANGUL = 1214344807u32;
+fixed uint32:BOPOMOFO = 1114599535u32;
+fixed int64:LONGEST_ITEM = 262144i64;
+fixed int64:MOST_OPEN = 64i64;
+struct:OpenBracket = { uint32:closes; uint32:script; };
+struct:Cutter = {
+    TextItem:item; bool:has;                    // the one that is growing
+    uint32:script;                              // of the last letter; 0 before there is any
+    List<OpenBracket>:open;
+    int64:span; int64:run; int64:box;
+};
+func:goes_with_han = bool(uint32:s) pure never fails { pass (s == KATAKANA) || (s == HANGUL) || (s == BOPOMOFO); };
+// The script of a grapheme, or 0 when it has the one of what is around it
+func:script_of = uint32(Cutter->:k, fixed uint8[]:t) never fails {
+    int64:at = 0i64;
+    while (at < t.len) decreases (t.len - at) {
+        Char:c = raw char_at(t, at);
+        uint32:v = raw lookup_script(c.c);
+        if (v == HIRAGANA) { v = KATAKANA; }
+        if ((v == COMMON) || (v == INHERITED) || (v == UNKNOWN)) {
+            // Some are only used with a few scripts
+            uint32[32]:scripts = [];
+            int64:n = raw script_extensions(c.c, scripts[0i64...32i64]);
+            if ((n > 1i64) || ((n == 1i64) && (scripts[0i64] != v))) {
+                int64:i = 0i64;
+                while ((i < n) && (n <= 32i64)) decreases (n - i) { uint32:w = is (scripts[i] == HIRAGANA) : KATAKANA : scripts[i]; if (w == k.script) { pass w; } i = i + 1i64; }
+                if ((n <= 32i64) && (v != INHERITED)) { pass (is (scripts[0i64] == HIRAGANA) : KATAKANA : scripts[0i64]); }
+            }
+        }
+        else {
+            if (v == k.script) { pass v; }
+            if ((v == HAN) && (raw goes_with_han(k.script))) { pass k.script; }
+            uint32[32]:scripts = [];
+            int64:n = raw script_extensions(c.c, scripts[0i64...32i64]);
+            int64:i = 0i64;
+            while ((i < n) && (n <= 32i64) && (n > 1i64)) decreases (n - i) { if (scripts[i] == k.script) { pass k.script; } i = i + 1i64; }
+            pass v;
+        }
+        at = at + c.size;
+    }
+    // A bracket that closes has the script of the one that it closes
+    uint32:c = (raw char_at(t, 0i64)).c;
+    int64:props = (raw lookup_bidi_props(c)) => int64;
+    if ((props & (PROP_OPEN => int64)) != 0i64) { if (k.open.count < MOST_OPEN) { drop list_push(@k.open, OpenBracket{ closes: raw lookup_mirror_cp(c), script: k.script }); } }
+    else if ((props & (PROP_CLOSE => int64)) != 0i64) {
+        int64:i = k.open.count;
+        while (i > 0i64) decreases i { i = i - 1i64; if (raw closes_it(k, i, c)) { uint32:s = k.open[i].script; drop list_truncate(@k.open, i); pass s; } }
+    }
+    pass 0u32;
+};
+func:closes_it = bool(Cutter->:k, int64:i, uint32:c) never fails { pass k.open[i].closes == c; };
+
+func:finish_item = NIL(Paragraph->:p, Cutter->:k) never fails {
+    if (k.has) { drop list_push(@p.items, k.item); }
+    k.has = false;
+    pass NIL;
+};
+// Direction by direction, character by character
+func:cut_segment = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, Cutter->:k, TextSegment:g) never fails {
+    k.script = 0u32;
+    k.run = 0i64;
+    drop list_clear(@k.open);
+    int64:first = p.items.count;
+    int64:at = g.from;
+    while (at < g.to) decreases (g.to - at) {
+        int64:to = at + 1i64;
+        while ((to < g.to) && (((p.marks[to] => int64) & MARK_GRAPHEME) == 0i64)) decreases (g.to - to) { to = to + 1i64; }
+        while ((k.span + 1i64 < p.spans.count) && (raw begins_by(p, k.span + 1i64, at))) decreases (p.spans.count - k.span) { k.span = k.span + 1i64; }
+        while ((k.run + 1i64 < e.levels.count) && (raw run_ends_by(e, k.run, at))) decreases (e.levels.count - k.run) { k.run = k.run + 1i64; }
+        int64:level = is (k.run < e.levels.count) : e.levels[k.run].level => int64 : g.level;
+        int64:style = p.spans[k.span].style;
+        Char:c = raw char_at(p.text[0i64...p.text.count], at);
+        int64:record = raw text_record(c.c);
+        int64:class = (record >> 12i64) & 63i64;
+        ItemKind:kind = ItemKind.Text;
+        if (c.c == 9u32) { kind = ItemKind.Tab; }
+        else if ((class == L_LF) || (class == L_CR) || (class == L_NL) || (class == L_BK)) { kind = ItemKind.Break; }
+        else if ((c.c == 65532u32) && (k.box < p.boxes.count)) { kind = ItemKind.Box; }
+        uint32:script = 0u32;
+        int64:font = -1i64;
+        bool:same = k.has && (kind == ItemKind.Text) && (k.item.level == level) && (at - k.item.from < LONGEST_ITEM) && ((k.item.kind == ItemKind.Text) || (k.item.kind == ItemKind.Missing));
+        if (same && (style != k.item.style)) { same = raw same_shape(@e.styles.rows[style], @e.styles.rows[k.item.style]); }
+        if (kind == ItemKind.Text) {
+            script = raw script_of(k, p.text[at...to]);
+            if (script != 0u32) { k.script = script; }
+            SpanStyle:y = e.styles.rows[style];
+            int64:chain = raw font_chain(@e.fonts, FontWish{ families: y.families, weight: y.weight, width: y.width, slope: y.slope, size: y.size });
+            // Spaces, and what nobody sees, stay with what is before them; but for spaces behind pictures, which have very wide ones
+            bool:quiet = ((class == L_SP) || (c.c == 160u32) || (raw props_ignorable(raw char_props(c.c))));
+            if (quiet && same && (k.item.kind == ItemKind.Text)) {
+                if ((c.c != 32u32) && (c.c != 160u32)) { font = k.item.font; }
+                else if (!(raw is_colour_font(@e.fonts, k.item.font))) { if (raw instance_has(@e.fonts, s, k.item.font, c.c)) { font = k.item.font; } }
+            }
+            if (font < 0i64) { font = raw font_for(@e.fonts, s, chain, p.text[at...to], is (k.script == 0u32) : COMMON : k.script, e.styles.languages[y.language].han); }
+            if (font < 0i64) { kind = ItemKind.Missing; }
+            same = same && (k.item.kind == kind) && (k.item.font == font);
+            // Letters of Han take the script of what is written with them
+            if (same && (script != 0u32) && (k.item.script != script)) { same = (k.item.script == 0u32) || ((k.item.script == HAN) && (raw goes_with_han(script))); if (same) { k.item.script = script; } }
+        }
+        if (!same) {
+            drop finish_item(p, k);
+            SpanStyle:y = e.styles.rows[style];
+            k.item = TextItem{ kind: kind, from: at, to: to, level: level, script: k.script, style: style, font: font, units: 1000i64, size: y.size, first_glyph: 0i64, glyphs: 0i64, box: -1i64 };
+            if (font >= 0i64) { k.item.units = raw one_at_least(e.fonts.instances[font].metrics.units_per_em => int64); }
+            if (kind == ItemKind.Box) { k.item.box = k.box; k.box = k.box + 1i64; }
+            k.has = true;
+        }
+        k.item.to = to;
+        at = to;
+    }
+    drop finish_item(p, k);
+    // What comes before the first letter has its script, and numbers alone are shaped like Latin ones
+    uint32:later = LATIN;
+    int64:i = p.items.count;
+    while (i > first) decreases i { i = i - 1i64; if (p.items[i].script == 0u32) { p.items[i].script = later; } else { later = p.items[i].script; } }
+    pass NIL;
+};
+// The short way for most of all text: ASCII, from left to right, in the first font of its style. It gives what the long way would. False when that is needed, for the font doesn't have all of it
+func:cut_plain = bool(TextEngine->:e, ShapeSession->:s, Paragraph->:p, Cutter->:k, TextSegment:g) never fails {
+    int64:first = p.items.count;
+    int64:span = k.span;
+    int64:style = -1i64;
+    int64:font = -1i64;
+    int64:at = g.from;
+    while (at < g.to) decreases (g.to - at) {
+        while ((k.span + 1i64 < p.spans.count) && (raw begins_by(p, k.span + 1i64, at))) decreases (p.spans.count - k.span) { k.span = k.span + 1i64; }
+        int64:now = p.spans[k.span].style;
+        bool:same = k.has;
+        if (now != style) {
+            if (style < 0i64) { same = false; } else { same = same && (raw same_shape(@e.styles.rows[now], @e.styles.rows[style])); }
+            SpanStyle:y = e.styles.rows[now];
+            font = raw first_font(@e.fonts, s, raw font_chain(@e.fonts, FontWish{ families: y.families, weight: y.weight, width: y.width, slope: y.slope, size: y.size }));
+            style = now;
+        }
+        uint8:b = p.text[at];
+        int64:to = at + 1i64;
+        ItemKind:kind = is (b == 9u8) : ItemKind.Tab : (is (b < 32u8) : ItemKind.Break : ItemKind.Text);
+        if (kind == ItemKind.Text) {
+            bool:has = (font >= 0i64);
+            if (has) { has = raw instance_has(@e.fonts, s, font, b => uint32); }
+            if (!has) { drop list_truncate(@p.items, first); k.has = false; k.span = span; pass false; }
+            same = same && (k.item.kind == ItemKind.Text) && (at - k.item.from < LONGEST_ITEM);
+        }
+        else { same = false; if ((b == 13u8) && (to < g.to)) { if (p.text[to] == 10u8) { to = to + 1i64; } } }
+        if (!same) {
+            drop finish_item(p, k);
+            k.item = TextItem{ kind: kind, from: at, to: to, level: 0i64, script: LATIN, style: now, font: is (kind == ItemKind.Text) : font : -1i64, units: 1000i64, size: e.styles.rows[now].size, first_glyph: 0i64, glyphs: 0i64, box: -1i64 };
+            if (kind == ItemKind.Text) { k.item.units = raw one_at_least(e.fonts.instances[font].metrics.units_per_em => int64); }
+            k.has = true;
+        }
+        k.item.to = to;
+        at = to;
+    }
+    drop finish_item(p, k);
+    pass true;
+};
+func:is_plain_text = bool(fixed uint8[]:t) never fails {
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) { uint8:b = t[i]; if ((b > 126u8) || ((b < 32u8) && (b != 9u8) && (b != 10u8) && (b != 13u8))) { pass false; } i = i + 1i64; }
+    pass true;
+};
+func:one_at_least = int64(int64:v) pure never fails { pass (is (v < 1i64) : 1i64 : v); };
+func:begins_by = bool(Paragraph->:p, int64:i, int64:at) never fails { pass p.spans[i].from <= at; };
+func:run_ends_by = bool(TextEngine->:e, int64:i, int64:at) never fails { pass e.levels[i].byte_end <= at; };
+
+// The levels of a segment, into e.levels. When nobody can tell them everything goes from left to right
+pub func:bidi_of_segment = ParaId(TextEngine->:e, Paragraph->:p, int64:from, int64:to) {
+    fixed uint8[]:t = p.text[from...to];
+    if (p.style.code) {
+        List<SyntaxSpan>:spans = raw list_init::<SyntaxSpan>(8i64);
+        int64:i = 0i64;
+        while (i < p.syntax.count) decreases (p.syntax.count - i) {
+            SyntaxSpan:x = p.syntax[i];
+            if ((x.byte_lo < to) && (x.byte_hi > from)) { x.byte_lo = (is (x.byte_lo < from) : from : x.byte_lo) - from; x.byte_hi = (is (x.byte_hi > to) : to : x.byte_hi) - from; drop list_push(@spans, x); }
+            i = i + 1i64;
+        }
+        pass (relay analyze_code_line(@e.bidi, t, spans[0i64...spans.count]));
+    }
+    ParagraphDir:dir = ParagraphDir.AutoLtr;
+    pick (p.style.direction) { (TextDirection.LeftToRight) { dir = ParagraphDir.FixedLtr; }, (TextDirection.RightToLeft) { dir = ParagraphDir.FixedRtl; }, (*) { } }
+    pass (relay analyze_paragraph(@e.bidi, t, dir));
+};
+func:level_segment = TextSegment(TextEngine->:e, Paragraph->:p, int64:from, int64:to) never fails {
+    TextSegment:g = TextSegment{ from: from, to: to, level: 0i64, plain: true };
+    drop list_clear(@e.levels);
+    Result<ParaId>:r = bidi_of_segment(e, p, from, to);
+    if (r.is_error) { pass g; }
+    g.level = (paragraph_level(@e.bidi, r.value) ?| 0u8) => int64;
+    g.plain = (((paragraph_flags(@e.bidi, r.value) ?| 0u32) & PARA_PURE_LTR) != 0u32) && (g.level == 0i64);
+    if (!g.plain) {
+        int64:at = 0i64;
+        while (at < to - from) decreases ((to - from) - at) {
+            BidiRun[32]:some = raw no_runs();
+            int64:n = paragraph_level_runs(@e.bidi, r.value, at, to - from, some[0i64...32i64]) ?| 0i64;
+            int64:before = at;
+            int64:i = 0i64;
+            while ((i < n) && (i < 32i64)) decreases (n - i) { BidiRun:b = some[i]; at = b.byte_end; b.byte_start = b.byte_start + from; b.byte_end = b.byte_end + from; drop list_push(@e.levels, b); i = i + 1i64; }
+            if (at <= before) { break; }
+        }
+    }
+    Result<NIL>:z = release_paragraph(@e.bidi, r.value);
+    if (z.is_error) { }
+    pass g;
+};
+pub func:no_runs = BidiRun[32]() never fails { BidiRun:z = BidiRun{ byte_start: 0i64, byte_end: 0i64, level: 0u8, dir: RunDir.Ltr, flags: 0u8 }; BidiRun[32]:a = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]; pass a; };
+
+// --- Shaping
+// Shapes a part of an item in its text. The glyphs are in e.fresh then, from left to right. How many they are; -1 when nothing came of it.
+pub func:shape_part = int64(TextEngine->:e, ShapeSession->:s, fixed uint8[]:text, TextItem->:t, int64:from, int64:to) never fails {
+    SpanStyle:y = e.styles.rows[t.style];
+    bool:spread = (y.letter_gap != 0i64);
+    // Letters that are joined look at what is around them, so that is a part of what it is kept under
+    int64:style = raw mixed(raw mixed(raw mixed(e.fonts.instances[t.font].font.i, t.script => int64), y.language | (y.features << 20i64)), (t.level & 1i64) | (is (spread) : 2i64 : 0i64));
+    int64:a = from;
+    int64:b = to;
+    bool:kept = (to - from <= LONGEST_KEPT) && !e.long_way;
+    if (kept && (t.script != LATIN)) { a = raw larger(0i64, from - 8i64); b = raw smaller(text.len, to + 8i64); style = raw mixed(style, ((from - a) << 8i64) | (b - to)); }
+    if (kept) { if (raw recall_run(@e.cache, style, text[a...b], from, @e.fresh)) { pass e.fresh.count; } }
+    drop list_clear(@e.fresh);
+    drop list_clear(@e.features);
+    int64:i = 0i64;
+    while (i < e.styles.features[y.features].features.count) decreases (e.styles.features[y.features].features.count - i) { Feature:f = e.styles.features[y.features].features[i]; drop list_push(@e.features, f); i = i + 1i64; }
+    if (spread) {
+        // Letters with space between them are no ligatures
+        drop list_push(@e.features, Feature{ tag: 1818847073u32, value: 0u32, byte_lo: 0u32, byte_hi: WHOLE_RUN });            // liga
+        drop list_push(@e.features, Feature{ tag: 1668049255u32, value: 0u32, byte_lo: 0u32, byte_hi: WHOLE_RUN });            // clig
+    }
+    ShapeProps:props = ShapeProps{ dir: is ((t.level & 1i64) == 1i64) : Direction.Rtl : Direction.Ltr, script: t.script, languages: e.styles.languages[y.language].tags, cluster_level: ClusterLevel.MonotoneGraphemes, flags: 0u32 };
+    e.shaped = e.shaped + (to - from);
+    Result<ShapeOutcome>:r = shape(s, e.fonts.instances[t.font].font, text, from, to, props, e.features[0i64...e.features.count]);
+    if (r.is_error) { pass -1i64; }
+    int64:n = r.value.glyph_count;
+    int64:at = 0i64;
+    while (at < n) decreases (n - at) {
+        int64:some = raw shape_output(s, at, e.infos[0i64...256i64], e.places[0i64...256i64]);
+        if (some <= 0i64) { break; }
+        i = 0i64;
+        while ((i < some) && (i < 256i64)) decreases (some - i) {
+            GlyphInfo:g = e.infos[i];
+            GlyphPos:q = e.places[i];
+            drop list_push(@e.fresh, TextGlyph{ glyph: g.glyph_id, unsafe: (g.mask_flags & GLYPH_FLAG_UNSAFE_TO_BREAK) != 0u32, cluster: g.cluster_byte_off =>! int32, advance: q.x_advance, dx: q.x_offset, dy: q.y_offset });
+            i = i + 1i64;
+        }
+        at = at + some;
+    }
+    if (kept) { drop keep_run(@e.cache, style, text[a...b], from, e.fresh[0i64...e.fresh.count]); }
+    pass n;
+};
+func:larger = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
+func:smaller = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+
+// How wide a character without a font is: a box with its number in it, in two rows of hexadecimal digits
+pub func:tofu_width = int64(int64:size, uint32:c) pure never fails { pass size * (is (c > 65535u32) : 922i64 : 666i64); };
+
+// --- Stops
+// The stops of an item. Glyphs say only where clusters begin; a ligature has several graphemes, and they share it
+func:stops_of_item = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:i, int64:x) never fails {
+    TextItem:t = p.items[i];
+    SpanStyle:y = e.styles.rows[t.style];
+    int64:first = p.stops.count;
+    int64:at = t.from;
+    while (at < t.to) decreases (t.to - at) {
+        if (((p.marks[at] => int64) & MARK_GRAPHEME) != 0i64) { drop list_push(@p.stops, TextStop{ x: 0i64, at: at =>! int32, flags: ((p.marks[at] => int64) & (STOP_LINE | STOP_MUST)) =>! int32 }); }
+        at = at + 1i64;
+    }
+    int64:n = p.stops.count - first;
+    int64:k = 0i64;
+    if (t.kind == ItemKind.Text) {
+        bool:back = ((t.level & 1i64) == 1i64);
+        int64:sum = 0i64;
+        int64:j = 0i64;
+        while (j < t.glyphs) decreases (t.glyphs - j) {
+            // One cluster: all glyphs that come from the same place
+            TextGlyph:g = p.glyphs[t.first_glyph + (is (back) : t.glyphs - 1i64 - j : j)];
+            int64:advance = 0i64;
+            bool:unsafe = false;
+            int64:alone = 0i64;
+            while ((j < t.glyphs) && (raw is_cluster(p, t.first_glyph + (is (back) : t.glyphs - 1i64 - j : j), (g.cluster => int64)))) decreases (t.glyphs - j) {
+                TextGlyph:h = p.glyphs[t.first_glyph + (is (back) : t.glyphs - 1i64 - j : j)];
+                advance = advance + (h.advance => int64);
+                unsafe = unsafe || h.unsafe;
+                alone = alone + 1i64;
+                j = j + 1i64;
+            }
+            int64:stop_at = is (j < t.glyphs) : raw cluster_at(p, t.first_glyph + (is (back) : t.glyphs - 1i64 - j : j)) : t.to;
+            // The stops inside of it
+            int64:from = k;
+            while ((k < n) && (raw stop_before(p, first + k, stop_at))) decreases (n - k) { k = k + 1i64; }
+            int64:parts = k - from;
+            int32[16]:carets = [];
+            int64:known = 0i64;
+            if ((parts > 1i64) && (parts <= 16i64) && (alone == 1i64)) { known = lig_carets(s, e.fonts.instances[t.font].font, g.glyph, is (back) : Direction.Rtl : Direction.Ltr, carets[0i64...16i64]) ?| 0i64; }
+            int64:m = 0i64;
+            while (m < parts) decreases (parts - m) {
+                int64:inner = (advance * m) / parts;
+                if ((known == parts - 1i64) && (m > 0i64)) { inner = is (back) : advance - (carets[parts - 1i64 - m] => int64) : carets[m - 1i64] => int64; }
+                p.stops[first + from + m].x = sum + inner;
+                if (unsafe || (m > 0i64) || ((p.stops[first + from + m].at => int64) != (g.cluster => int64))) { p.stops[first + from + m].flags = ((p.stops[first + from + m].flags => int64) | STOP_UNSAFE) =>! int32; }
+                m = m + 1i64;
+            }
+            sum = sum + advance;
+        }
+        // Not where an item begins: what is before it was shaped by itself
+        if (n > 0i64) { p.stops[first].flags = ((p.stops[first].flags => int64) & ~STOP_UNSAFE) =>! int32; p.stops[first].x = 0i64; }
+    }
+    // Units to lengths, and what the style adds
+    int64:more = 0i64;
+    bool:spread = ((y.letter_gap != 0i64) && !(raw is_cursive(t.script)));
+    k = 0i64;
+    while (k < n) decreases (n - k) {
+        int64:b = (p.stops[first + k].at => int64);
+        int64:flags = (p.stops[first + k].flags => int64);
+        int64:wide = raw length_of(p.stops[first + k].x, t.size, t.units);
+        Char:c = raw char_at(p.text[0i64...p.text.count], b);
+        int64:after = 0i64;
+        pick (t.kind) {
+            (ItemKind.Text) {
+                int64:class = ((raw text_record(c.c)) >> 12i64) & 63i64;
+                bool:space = ((class == L_SP) || ((class == L_BA) && (raw is_blank(c.c))));
+                if (space) { flags = flags | STOP_SPACE; }
+                if ((c.c == 32u32) || (c.c == 160u32)) { flags = flags | STOP_GAP; after = y.word_gap << 10i64; }
+                if (c.c == 173u32) { flags = flags | STOP_SOFT; }
+                if (spread) { after = after + (y.letter_gap << 10i64); }
+            },
+            (ItemKind.Tab) { flags = flags | STOP_TAB | STOP_SPACE; },
+            (ItemKind.Break) { flags = flags | STOP_BREAK | STOP_SPACE; },
+            (ItemKind.Box) { after = p.boxes[t.box].width << 10i64; },
+            (*) { after = raw tofu_width(t.size, c.c); }
+        }
+        p.stops[first + k].x = x + more + wide;
+        p.stops[first + k].flags = (flags) =>! int32;
+        more = more + after;
+        k = k + 1i64;
+    }
+    pass NIL;
+};
+func:is_cluster = bool(Paragraph->:p, int64:i, int64:cluster) never fails { pass (p.glyphs[i].cluster => int64) == cluster; };
+func:cluster_at = int64(Paragraph->:p, int64:i) never fails { pass (p.glyphs[i].cluster => int64); };
+func:stop_before = bool(Paragraph->:p, int64:i, int64:at) never fails { pass (p.stops[i].at => int64) < at; };
+// Spaces of other widths, where a line may end, too
+pub func:is_blank = bool(uint32:c) pure never fails { pass (c == 5760u32) || ((c >= 8192u32) && (c <= 8202u32) && (c != 8199u32)) || (c == 8287u32) || (c == 12288u32); };
+// Scripts whose letters are joined: Arabic, Syriac, Mongolian, N'Ko and others
+pub func:is_cursive = bool(uint32:s) pure never fails {
+    pass (s == 1098015074u32) || (s == 1400468067u32) || (s == 1299148391u32) || (s == 1315663727u32) || (s == 1298230884u32) || (s == 1298230889u32) || (s == 1346980976u32) || (s == 1383032935u32) || (s == 1399809892u32) || (s == 1349021304u32);
+};
+// The width of an item, with what its style adds
+func:width_of_item = int64(TextEngine->:e, Paragraph->:p, int64:i, int64:first_stop) never fails {
+    TextItem:t = p.items[i];
+    SpanStyle:y = e.styles.rows[t.style];
+    int64:w = 0i64;
+    if (t.kind == ItemKind.Text) {
+        int64:units = 0i64;
+        int64:j = 0i64;
+        while (j < t.glyphs) decreases (t.glyphs - j) { units = units + (p.glyphs[t.first_glyph + j].advance => int64); j = j + 1i64; }
+        w = raw length_of(units, t.size, t.units);
+        bool:spread = ((y.letter_gap != 0i64) && !(raw is_cursive(t.script)));
+        if (spread || (y.word_gap != 0i64)) {
+            j = first_stop;
+            while (j < p.stops.count) decreases (p.stops.count - j) {
+                if (spread) { w = w + (y.letter_gap << 10i64); }
+                if (((p.stops[j].flags => int64) & STOP_GAP) != 0i64) { w = w + (y.word_gap << 10i64); }
+                j = j + 1i64;
+            }
+        }
+    }
+    else if (t.kind == ItemKind.Box) { w = p.boxes[t.box].width << 10i64; }
+    else if (t.kind == ItemKind.Missing) {
+        int64:j = first_stop;
+        while (j < p.stops.count) decreases (p.stops.count - j) { w = w + (raw tofu_width(t.size, (raw char_at(p.text[0i64...p.text.count], (p.stops[j].at => int64))).c)); j = j + 1i64; }
+    }
+    pass w;
+};
+
+// Cuts and shapes a paragraph, unless that is done. True when it was something to do.
+pub func:shape_paragraph = bool(TextEngine->:e, ShapeSession->:s, Paragraph->:p) never fails {
+    if (p.epoch == (raw fonts_epoch(@e.fonts))) { pass false; }
+    p.epoch = raw fonts_epoch(@e.fonts);
+    p.wanted = -1i64;
+    drop list_clear(@p.segments);
+    drop list_clear(@p.items);
+    drop list_clear(@p.glyphs);
+    drop list_clear(@p.stops);
+    int64:n = p.text.count;
+    // Room at once, for the runtime asks the kernel for every block of more than 2 KiB
+    drop list_reserve(@p.stops, n + 1i64);
+    drop list_reserve(@p.glyphs, n + 8i64);
+    drop list_reserve(@p.marks, n + 1i64);
+    drop mark_text(@e.marks, p.text[0i64...n]);
+    drop list_clear(@p.marks);
+    drop add_all(@p.marks, e.marks.marks[0i64...e.marks.marks.count]);
+    TextItem:none = TextItem{ kind: ItemKind.Text, from: 0i64, to: 0i64, level: 0i64, script: 0u32, style: 0i64, font: -1i64, units: 1i64, size: 0i64, first_glyph: 0i64, glyphs: 0i64, box: -1i64 };
+    Cutter:k = Cutter{ item: none, has: false, script: 0u32, open: raw list_init::<OpenBracket>(4i64), span: 0i64, run: 0i64, box: 0i64 };
+    bool:plain = !e.long_way && (p.style.direction != TextDirection.RightToLeft) && (raw is_plain_text(p.text[0i64...n]));
+    int64:from = 0i64;
+    while (from < n) decreases (n - from) {
+        // To behind the next end of a line
+        int64:to = from + 1i64;
+        while ((to < n) && (((p.marks[to] => int64) & MARK_MUST) == 0i64)) decreases (n - to) { to = to + 1i64; }
+        TextSegment:g = TextSegment{ from: from, to: to, level: 0i64, plain: true };
+        bool:over = false;
+        if (plain) { over = raw cut_plain(e, s, p, @k, g); }
+        if (!over) { g = raw level_segment(e, p, from, to); drop cut_segment(e, s, p, @k, g); }
+        drop list_push(@p.segments, g);
+        from = to;
+    }
+    int64:x = 0i64;
+    int64:i = 0i64;
+    while (i < p.items.count) decreases (p.items.count - i) {
+        if (p.items[i].kind == ItemKind.Text) {
+            TextItem:t = p.items[i];
+            t.first_glyph = p.glyphs.count;
+            t.glyphs = raw shape_part(e, s, p.text[0i64...n], @t, t.from, t.to);
+            int64:j = 0i64;
+            while (j < t.glyphs) decreases (t.glyphs - j) { TextGlyph:g = e.fresh[j]; drop list_push(@p.glyphs, g); j = j + 1i64; }
+            if (t.glyphs < 0i64) { t.glyphs = 0i64; t.kind = ItemKind.Missing; }
+            p.items[i] = t;
+        }
+        int64:first = p.stops.count;
+        drop stops_of_item(e, s, p, i, x);
+        x = x + (raw width_of_item(e, p, i, first));
+        i = i + 1i64;
+    }
+    // The end
+    drop list_push(@p.stops, TextStop{ x: x, at: n =>! int32, flags: (STOP_LINE | (is (n > 0i64) : (p.marks[n] => int64) & STOP_MUST : 0i64)) =>! int32 });
+    pass true;
+};

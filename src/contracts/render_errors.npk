@@ -1,0 +1,7 @@
+mod:render_errors;
+
+// What the renderer and the driver that it starts can fail with, for the `failsafe` of a program with windows.
+pub use "../../../npkrender-gpu/src/contracts/gpu_types.npk".{EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory};
+pub use "../../../npkvulkan/src/contracts/types_limits.npk".{EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse};
+pub use "../../../npkvulkan/src/api/vulkan_ctx.npk".{EVkBadPipeline};
+pub use "../../../nitpick/lib/nbridge.npk".{EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap};

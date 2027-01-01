@@ -1,0 +1,68 @@
+mod:wp24_index;
+
+use "../tools/files.npk".{write_full, STDOUT};
+use "../src/system/os_files.npk".*;
+use "../src/fonts/font_index.npk".*;
+use "../src/fonts/font_facts.npk".*;
+
+// Finds the system's fonts as a program does that begins: what is kept first, and then the walk in slices. Says how long both took in ns, how many rows were there before and how many are there now, whether anything was different,
+// and how many slices there were and how long the longest; and then a line for each face: path, number, weight, slope, name.
+func:put_text = NIL(List<uint8>->:o, string:t) never fails { drop add_all(o, string_bytes(t)); pass NIL; };
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FontIndex:x = raw font_index();
+    int64:began = mono_now();
+    bool:kept = raw recall_index(@x);
+    int64:recalled = mono_now() - began;
+    int64:before = x.rows.count;
+    int64:epoch = x.epoch;
+    drop begin_walk(@x);
+    began = mono_now();
+    int64:slices = 0i64;
+    int64:longest = 0i64;
+    bool:over = false;
+    while (!over) unbounded {
+        int64:at = mono_now();
+        over = raw walk_on(@x, at + 1000000i64);
+        int64:took = mono_now() - at;
+        if (took > longest) { longest = took; }
+        slices = slices + 1i64;
+    }
+    int64:walked = mono_now() - began;
+    List<uint8>:o = raw list_init::<uint8>(65536i64);
+    drop put_text(@o, `&{is (kept) : 1i64 : 0i64} &{recalled} &{walked} &{before} &{x.rows.count} &{x.epoch - epoch} &{slices} &{longest}`);
+    drop list_push(@o, 10u8);
+    int64:i = 0i64;
+    while (i < x.rows.count) decreases (x.rows.count - i) {
+        if (!x.rows[i].gone) {
+            drop add_all(@o, x.rows[i].path[0i64...x.rows[i].path.count]);
+            drop put_text(@o, `|&{x.rows[i].index}|&{is (x.rows[i].facts.good) : 1i64 : 0i64}|&{x.rows[i].facts.weight_low}|&{x.rows[i].facts.slope}|&{x.rows[i].facts.blocks[0i64]}|`);
+            int64:k = 0i64;
+            while ((k < x.rows[i].facts.names.count) && (x.rows[i].facts.names[k] != 10u8)) decreases (x.rows[i].facts.names.count - k) { drop list_push(@o, x.rows[i].facts.names[k]); k = k + 1i64; }
+            drop list_push(@o, 10u8);
+        }
+        i = i + 1i64;
+    }
+    discard(raw write_full(STDOUT, o[0i64...o.count]));
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

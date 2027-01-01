@@ -1,0 +1,106 @@
+mod:paint_player;
+
+use "./batch.npk".*;
+use "./layout_case.npk".*;
+use "../../npkrender-scene/src/api/npkrender_scene_api.npk".*;
+use "../src/fonts/fonts.npk".{FontPolicy};
+use "../src/text/paragraph.npk".*;
+use "../src/text/text_lines.npk".*;
+use "../src/text/paragraph_paint.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+// Paints the paragraph of each case (see layout_case.npk) on the processor. G has: 0 for a PNG file or 1 for the commands of the scene, width and height in logical pixels, x and y of the corner in 64ths of them, the paper's colour, the bytes that are chosen,
+// what is behind them and their colour, 1 for stripes, 1 for stripes, and the heights between which lines are drawn (both 0 for all).
+func:number_at = int64(List<int64>->:l, int64:i) never fails { pass (is (i < (<-l).count) : (<-l)[i] : 0i64); };
+async func:play = NIL(fixed uint8[]:b) {
+    SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
+    TextEngine:e = raw text_engine(FontPolicy.BundledOnly);
+    int64:at = 0i64;
+    while (at < b.len) decreases (b.len - at) {
+        Case:c = raw case_at(b, at);
+        at = c.to;
+        CaseText:x = raw paragraph_of_case(@e, @r.assets.fonts, b, @c);
+        List<int64>:g = raw list_init::<int64>(16i64);
+        int64:i = 0i64;
+        while (i < x.canvas.count) decreases (x.canvas.count - i) { drop list_push(@g, x.canvas[i]); i = i + 1i64; }
+        Paragraph:p = move(x.p);
+        drop lay_out(@e, @r.assets.fonts, @p, c.n[0i64]);
+        int64:scale = c.n[5i64] & 4294967295i64;
+        int64:wide = (((raw number_at(@g, 1i64)) * scale) + 119i64) / 120i64;
+        int64:high = (((raw number_at(@g, 2i64)) * scale) + 119i64) / 120i64;
+        Scene:s = raw new_scene();
+        drop begin_scene(@s, wide, high, scale, (raw number_at(@g, 5i64)) =>! uint32);
+        TextPaint:how = raw text_paint();
+        how.chosen_from = raw number_at(@g, 6i64);
+        how.chosen_to = raw number_at(@g, 7i64);
+        how.chosen_back = (raw number_at(@g, 8i64)) =>! uint32;
+        how.chosen_color = (raw number_at(@g, 9i64)) =>! uint32;
+        how.stripes = (raw number_at(@g, 10i64)) == 1i64;
+        PointQ6:corner = PointQ6{ x: raw number_at(@g, 3i64), y: raw number_at(@g, 4i64) };
+        int64:y0 = raw number_at(@g, 11i64);
+        int64:y1 = raw number_at(@g, 12i64);
+        if (y1 == 0i64) { drop paint_paragraph(@e, @r.assets.fonts, @p, @s, corner, how); }
+        else { SeenLines:seen = raw lines_between(@p, y0, y1); drop paint_lines(@e, @r.assets.fonts, @p, @s, corner, seen.first, seen.last, how); }
+        discard(raw end_scene(@s));
+        if ((raw number_at(@g, 0i64)) == 1i64) {
+            List<uint8>:o = raw list_init::<uint8>(4096i64);
+            i = 0i64;
+            while (i < s.cmds.count) decreases (s.cmds.count - i) {
+                SceneCmd:q = s.cmds[i];
+                drop put(@o, `K &{q.kind =>! int64} &{q.bounds.x0} &{q.bounds.y0} &{q.bounds.x1} &{q.bounds.y1} &{q.color => int64} &{q.font} &{q.size} &{raw bit(q.stripes)} &{raw bit(q.bold)} &{q.count} &{q.box.x0} &{q.box.y0} &{q.box.x1} &{q.box.y1}`);
+                int64:k = 0i64;
+                while ((q.kind == SceneKind.Glyphs) && (k < q.count)) decreases (q.count - k) { SceneGlyph:h = s.glyphs[q.from + k]; drop put(@o, `Y &{h.glyph => int64} &{h.x => int64} &{h.y => int64}`); k = k + 1i64; }
+                i = i + 1i64;
+            }
+            drop answer(s.cmds.count, p.lines.count, p.height, s.fault =>! int64, o[0i64...o.count]);
+            continue;
+        }
+        SurfaceId:window = relay (await open_surface(@r, raw surface_desc(SurfaceKind.Memory, wide, high)));
+        int64:began = mono_now();
+        discard(relay (await draw_scene(@r, window, @s, 0i64)));
+        int64:took = mono_now() - began;
+        PictureFile:png = relay (await surface_as_file(@r, window, FileKind.Png));
+        drop answer(0i64, p.lines.count, p.height, s.fault =>! int64, png.bytes[0i64...png.length]);
+        relay (await close_surface(@r, window));
+    }
+    relay (await end_renderer(@r));
+    pass NIL;
+};
+async func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    Result<NIL>:r = await play(file.bytes[0i64...file.bytes.len]);
+    exit (is (r.is_error) : 1i32 : 0i32);
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

@@ -1,0 +1,310 @@
+mod:segmenter;
+
+// Where a text can be cut: between graphemes, which are what people take for one character, between words (both by UAX #29), and between lines (UAX #14). One walk through the text, whatever it is.
+use "./utf8.npk".*;
+use "./text_tables_u18.npk".*;
+
+// For each byte of the text, and for its end, what is true in front of it
+pub fixed int64:MARK_GRAPHEME = 1i64;
+pub fixed int64:MARK_LINE = 2i64;               // a line may end here
+pub fixed int64:MARK_MUST = 4i64;               // and has to
+pub fixed int64:MARK_WORD = 8i64;
+pub fixed int64:MARK_LETTERS = 16i64;           // only where a word begins: there is a letter or a digit in it. Spaces and points are words, too
+
+func:has = bool(int64:set, int64:class) pure never fails { pass ((set >> class) & 1i64) != 0i64; };
+
+// --- Graphemes, one character after another. Who has characters coming in one by one, as a terminal, keeps `state` and begins with NO_GRAPHEME
+pub fixed int64:NO_GRAPHEME = -1i64;
+#[derive(Copy)]
+pub struct:GraphemeStep = { int64:state; bool:begins; };        // whether the character begins another grapheme
+// The state: 4 bits with the last class, whether an odd number of flags' letters came, a picture (1) and then a joiner (2), and whether a conjunct is open
+func:grapheme_after = GraphemeStep(int64:state, int64:record) pure never fails {
+    int64:c = record & 15i64;
+    int64:conjunct = (record >> 4i64) & 3i64;
+    bool:picture = ((record & REC_PICTURE) != 0i64);
+    int64:before = is (state < 0i64) : 15i64 : state & 15i64;
+    bool:odd = (state >= 0i64) && ((state & 16i64) != 0i64);
+    int64:scene = is (state < 0i64) : 0i64 : (state >> 5i64) & 3i64;
+    bool:linked = (state >= 0i64) && ((state & 128i64) != 0i64);
+    bool:whole = false;
+    if (state >= 0i64) {
+        bool:hard = ((before >= G_CR) && (before <= G_CONTROL));
+        if ((before == G_CR) && (c == G_LF)) { whole = true; }
+        else if (hard || ((c >= G_CR) && (c <= G_CONTROL))) { }
+        else if ((before == G_L) && ((c == G_L) || (c == G_V) || (c == G_LV) || (c == G_LVT))) { whole = true; }
+        else if (((before == G_LV) || (before == G_V)) && ((c == G_V) || (c == G_T))) { whole = true; }
+        else if (((before == G_LVT) || (before == G_T)) && (c == G_T)) { whole = true; }
+        else if ((c == G_EXTEND) || (c == G_ZWJ) || (c == G_SPACINGMARK) || (before == G_PREPEND)) { whole = true; }
+        else if (linked && (conjunct == C_CONSONANT)) { whole = true; }
+        else if ((scene == 2i64) && picture) { whole = true; }
+        else if (odd && (c == G_REGIONAL_INDICATOR)) { whole = true; }
+    }
+    int64:next = c;
+    if ((c == G_REGIONAL_INDICATOR) && !(odd && whole)) { next = next | 16i64; }
+    if (picture) { next = next | 32i64; }
+    else if (scene == 1i64) { if (c == G_ZWJ) { next = next | 64i64; } else if (c == G_EXTEND) { next = next | 32i64; } }
+    if ((conjunct == C_LINKER) || (linked && (conjunct == C_EXTEND))) { next = next | 128i64; }
+    pass GraphemeStep{ state: next, begins: !whole };
+};
+pub func:grapheme_step = GraphemeStep(int64:state, uint32:c) never fails { pass (raw grapheme_after(state, raw text_record(c))); };
+
+// --- All three for a text. Characters that only change the one before them are a part of that one, in a list of units: its class in the lowest 6 bits, flags, and from bit 16 on where it begins
+fixed int64:U_WIDE = 64i64;
+fixed int64:U_RESERVED = 128i64;
+fixed int64:U_JOINED = 256i64;                  // a joiner is its last character
+fixed int64:U_BARE = 512i64;                    // it is one character
+fixed int64:U_PICTURE = 1024i64;
+fixed int64:U_LETTER = 2048i64;
+fixed int64:U_UNDIVIDED = 4096i64;
+pub struct:TextMarks = { List<uint8>:marks; List<int64>:lines; List<int64>:words; };
+pub func:text_marks = TextMarks() never fails { pass TextMarks{ marks: raw list_init::<uint8>(256i64), lines: raw list_init::<int64>(256i64), words: raw list_init::<int64>(256i64) }; };
+
+func:is_plain_letter = bool(uint8:b) pure never fails { int64:v = (b => int64) | 32i64; pass (v >= 97i64) && (v <= 122i64); };
+pub func:mark_text = NIL(TextMarks->:t, fixed uint8[]:utf8) never fails {
+    drop list_clear(@t.marks);
+    drop list_clear(@t.lines);
+    drop list_clear(@t.words);
+    int64:state = NO_GRAPHEME;
+    int64:at = 0i64;
+    bool:plain = false;
+    while (at < utf8.len) decreases (utf8.len - at) {
+        // Most of it are letters behind letters, where nothing ever ends, and no rule looks into a row of them
+        if (plain && (raw is_plain_letter(utf8[at]))) { drop list_push(@t.marks, 1u8); at = at + 1i64; continue; }
+        Char:c = raw char_at(utf8, at);
+        plain = raw is_plain_letter(utf8[at]);
+        int64:record = raw text_record(c.c);
+        GraphemeStep:g = raw grapheme_after(state, record);
+        state = g.state;
+        drop list_push(@t.marks, is (g.begins) : 1u8 : 0u8);
+        drop add_line_unit(@t.lines, record, at);
+        drop add_word_unit(@t.words, record, at);
+        int64:k = 1i64;
+        while (k < c.size) decreases (c.size - k) { drop list_push(@t.marks, 0u8); k = k + 1i64; }
+        at = at + c.size;
+    }
+    drop list_push(@t.marks, (MARK_GRAPHEME | MARK_WORD | MARK_LINE) =>! uint8);
+    drop mark_lines(t);
+    drop mark_words(t);
+    pass NIL;
+};
+func:add_line_unit = NIL(List<int64>->:l, int64:record, int64:at) never fails {
+    int64:class = (record >> 12i64) & 63i64;
+    int64:flags = (is ((record & REC_WIDE) != 0i64) : U_WIDE : 0i64) | (is ((record & REC_RESERVED_PICTURE) != 0i64) : U_RESERVED : 0i64);
+    if ((class == L_CM) || (class == L_ZWJ)) {
+        int64:n = (<-l).count;
+        int64:joined = is (class == L_ZWJ) : U_JOINED : 0i64;
+        // LB9, and LB10 where there is nothing that it could belong to
+        if (n > 0i64) { int64:u = (<-l)[n - 1i64]; if (!(raw has(S_OPEN, u & 63i64))) { (<-l)[n - 1i64] = (u & ~U_JOINED) | joined; pass NIL; } }
+        class = L_AL;
+        flags = joined;
+    }
+    drop list_push(l, class | flags | (at << 16i64));
+    pass NIL;
+};
+func:add_word_unit = NIL(List<int64>->:l, int64:record, int64:at) never fails {
+    int64:class = (record >> 7i64) & 31i64;
+    if ((class == W_EXTEND) || (class == W_FORMAT) || (class == W_ZWJ)) {
+        int64:n = (<-l).count;
+        if (n > 0i64) {
+            int64:u = (<-l)[n - 1i64];
+            int64:before = u & 63i64;
+            if ((before != W_CR) && (before != W_LF) && (before != W_NEWLINE)) { (<-l)[n - 1i64] = (u & ~(U_JOINED | U_BARE)) | (is (class == W_ZWJ) : U_JOINED : 0i64); pass NIL; }
+        }
+    }
+    int64:flags = U_BARE | (is (class == W_ZWJ) : U_JOINED : 0i64) | (is ((record & REC_PICTURE) != 0i64) : U_PICTURE : 0i64) | (is (((record & REC_LETTER) != 0i64) && (class != W_EXTEND)) : U_LETTER : 0i64) | (is ((record & REC_UNDIVIDED) != 0i64) : U_UNDIVIDED : 0i64);
+    drop list_push(l, class | flags | (at << 16i64));
+    pass NIL;
+};
+func:add_mark = NIL(List<uint8>->:m, int64:at, int64:mark) never fails { if ((at >= 0i64) && (at < (<-m).count)) { (<-m)[at] = (((<-m)[at] => int64) | mark) =>! uint8; } pass NIL; };
+// The class of a unit, or 63 outside of the text
+func:class_at = int64(List<int64>->:l, int64:i) never fails { pass (is ((i >= 0i64) && (i < (<-l).count)) : ((<-l)[i] & 63i64) : 63i64); };
+
+func:mark_lines = NIL(TextMarks->:t) never fails {
+    int64:n = t.lines.count;
+    // What the rules look back at: the last class but for spaces, whether a quotation mark that begins something stands there, how much of a number there is (1: digits, 2: and a bracket), and how many letters of flags in a row
+    int64:solid = 63i64;
+    bool:quote = false;
+    int64:number = 0i64;
+    int64:flags = 0i64;
+    int64:i = 0i64;
+    while (i < n) decreases (n - i) {
+        int64:u = t.lines[i];
+        int64:b = u & 63i64;
+        if (i > 0i64) {
+            int64:r = raw break_before(@t.lines, i, solid, quote, number, flags);
+            if (r > 0i64) { drop add_mark(@t.marks, u >> 16i64, is (r == 2i64) : MARK_LINE | MARK_MUST : MARK_LINE); }
+        }
+        if (b != L_SP) { quote = ((b == L_QI) && ((i == 0i64) || (raw has(S_BEFORE_QUOTE, raw class_at(@t.lines, i - 1i64))))); solid = b; }
+        if (b == L_NU) { number = 1i64; }
+        else if ((number == 1i64) && ((b == L_SY) || (b == L_IS))) { }
+        else { number = is ((number == 1i64) && ((b == L_CL) || (b == L_CP))) : 2i64 : 0i64; }
+        flags = is (b == L_RI) : flags + 1i64 : 0i64;
+        i = i + 1i64;
+    }
+    // A text that ends with one of these has an empty line behind it
+    if (n > 0i64) { if (raw has(S_HARD, t.lines[n - 1i64] & 63i64)) { drop add_mark(@t.marks, t.marks.count - 1i64, MARK_MUST); } }
+    pass NIL;
+};
+// Between the units i - 1 and i: 0 for no, 1 for yes, 2 for always. The rules in their order; each has the number that UAX #14 gives it
+func:break_before = int64(List<int64>->:l, int64:i, int64:solid, bool:quote, int64:number, int64:flags) never fails {
+    int64:ua = (<-l)[i - 1i64];
+    int64:ub = (<-l)[i];
+    int64:a = ua & 63i64;
+    int64:b = ub & 63i64;
+    // 4 to 6
+    if ((a == L_BK) || (a == L_LF) || (a == L_NL)) { pass 2i64; }
+    if (a == L_CR) { pass (is (b == L_LF) : 0i64 : 2i64); }
+    if (raw has(S_HARD, b)) { pass 0i64; }
+    // 7, 8, 8a
+    if ((b == L_SP) || (b == L_ZW)) { pass 0i64; }
+    if (solid == L_ZW) { pass 1i64; }
+    if ((ua & U_JOINED) != 0i64) { pass 0i64; }
+    // 11, 12, 12a
+    if ((a == L_WJ) || (b == L_WJ) || (a == L_GL)) { pass 0i64; }
+    if ((b == L_GL) && (a != L_SP) && !(raw has(S_HYPHENS, a))) { pass 0i64; }
+    // 13 to 17
+    if ((raw has(S_NOT_BEFORE, b)) || (solid == L_OP) || quote) { pass 0i64; }
+    int64:next = raw class_at(l, i + 1i64);
+    bool:last = (i + 1i64 >= (<-l).count);
+    if ((b == L_QF) && (last || (raw has(S_AFTER_QUOTE, next)))) { pass 0i64; }
+    if (b == L_IS) { pass (is ((a == L_SP) && (next == L_NU)) : 1i64 : 0i64); }
+    if (((solid == L_CL) || (solid == L_CP)) && (b == L_NS)) { pass 0i64; }
+    if ((solid == L_B2) && (b == L_B2)) { pass 0i64; }
+    // 18
+    if (a == L_SP) { pass 1i64; }
+    // 19, 19a
+    if ((b == L_QU) || (b == L_QF) || (a == L_QU) || (a == L_QI)) { pass 0i64; }
+    if (raw has(S_QUOTES, b)) { if ((ua & U_WIDE) == 0i64) { pass 0i64; } if (last) { pass 0i64; } if (((<-l)[i + 1i64] & U_WIDE) == 0i64) { pass 0i64; } }
+    if (raw has(S_QUOTES, a)) { if (((ub & U_WIDE) == 0i64) || (i == 1i64)) { pass 0i64; } if (((<-l)[i - 2i64] & U_WIDE) == 0i64) { pass 0i64; } }
+    // 20 to 22
+    if ((a == L_CB) || (b == L_CB)) { pass 1i64; }
+    int64:before = raw class_at(l, i - 2i64);
+    bool:letter_a = raw has(S_LETTERS, a);
+    bool:letter_b = raw has(S_LETTERS, b);
+    if ((raw has(S_HYPHENS, a)) && letter_b && ((i == 1i64) || (raw has(S_BEFORE_HYPHEN, before)))) { pass 0i64; }
+    if ((raw has(S_STUCK, b)) || (a == L_BB)) { pass 0i64; }
+    if ((before == L_HL) && (raw has(S_HYPHENS, a)) && (b != L_HL)) { pass 0i64; }
+    if (((a == L_SY) && (b == L_HL)) || (b == L_IN)) { pass 0i64; }
+    // 23 to 25
+    if ((letter_a && (b == L_NU)) || ((a == L_NU) && letter_b)) { pass 0i64; }
+    if (((a == L_PR) && (raw has(S_PICTURES, b))) || ((raw has(S_PICTURES, a)) && (b == L_PO))) { pass 0i64; }
+    bool:fix_a = raw has(S_FIXES, a);
+    bool:fix_b = raw has(S_FIXES, b);
+    if ((fix_a && letter_b) || (letter_a && fix_b) || ((number > 0i64) && fix_b)) { pass 0i64; }
+    if (fix_a && ((b == L_NU) || ((b == L_OP) && ((next == L_NU) || ((next == L_IS) && ((raw class_at(l, i + 2i64)) == L_NU)))))) { pass 0i64; }
+    if ((b == L_NU) && ((a == L_HY) || (a == L_IS) || (number == 1i64))) { pass 0i64; }
+    // 26, 27
+    if ((a == L_JL) && ((b == L_JL) || (b == L_JV) || (b == L_H2) || (b == L_H3))) { pass 0i64; }
+    if (((a == L_JV) || (a == L_H2)) && ((b == L_JV) || (b == L_JT))) { pass 0i64; }
+    if (((a == L_JT) || (a == L_H3)) && (b == L_JT)) { pass 0i64; }
+    if (((raw has(S_SYLLABLES, a)) && (b == L_PO)) || ((a == L_PR) && (raw has(S_SYLLABLES, b)))) { pass 0i64; }
+    // 28, 28a, 29
+    if ((letter_a || (a == L_IS)) && letter_b) { pass 0i64; }
+    bool:base_b = raw has(S_BASES, b);
+    if ((a == L_AP) && base_b) { pass 0i64; }
+    if (raw has(S_BASES, a)) { if ((b == L_VF) || (b == L_VI) || (base_b && (next == L_VF))) { pass 0i64; } }
+    if ((a == L_VI) && (raw has(S_BASES, before)) && ((b == L_AK) || (b == L_DC))) { pass 0i64; }
+    // 30, 30a, 30b
+    if ((letter_a || (a == L_NU)) && (b == L_OP) && ((ub & U_WIDE) == 0i64)) { pass 0i64; }
+    if ((a == L_CP) && ((ua & U_WIDE) == 0i64) && (letter_b || (b == L_NU))) { pass 0i64; }
+    if ((a == L_RI) && (b == L_RI) && ((flags & 1i64) == 1i64)) { pass 0i64; }
+    if ((b == L_EM) && ((a == L_EB) || ((ua & U_RESERVED) != 0i64))) { pass 0i64; }
+    pass 1i64;
+};
+
+func:is_letter = bool(int64:c) pure never fails { pass (c == W_ALETTER) || (c == W_HEBREW_LETTER); };
+func:mark_words = NIL(TextMarks->:t) never fails {
+    int64:n = t.words.count;
+    int64:flags = 0i64;
+    int64:begun = -1i64;                        // where the last word began, as long as it has no letter
+    int64:i = 0i64;
+    while (i < n) decreases (n - i) {
+        int64:u = t.words[i];
+        bool:apart = (i == 0i64);
+        if (!apart) { apart = raw words_part(@t.words, i, flags); }
+        if (apart) { drop add_mark(@t.marks, u >> 16i64, MARK_WORD); begun = u >> 16i64; }
+        if (((u & U_LETTER) != 0i64) && (begun >= 0i64)) { drop add_mark(@t.marks, begun, MARK_LETTERS); begun = -1i64; }
+        flags = is ((u & 63i64) == W_REGIONAL_INDICATOR) : flags + 1i64 : 0i64;
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+func:words_part = bool(List<int64>->:l, int64:i, int64:flags) never fails {
+    int64:ua = (<-l)[i - 1i64];
+    int64:ub = (<-l)[i];
+    int64:a = ua & 63i64;
+    int64:b = ub & 63i64;
+    // 3 to 3d
+    if ((a == W_CR) && (b == W_LF)) { pass false; }
+    if ((a == W_CR) || (a == W_LF) || (a == W_NEWLINE) || (b == W_CR) || (b == W_LF) || (b == W_NEWLINE)) { pass true; }
+    if (((ua & U_JOINED) != 0i64) && ((ub & U_PICTURE) != 0i64)) { pass false; }
+    if ((a == W_WSEGSPACE) && (b == W_WSEGSPACE) && ((ua & U_BARE) != 0i64)) { pass false; }
+    // 5 to 7c
+    int64:next = raw class_at(l, i + 1i64);
+    int64:before = raw class_at(l, i - 2i64);
+    bool:letter_a = raw is_letter(a);
+    bool:letter_b = raw is_letter(b);
+    if (letter_a && letter_b) { pass false; }
+    bool:dot_a = ((a == W_MIDNUMLET) || (a == W_SINGLE_QUOTE));
+    bool:dot_b = ((b == W_MIDNUMLET) || (b == W_SINGLE_QUOTE));
+    if (letter_a && ((b == W_MIDLETTER) || dot_b) && (raw is_letter(next))) { pass false; }
+    if (letter_b && ((a == W_MIDLETTER) || dot_a) && (raw is_letter(before))) { pass false; }
+    if ((a == W_HEBREW_LETTER) && ((b == W_SINGLE_QUOTE) || ((b == W_DOUBLE_QUOTE) && (next == W_HEBREW_LETTER)))) { pass false; }
+    if ((a == W_DOUBLE_QUOTE) && (b == W_HEBREW_LETTER) && (before == W_HEBREW_LETTER)) { pass false; }
+    // 8 to 12
+    if ((b == W_NUMERIC) && ((a == W_NUMERIC) || letter_a)) { pass false; }
+    if ((a == W_NUMERIC) && letter_b) { pass false; }
+    if ((b == W_NUMERIC) && ((a == W_MIDNUM) || dot_a) && (before == W_NUMERIC)) { pass false; }
+    if ((a == W_NUMERIC) && ((b == W_MIDNUM) || dot_b) && (next == W_NUMERIC)) { pass false; }
+    // 13 to 13b
+    if ((a == W_KATAKANA) && (b == W_KATAKANA)) { pass false; }
+    if ((b == W_EXTENDNUMLET) && (letter_a || (a == W_NUMERIC) || (a == W_KATAKANA) || (a == W_EXTENDNUMLET))) { pass false; }
+    if ((a == W_EXTENDNUMLET) && (letter_b || (b == W_NUMERIC) || (b == W_KATAKANA))) { pass false; }
+    // 15, 16
+    if ((a == W_REGIONAL_INDICATOR) && (b == W_REGIONAL_INDICATOR) && ((flags & 1i64) == 1i64)) { pass false; }
+    // Thai, Lao, Khmer and Burmese have no spaces between words. Only a dictionary could tell them, so they stay together
+    if (((ua & U_UNDIVIDED) != 0i64) && ((ub & U_UNDIVIDED) != 0i64)) { pass false; }
+    pass true;
+};
+
+// --- Going through the marks of a text, one for each byte and the end
+func:is_marked = bool(fixed uint8[]:m, int64:at, int64:mark) never fails { pass ((m[at] => int64) & mark) == mark; };
+// The next place behind `at` that has all of these marks, or the end
+pub func:next_mark = int64(fixed uint8[]:m, int64:at, int64:mark) never fails {
+    int64:last = m.len - 1i64;
+    int64:i = is (at < 0i64) : 0i64 : (is (at < last) : at + 1i64 : last);
+    while ((i < last) && !(raw is_marked(m, i, mark))) decreases (last - i) { i = i + 1i64; }
+    pass i;
+};
+// The last place before `at`, or the beginning
+pub func:mark_before = int64(fixed uint8[]:m, int64:at, int64:mark) never fails {
+    int64:last = m.len - 1i64;
+    int64:i = is (at > last) : last : at - 1i64;
+    while ((i > 0i64) && !(raw is_marked(m, i, mark))) decreases i { i = i - 1i64; }
+    pass (is (i < 0i64) : 0i64 : i);
+};
+#[derive(Copy)]
+pub struct:ByteSpan = { int64:from; int64:to; };
+// The word with the character at `at`, or the last one at the end: what a double click takes.
+pub func:word_at = ByteSpan(fixed uint8[]:m, int64:at) never fails {
+    int64:last = m.len - 1i64;
+    if (last <= 0i64) { pass ByteSpan{ from: 0i64, to: 0i64 }; }
+    int64:i = is (at < 0i64) : 0i64 : (is (at >= last) : last - 1i64 : at);
+    int64:from = is (raw is_marked(m, i, MARK_WORD)) : i : raw mark_before(m, i, MARK_WORD);
+    pass ByteSpan{ from: from, to: raw next_mark(m, from, MARK_WORD) };
+};
+// The end of the next word with letters behind `at`, and the beginning of the last one before it: where a caret goes by words.
+pub func:word_end_after = int64(fixed uint8[]:m, int64:at) never fails {
+    int64:last = m.len - 1i64;
+    int64:from = (raw word_at(m, at)).from;
+    int64:turns = last + 1i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        int64:to = raw next_mark(m, from, MARK_WORD);
+        if ((to > at) && (raw is_marked(m, from, MARK_LETTERS))) { pass to; }
+        if (to >= last) { pass last; }
+        from = to;
+    }
+    pass last;
+};
+pub func:word_start_before = int64(fixed uint8[]:m, int64:at) never fails { pass (raw mark_before(m, at, MARK_WORD | MARK_LETTERS)); };

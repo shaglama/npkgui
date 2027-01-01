@@ -1,0 +1,77 @@
+mod:wp07_segments;
+
+use "./batch.npk".*;
+use "../src/text/segmenter.npk".*;
+use "../src/text/utf8.npk".*;
+
+// Each case is a text. The answer: how many ns it took, if n[2] is 1, and a byte for each of the text and its end with what is true in front of it. n[0] 1: graphemes by single steps, for a sequence of numbers of 4 bytes instead; 2: what its characters are
+func:put_four = NIL(List<uint8>->:o, uint32:v) never fails { int64:i = 0i64; while (i < 4i64) decreases (4i64 - i) { drop list_push(o, ((v >> ((8i64 * i) =>! uint32)) & 255u32) =>! uint8); i = i + 1i64; } pass NIL; };
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    fixed uint8[]:b = file.bytes[0i64...file.bytes.len];
+    TextMarks:t = raw text_marks();
+    int64:at = 0i64;
+    while (at < b.len) decreases (b.len - at) {
+        Case:c = raw case_at(b, at);
+        at = c.to;
+        if (c.n[0i64] == 1i64) {
+            List<uint8>:o = raw list_init::<uint8>(64i64);
+            int64:state = NO_GRAPHEME;
+            int64:k = c.from;
+            while (k + 4i64 <= c.to) decreases (c.to - k) {
+                uint32:v = (b[k] => uint32) | ((b[k + 1i64] => uint32) << 8u32) | ((b[k + 2i64] => uint32) << 16u32);
+                GraphemeStep:g = raw grapheme_step(state, v);
+                state = g.state;
+                drop list_push(@o, is (g.begins) : 1u8 : 0u8);
+                k = k + 4i64;
+            }
+            drop answer(0i64, 0i64, 0i64, 0i64, o[0i64...o.count]);
+            continue;
+        }
+        if (c.n[0i64] == 2i64) {
+            // Its characters as 4 bytes each, and then the same once more from the end
+            fixed uint8[]:f = b[c.from...c.to];
+            List<uint8>:o = raw list_init::<uint8>(64i64);
+            int64:k = 0i64;
+            while (k < f.len) decreases (f.len - k) { Char:x = raw char_at(f, k); drop put_four(@o, x.c); k = k + x.size; }
+            k = f.len;
+            while (k > 0i64) decreases k { Char:x = raw char_before(f, k); drop put_four(@o, x.c); k = k - x.size; }
+            k = 0i64;
+            List<uint8>:again = raw list_init::<uint8>(64i64);
+            while (k < f.len) decreases (f.len - k) { Char:x = raw char_at(f, k); drop put_char(@again, x.c); k = k + x.size; }
+            k = 0i64;
+            while (k < again.count) decreases (again.count - k) { drop list_push(@o, again[k]); k = k + 1i64; }
+            drop answer(again.count, 0i64, 0i64, 0i64, o[0i64...o.count]);
+            continue;
+        }
+        int64:began = mono_now();
+        drop mark_text(@t, b[c.from...c.to]);
+        int64:took = mono_now() - began;
+        int64:place = c.n[1i64];
+        fixed uint8[]:m = t.marks[0i64...t.marks.count];
+        ByteSpan:w = raw word_at(m, place);
+        drop answer(is (c.n[2i64] == 1i64) : took : 0i64, w.from | (w.to << 32i64), raw word_end_after(m, place), raw word_start_before(m, place), m);
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

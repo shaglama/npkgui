@@ -1,0 +1,115 @@
+mod:layout_case;
+
+use "./batch.npk".{Case};
+use "../src/system/os_files.npk".{add_all, read_whole, WholeFile};
+use "../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
+use "../../npktext-bidi/src/contracts/bidi_types.npk".{SyntaxSpan, SyntaxKind};
+use "../src/fonts/fonts.npk".{add_font};
+use "../src/text/paragraph.npk".*;
+use "../src/text/text_lines.npk".*;
+use "../src/text/text_styles.npk".*;
+
+// Paragraphs for the test programs that lay them out and paint them. A case has in n[0] how wide the lines may be, in n[1] a number for each of direction, align, wrap, overflow, most lines, tab and code, a byte each, in n[2] the indent, in n[3] and n[4] the height of lines, in
+// n[5] the scale and from bit 32 on what else to tell: 1 glyphs, 2 carets, 4 places of points, 8 nothing but times. The bytes are lines of orders and then a 0 and the text:
+//   A path                  a font file
+//   W 1                     the long way from now on, or not (0)
+//   F families              the list for the styles that follow
+//   S size weight slope letter word language features       a style; and, if anybody cares, its colour, the one behind it, the line under it (1 solid, 2 double, 3 dotted, 4 dashed, 5 wavy), its colour, and 1 for a line through it
+//   P from style            where it holds
+//   B width ascent descent  an inline box
+//   T from to kind          a token of source code
+//   G numbers               what the picture is like, for the program that paints
+pub struct:Reader2 = { int64:at; int64:stop; };
+pub func:is_end = bool(fixed uint8[]:b, Reader2->:r) never fails { if (r.at >= r.stop) { pass true; } pass (b[r.at] == 9u8) || (b[r.at] == 10u8); };
+pub func:next_word = string(fixed uint8[]:b, Reader2->:r) never fails {
+    int64:from = r.at;
+    while (!(raw is_end(b, r))) decreases (r.stop - r.at) { r.at = r.at + 1i64; }
+    fixed uint8[]:t = b[from...r.at];
+    if (r.at < r.stop) { if (b[r.at] == 9u8) { r.at = r.at + 1i64; } }
+    pass string_concat(string_from_bytes(t.ptr, t.len), "");
+};
+pub func:next_number = int64(fixed uint8[]:b, Reader2->:r) never fails {
+    string:w = raw next_word(b, r);
+    fixed uint8[]:t = string_bytes(w);
+    bool:minus = (t.len > 0i64) && (t[0i64] == 45u8);
+    int64:v = 0i64;
+    int64:i = is (minus) : 1i64 : 0i64;
+    while (i < t.len) decreases (t.len - i) { v = (v * 10i64) + ((t[i] => int64) - 48i64); i = i + 1i64; }
+    pass (is (minus) : -v : v);
+};
+pub func:put = NIL(List<uint8>->:o, string:t) never fails { drop add_all(o, string_bytes(t)); drop list_push(o, 10u8); pass NIL; };
+pub func:direction_at = TextDirection(int64:n) never fails { pick (n) { (1i64) { pass TextDirection.LeftToRight; }, (2i64) { pass TextDirection.RightToLeft; }, (*) { pass TextDirection.Auto; } } };
+pub func:align_at = TextAlign(int64:n) never fails { pick (n) { (1i64) { pass TextAlign.End; }, (2i64) { pass TextAlign.Left; }, (3i64) { pass TextAlign.Right; }, (4i64) { pass TextAlign.Center; }, (5i64) { pass TextAlign.Justify; }, (*) { pass TextAlign.Start; } } };
+pub func:wrap_at = TextWrap(int64:n) never fails { pick (n) { (1i64) { pass TextWrap.Anywhere; }, (2i64) { pass TextWrap.None; }, (*) { pass TextWrap.Words; } } };
+pub func:overflow_at = TextOverflow(int64:n) never fails { pick (n) { (1i64) { pass TextOverflow.EllipsisEnd; }, (2i64) { pass TextOverflow.EllipsisStart; }, (3i64) { pass TextOverflow.EllipsisMiddle; }, (*) { pass TextOverflow.Shown; } } };
+pub func:move_at = TextMove(int64:n) never fails {
+    pick (n) { (0i64) { pass TextMove.Left; }, (1i64) { pass TextMove.Right; }, (2i64) { pass TextMove.Next; }, (3i64) { pass TextMove.Before; }, (4i64) { pass TextMove.WordLeft; }, (5i64) { pass TextMove.WordRight; }, (6i64) { pass TextMove.LineStart; }, (7i64) { pass TextMove.LineEnd; }, (8i64) { pass TextMove.Up; }, (*) { pass TextMove.Down; } }
+};
+pub func:token_at = SyntaxKind(int64:n) never fails { pick (n) { (1i64) { pass SyntaxKind.Identifier; }, (2i64) { pass SyntaxKind.Punctuation; }, (3i64) { pass SyntaxKind.StringContent; }, (4i64) { pass SyntaxKind.CommentContent; }, (*) { pass SyntaxKind.Other; } } };
+pub func:underline_at = TextLineKind(int64:n) never fails { pick (n) { (1i64) { pass TextLineKind.Solid; }, (2i64) { pass TextLineKind.Double; }, (3i64) { pass TextLineKind.Dotted; }, (4i64) { pass TextLineKind.Dashed; }, (5i64) { pass TextLineKind.Wavy; }, (*) { pass TextLineKind.None; } } };
+pub func:bit = int64(bool:v) pure never fails { pass (is (v) : 1i64 : 0i64); };
+pub struct:CaseText = { Paragraph:p; bool:code; List<int64>:canvas; };
+pub func:paragraph_of_case = CaseText(TextEngine->:e, ShapeSession->:s, fixed uint8[]:b, Case->:c) never fails {
+    int64:k = c.from;
+    while ((k < c.to) && (b[k] != 0u8)) decreases (c.to - k) { k = k + 1i64; }
+    Reader2:r = Reader2{ at: c.from, stop: k };
+    int64:text = is (k < c.to) : k + 1i64 : c.to;
+    List<StyleSpan>:spans = raw list_init::<StyleSpan>(4i64);
+    List<InlineBox>:boxes = raw list_init::<InlineBox>(4i64);
+    List<int64>:canvas = raw list_init::<int64>(8i64);
+    List<SyntaxSpan>:tokens = raw list_init::<SyntaxSpan>(4i64);
+    List<int64>:styles = raw list_init::<int64>(4i64);
+    int64:families = 0i64;
+    while (r.at < r.stop) decreases (r.stop - r.at) {
+        uint8:what = b[r.at];
+        r.at = r.at + 2i64;
+        if (what == 65u8) { string:path = raw next_word(b, @r); WholeFile:w = raw read_whole(string_bytes(path), 268435456i64); discard(raw add_font(@e.fonts, s, move(w.bytes))); }
+        else if (what == 71u8) { while (r.at < r.stop) decreases (r.stop - r.at) { if (b[r.at] == 10u8) { break; } drop list_push(@canvas, raw next_number(b, @r)); } }
+        else if (what == 87u8) { e.long_way = ((raw next_number(b, @r)) == 1i64); }
+        else if (what == 70u8) { string:list = raw next_word(b, @r); families = raw font_families_in(e, list); }
+        else if (what == 83u8) {
+            SpanStyle:y = raw plain_style(families, raw next_number(b, @r), 4278190080u32);
+            y.weight = raw next_number(b, @r);
+            y.slope = raw next_number(b, @r);
+            y.letter_gap = raw next_number(b, @r);
+            y.word_gap = raw next_number(b, @r);
+            string:language = raw next_word(b, @r);
+            y.language = raw text_language(e, language);
+            string:features = raw next_word(b, @r);
+            y.features = raw text_features(e, features);
+            if (r.at < r.stop) {
+                if (b[r.at] != 10u8) {
+                    y.color = (raw next_number(b, @r)) =>! uint32;
+                    y.backdrop = (raw next_number(b, @r)) =>! uint32;
+                    y.underline = raw underline_at(raw next_number(b, @r));
+                    y.underline_color = (raw next_number(b, @r)) =>! uint32;
+                    y.strike = ((raw next_number(b, @r)) == 1i64);
+                }
+            }
+            drop list_push(@styles, raw text_style(e, y));
+        }
+        else if (what == 80u8) { int64:from = raw next_number(b, @r); int64:n = raw next_number(b, @r); drop list_push(@spans, StyleSpan{ from: from, style: styles[n] }); }
+        else if (what == 66u8) { int64:w = raw next_number(b, @r); int64:u = raw next_number(b, @r); int64:d = raw next_number(b, @r); drop list_push(@boxes, InlineBox{ width: w, ascent: u, descent: d }); }
+        else if (what == 84u8) { int64:from = raw next_number(b, @r); int64:to = raw next_number(b, @r); int64:kind = raw next_number(b, @r); drop list_push(@tokens, SyntaxSpan{ byte_lo: from, byte_hi: to, kind: raw token_at(kind) }); }
+        r.at = r.at + 1i64;
+    }
+    ParagraphStyle:y = raw paragraph_style();
+    y.direction = raw direction_at(c.n[1i64] & 255i64);
+    y.align = raw align_at((c.n[1i64] >> 8i64) & 255i64);
+    y.wrap = raw wrap_at((c.n[1i64] >> 16i64) & 255i64);
+    y.overflow = raw overflow_at((c.n[1i64] >> 24i64) & 255i64);
+    y.most_lines = (c.n[1i64] >> 32i64) & 255i64;
+    y.tab = (c.n[1i64] >> 40i64) & 255i64;
+    y.code = (((c.n[1i64] >> 48i64) & 255i64) != 0i64);
+    y.indent = c.n[2i64];
+    y.line_height = c.n[3i64];
+    y.line_factor = c.n[4i64];
+    y.scale_120 = c.n[5i64] & 4294967295i64;
+    Paragraph:p = raw new_paragraph();
+    drop set_text(@p, b[text...c.to], spans[0i64...spans.count], y);
+    int64:i = 0i64;
+    while (i < boxes.count) decreases (boxes.count - i) { drop add_inline_box(@p, boxes[i]); i = i + 1i64; }
+    i = 0i64;
+    while (i < tokens.count) decreases (tokens.count - i) { drop add_token(@p, tokens[i]); i = i + 1i64; }
+    pass CaseText{ p: move(p), code: y.code, canvas: move(canvas) };
+};

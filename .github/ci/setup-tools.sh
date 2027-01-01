@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # .github/ci/setup-tools.sh TOOLS_DIR
 #
-# Gets every tool scripts/ci.sh needs onto a GitHub-hosted Ubuntu 24.04 runner, from the pins in
-# .github/ci/pins.env, and writes TOOLS_DIR/env.sh for the next step to source. Everything downloaded is
-# checked against its sha256 before use, on a cache hit too. The Nitpick compiler is built from source
-# at its pinned commit; its IR, binary and runtime must match their pinned sha256s.
+# Gets every tool scripts/ci.sh needs onto a GitHub-hosted Ubuntu 26.04 runner, from the pins in
+# .github/ci/pins.env, and writes TOOLS_DIR/env.sh for the next step to source. Everything
+# downloaded is checked against its sha256 before use, on a cache hit too.
 #
-# NPKGUI_CI_SKIP_APT=1 still fetches and checks the LLVM packages, but skips installing them, and uses
-# the llc/opt/ld.lld already on PATH (for a local trial run without root); their version is still asserted.
+# NPKGUI_CI_SKIP_APT=1 still fetches and checks the LLVM packages, but skips installing them,
+# and uses the llc/opt/ld.lld already on PATH (for a local trial run without root); their version
+# is still asserted.
 set -euo pipefail
 
 T="$(mkdir -p "$1" && cd "$1" && pwd)"
@@ -43,7 +43,9 @@ say "${#debs[@]} LLVM packages fetched and checked"
 if [[ "${NPKGUI_CI_SKIP_APT:-0}" != "1" ]]; then
     say "installing ${#debs[@]} LLVM packages"
     sudo apt-get update -qq
-    sudo apt-get install -y -qq --no-install-recommends "${debs[@]}" >/dev/null
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends --reinstall --allow-downgrades "${debs[@]}" >/dev/null
+    say "installing a C compiler, for the driver of npkvulkan"
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gcc libc6-dev fontconfig fonts-dejavu-core >/dev/null
     LLVM_BIN=/usr/lib/llvm-20/bin
 else
     LLVM_BIN="${LLVM_BIN:-/usr/lib/llvm-20/bin}"
@@ -91,8 +93,28 @@ check_sha "$B/npkc" "$NPKC_SHA256"
 check_sha "$B/npkrt.o" "$NPKRT_O_SHA256"
 say "npkc.ll, npkc and npkrt.o match their pinned sha256"
 
+# 3. Standalone CPython 3.14.11 with the reference modules, from hashed wheels
+PY_TAR="$T/cpython-3.14.11.tar.gz"
+fetch "$CPYTHON_URL" "$PY_TAR" "$CPYTHON_SHA256"
+if [[ ! -x "$T/python/bin/python3.14" || ! -f "$T/python/.sha256" || "$(cat "$T/python/.sha256")" != "$CPYTHON_SHA256" ]]; then
+    rm -rf "$T/python" "$T/venv"
+    tar -xzf "$PY_TAR" -C "$T"
+    echo "$CPYTHON_SHA256" > "$T/python/.sha256"
+fi
+REQ_SHA="$(sha256sum "$HERE/requirements.txt" | cut -d' ' -f1)"
+if [[ ! -x "$T/venv/bin/python" || ! -f "$T/venv/.req-sha" || "$(cat "$T/venv/.req-sha")" != "$REQ_SHA" ]]; then
+    rm -rf "$T/venv"
+    "$T/python/bin/python3.14" -m venv "$T/venv"
+    "$T/venv/bin/pip" install -q --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes -r "$HERE/requirements.txt"
+    echo "$REQ_SHA" > "$T/venv/.req-sha"
+fi
+say "$("$T/venv/bin/python" -I -c 'import numpy, sys; print("Python", sys.version.split()[0], "with numpy", numpy.__version__)')"
+
+# 4. Fonts and Unicode's files for the tests
+"$T/venv/bin/python" -B "$HERE/../../tests/assets.py"
+
 cat > "$T/env.sh" <<EOF
-export PATH="$B:$LLVM_BIN:\$PATH"
+export PATH="$T/venv/bin:$B:$LLVM_BIN:\$PATH"
 export LLVM_BIN="$LLVM_BIN"
 export NPKC="$B/npkc"
 export NPKRT="$B/npkrt.o"

@@ -1,0 +1,209 @@
+mod:paragraph_paint;
+
+// A paragraph as things of a scene: what is behind it, its glyphs, and lines under it and through it. Only the lines that are wanted make commands, so a long text costs what one sees of it. No pixel is drawn here.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{PointQ6, BoxQ6, SQUARE, NO_EDGES, Transform};
+use "../../../npkrender-scene/src/contracts/scene.npk".{Scene, plain};
+use "../../../npkrender-scene/src/scene/scene_builder.npk".{RunGlyph, TextStyle, LineStyle, QuadStyle, draw_glyphs, draw_quad, draw_shape, draw_text_line, filled};
+use "../../../npkrender-scene/src/scene/outline_words.npk".{put_move, put_line, put_close};
+use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
+use "../fonts/fonts.npk".*;
+use "./utf8.npk".*;
+use "./text_styles.npk".*;
+use "./paragraph.npk".*;
+use "./text_lines.npk".*;
+
+#[derive(Copy)]
+pub struct:TextPaint = {
+    bool:stripes;                               // whether the text lies on one opaque colour, so that the stripes of a flat screen may be used
+    int64:chosen_from; int64:chosen_to;         // bytes that are chosen; the same for none
+    uint32:chosen_back; uint32:chosen_color;    // what is behind these, and their colour; 0 for that of the text
+    uint32:color;                               // for everything, instead of what its styles say: a text that can't be used is grey. 0 for no other
+};
+pub func:text_paint = TextPaint() never fails { pass TextPaint{ stripes: false, chosen_from: 0i64, chosen_to: 0i64, chosen_back: 0u32, chosen_color: 0u32, color: 0u32 }; };
+
+// Which lines are seen between two heights, in 1/64 of a logical pixel from the top of the paragraph: from `first` to before `last`
+#[derive(Copy)]
+pub struct:SeenLines = { int64:first; int64:last; };
+pub func:lines_between = SeenLines(Paragraph->:p, int64:y0, int64:y1) never fails {
+    if ((p.lines.count == 0i64) || (y1 <= y0)) { pass SeenLines{ first: 0i64, last: 0i64 }; }
+    pass SeenLines{ first: raw line_at(p, y0), last: (raw line_at(p, y1)) + 1i64 };
+};
+func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
+
+// Draws the lines from `first` to before `last`. `at` is the upper left corner of the paragraph in logical pixels.
+pub func:paint_lines = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, Scene->:g, PointQ6:at, int64:first, int64:last, TextPaint:how) never fails {
+    int64:from = raw higher(first, 0i64);
+    int64:to = raw lower(last, p.lines.count);
+    int64:i = from;
+    while (i < to) decreases (to - i) { drop paint_behind(e, p, g, at, i, how); i = i + 1i64; }
+    i = from;
+    while (i < to) decreases (to - i) { drop paint_line(e, s, p, g, at, i, how); i = i + 1i64; }
+    pass NIL;
+};
+pub func:paint_paragraph = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, Scene->:g, PointQ6:at, TextPaint:how) never fails { drop paint_lines(e, s, p, g, at, 0i64, p.lines.count, how); pass NIL; };
+
+// A box behind some text, as high as its line
+func:paint_boxes = NIL(TextEngine->:e, Paragraph->:p, Scene->:g, PointQ6:at, int64:line, int64:from, int64:to, uint32:color) never fails {
+    if (((color >> 24u32) == 0u32) || (from >= to)) { pass NIL; }
+    List<TextBox>:boxes = raw list_init::<TextBox>(4i64);
+    drop boxes_of(e, p, from, to, @boxes);
+    int64:i = 0i64;
+    while (i < boxes.count) decreases (boxes.count - i) {
+        TextBox:b = boxes[i];
+        if (b.line == line) { drop draw_quad(g, BoxQ6{ x0: at.x + b.x0, y0: at.y + b.top, x1: at.x + b.x1, y1: at.y + b.top + b.height }, raw filled(color)); }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+func:paint_behind = NIL(TextEngine->:e, Paragraph->:p, Scene->:g, PointQ6:at, int64:line, TextPaint:how) never fails {
+    TextLine:l = p.lines[line];
+    int64:k = raw span_of(p, l.from);
+    while (k < p.spans.count) decreases (p.spans.count - k) {
+        StyleSpan:x = p.spans[k];
+        if (x.from >= l.to) { break; }
+        int64:stop = is (k + 1i64 < p.spans.count) : p.spans[k + 1i64].from : p.text.count;
+        drop paint_boxes(e, p, g, at, line, raw higher(x.from, l.from), raw lower(stop, l.shown_to), e.styles.rows[x.style].backdrop);
+        k = k + 1i64;
+    }
+    drop paint_boxes(e, p, g, at, line, raw higher(how.chosen_from, l.from), raw lower(how.chosen_to, is (how.chosen_to >= l.to) : l.to : l.shown_to), how.chosen_back);
+    pass NIL;
+};
+func:span_of = int64(Paragraph->:p, int64:at) never fails {
+    int64:low = 0i64;
+    int64:high = p.spans.count - 1i64;
+    while (low < high) decreases (high - low) { int64:mid = (low + high + 1i64) / 2i64; if (raw span_begins_by(p, mid, at)) { low = mid; } else { high = mid - 1i64; } }
+    pass low;
+};
+func:span_begins_by = bool(Paragraph->:p, int64:i, int64:at) never fails { pass p.spans[i].from <= at; };
+func:color_of = uint32(TextEngine->:e, Paragraph->:p, int64:at, TextPaint:how) never fails {
+    if ((how.chosen_color != 0u32) && (at >= how.chosen_from) && (at < how.chosen_to)) { pass how.chosen_color; }
+    if (how.color != 0u32) { pass how.color; }
+    pass e.styles.rows[p.spans[raw span_of(p, at)].style].color;
+};
+
+func:paint_line = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, Scene->:g, PointQ6:at, int64:line, TextPaint:how) never fails {
+    TextLine:l = p.lines[line];
+    List<PlacedGlyph>:places = raw list_init::<PlacedGlyph>(64i64);
+    List<RunGlyph>:some = raw list_init::<RunGlyph>(64i64);
+    int64:k = 0i64;
+    while (k < l.runs) decreases (l.runs - k) {
+        TextRun:r = p.runs[l.first_run + k];
+        PointQ6:o = PointQ6{ x: at.x + l.x + (raw to_q6(r.x)), y: at.y + l.baseline };
+        if (r.kind == ItemKind.Text) {
+            drop list_clear(@places);
+            drop run_glyphs(e, p, @l, @r, @places);
+            TextStyle:look = TextStyle{ color: 0u32, stripes: how.stripes, bold: e.fonts.instances[r.font].bold, slanted: e.fonts.instances[r.font].slanted };
+            // Colours change inside of a run, which was shaped as one
+            int64:i = 0i64;
+            while (i < places.count) decreases (places.count - i) {
+                uint32:color = raw color_of(e, p, places[i].cluster, how);
+                drop list_clear(@some);
+                int64:j = i;
+                while (j < places.count) decreases (places.count - j) {
+                    PlacedGlyph:q = places[j];
+                    if (j > i) { if ((raw color_of(e, p, q.cluster, how)) != color) { break; } }
+                    drop list_push(@some, RunGlyph{ glyph: q.glyph, x: raw to_q6(q.x), y: raw to_q6(q.y) });
+                    j = j + 1i64;
+                }
+                look.color = color;
+                drop draw_glyphs(g, e.fonts.instances[r.font].font.i, r.size, o, some[0i64...some.count], 2i64 * r.size, look);
+                i = j;
+            }
+        }
+        else if (r.kind == ItemKind.Missing) { drop paint_missing(e, p, g, @l, @r, o, how); }
+        k = k + 1i64;
+    }
+    drop paint_strokes(e, s, p, g, at, line, how);
+    pass NIL;
+};
+
+// --- Lines under text and through it, for each span as one, whatever fonts are in it
+func:paint_strokes = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, Scene->:g, PointQ6:at, int64:line, TextPaint:how) never fails {
+    TextLine:l = p.lines[line];
+    int64:k = raw span_of(p, l.from);
+    while (k < p.spans.count) decreases (p.spans.count - k) {
+        StyleSpan:x = p.spans[k];
+        if (x.from >= l.shown_to) { break; }
+        int64:stop = is (k + 1i64 < p.spans.count) : p.spans[k + 1i64].from : p.text.count;
+        SpanStyle:y = e.styles.rows[x.style];
+        k = k + 1i64;
+        if ((y.underline == TextLineKind.None) && !y.strike) { continue; }
+        int64:from = raw higher(x.from, l.from);
+        int64:n = raw first_font(@e.fonts, s, raw font_chain(@e.fonts, FontWish{ families: y.families, weight: y.weight, width: y.width, slope: y.slope, size: y.size }));
+        if (n < 0i64) { continue; }
+        int64:em = raw higher(e.fonts.instances[n].metrics.units_per_em => int64, 1i64);
+        List<TextBox>:boxes = raw list_init::<TextBox>(4i64);
+        drop boxes_of(e, p, from, raw lower(stop, l.shown_to), @boxes);
+        uint32:color = raw color_of(e, p, from, how);
+        int64:i = 0i64;
+        while (i < boxes.count) decreases (boxes.count - i) {
+            TextBox:b = boxes[i];
+            i = i + 1i64;
+            if (b.line != line) { continue; }
+            if (y.underline != TextLineKind.None) {
+                int64:thick = raw stroke_of(e.fonts.instances[n].metrics.underline_size => int64, y.size, em);
+                int64:under = -(raw to_q6(raw length_of(e.fonts.instances[n].metrics.underline_offset => int64, y.size, em)));
+                // Some fonts have it in the letters
+                int64:top = l.baseline + (raw higher(under, thick));
+                drop draw_text_line(g, at.x + b.x0, at.x + b.x1, at.y + top, thick, raw line_style(y.underline), is (y.underline_color != 0u32) : y.underline_color : color);
+            }
+            if (y.strike) {
+                int64:thick = raw stroke_of(e.fonts.instances[n].metrics.strikeout_size => int64, y.size, em);
+                int64:up = raw to_q6(raw length_of(e.fonts.instances[n].metrics.strikeout_offset => int64, y.size, em));
+                if (up <= 0i64) { up = y.size / 4i64; }
+                drop draw_text_line(g, at.x + b.x0, at.x + b.x1, at.y + l.baseline - up, thick, LineStyle.Solid, color);
+            }
+        }
+    }
+    pass NIL;
+};
+// How thick, when the font doesn't say: a fourteenth of its size
+func:stroke_of = int64(int64:units, int64:size, int64:em) never fails { int64:v = raw to_q6(raw length_of(units, size, em)); pass (is ((v <= 0i64) || (v > size / 4i64)) : raw higher(size / 14i64, 1i64) : v); };
+func:line_style = LineStyle(TextLineKind:k) pure never fails { pick (k) { (TextLineKind.Double) { pass LineStyle.Double; }, (TextLineKind.Dotted) { pass LineStyle.Dotted; }, (TextLineKind.Dashed) { pass LineStyle.Dashed; }, (TextLineKind.Wavy) { pass LineStyle.Wavy; }, (*) { pass LineStyle.Solid; } } };
+
+// --- Characters that no font has: a box with their number in it, so that one can find out what they are
+// Digits of 3 by 5 squares, the upper left one first
+fixed int64[16]:DIGITS = [31599i64, 11415i64, 29671i64, 29647i64, 23497i64, 31183i64, 31215i64, 29257i64, 31727i64, 31695i64, 11245i64, 27566i64, 14627i64, 27502i64, 31143i64, 31140i64];
+func:put_box = NIL(List<int32>->:o, int64:x0, int64:y0, int64:x1, int64:y1) never fails { drop put_move(o, x0, y0); drop put_line(o, x1, y0); drop put_line(o, x1, y1); drop put_line(o, x0, y1); drop put_close(o); pass NIL; };
+// In 1/1024 of the size, from the baseline; digits in two rows
+pub func:tofu_outline = List<int32>(uint32:c) never fails {
+    List<int32>:o = raw list_init::<int32>(256i64);
+    int64:columns = is (c > 65535u32) : 3i64 : 2i64;
+    int64:right = is (columns == 3i64) : 872i64 : 616i64;
+    drop put_box(@o, 50i64, -740i64, right, -690i64);
+    drop put_box(@o, 50i64, 90i64, right, 140i64);
+    drop put_box(@o, 50i64, -690i64, 100i64, 90i64);
+    drop put_box(@o, right - 50i64, -690i64, right, 90i64);
+    int64:n = 2i64 * columns;
+    int64:i = 0i64;
+    while (i < n) decreases (n - i) {
+        int64:bits = DIGITS[((c >> ((4i64 * (n - 1i64 - i)) =>! uint32)) & 15u32) => int64];
+        int64:x = ((50i64 + right - ((230i64 * columns) - 50i64)) / 2i64) + ((i % columns) * 230i64);
+        int64:y = is (i < columns) : -640i64 : -260i64;
+        int64:k = 0i64;
+        while (k < 15i64) decreases (15i64 - k) {
+            if (((bits >> (14i64 - k)) & 1i64) == 1i64) { drop put_box(@o, x + ((k % 3i64) * 60i64), y + ((k / 3i64) * 60i64), x + ((k % 3i64) * 60i64) + 60i64, y + ((k / 3i64) * 60i64) + 60i64); }
+            k = k + 1i64;
+        }
+        i = i + 1i64;
+    }
+    pass move(o);
+};
+func:paint_missing = NIL(TextEngine->:e, Paragraph->:p, Scene->:g, TextLine->:l, TextRun->:r, PointQ6:o, TextPaint:how) never fails {
+    List<int64>:offsets = raw run_offsets(e, p, l, r);
+    int64:first = raw stop_of(p, r.from);
+    bool:back = ((r.level & 1i64) == 1i64);
+    int64:i = 0i64;
+    while (i + 1i64 < offsets.count) decreases (offsets.count - i) {
+        int64:at = p.stops[first + i].at => int64;
+        uint32:c = (raw char_at(p.text[0i64...p.text.count], at)).c;
+        int64:x = is (back) : r.width - offsets[i + 1i64] : offsets[i];
+        List<int32>:shape = raw tofu_outline(c);
+        // From 1/1024 of the size to logical pixels
+        int64:each = r.size << 16i64;
+        drop draw_shape(g, shape[0i64...shape.count], Transform{ xx: each, yx: 0i64, xy: 0i64, yy: each, dx: (o.x << 10i64) + x, dy: o.y << 10i64 }, false, raw plain(raw color_of(e, p, at, how)));
+        i = i + 1i64;
+    }
+    pass NIL;
+};

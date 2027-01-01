@@ -1,0 +1,68 @@
+mod:run_cache;
+
+// What was shaped is kept, for menus, labels and lines of source code come again and again. A run is found by its font, script, language and features, and by its bytes, and not by its size: glyphs are in units of the font.
+// There are two shelves. When the first one is full it becomes the second, and what was on that one and nobody has asked for is gone.
+use "../system/hash_index.npk".*;
+use "../system/os_files.npk".{same_text, add_all};
+
+#[derive(Copy)]
+pub struct:TextGlyph = { uint32:glyph; int32:cluster; int32:advance; int32:dx; int32:dy; bool:unsafe; };      // in units of the font; the cluster is a byte of the text
+#[derive(Copy)]
+struct:ShelfRow = { int64:style; int64:key_from; int64:key_to; int64:first; int64:glyphs; };
+struct:RunShelf = { HashIndex:index; List<ShelfRow>:rows; List<uint8>:keys; List<TextGlyph>:glyphs; };
+pub struct:RunCache = { RunShelf:one; RunShelf:other; bool:turned; int64:most; int64:hits; int64:misses; };
+func:empty_shelf = RunShelf() never fails { pass RunShelf{ index: raw hash_index(), rows: raw list_init::<ShelfRow>(64i64), keys: raw list_init::<uint8>(1024i64), glyphs: raw list_init::<TextGlyph>(64i64) }; };
+// `most` bytes are never exceeded by more than one run
+pub func:run_cache = RunCache(int64:most) never fails { pass RunCache{ one: raw empty_shelf(), other: raw empty_shelf(), turned: false, most: most, hits: 0i64, misses: 0i64 }; };
+pub fixed int64:LONGEST_KEPT = 512i64;
+func:size_of_shelf = int64(RunShelf->:f) never fails { pass f.keys.count + (24i64 * f.glyphs.count) + (72i64 * f.rows.count); };
+pub func:cache_bytes = int64(RunCache->:c) never fails { pass (raw size_of_shelf(@c.one)) + (raw size_of_shelf(@c.other)); };
+func:empty_it = NIL(RunShelf->:f) never fails { drop forget_all(@f.index); drop list_clear(@f.rows); drop list_clear(@f.keys); drop list_clear(@f.glyphs); pass NIL; };
+func:look_on = int64(RunShelf->:f, int64:hash, int64:style, fixed uint8[]:key) never fails {
+    Found:q = raw find_next(@f.index, hash, -1i64);
+    int64:left = f.rows.count + 1i64;
+    while ((q.value >= 0i64) && (left > 0i64)) decreases left {
+        left = left - 1i64;
+        ShelfRow:r = f.rows[q.value];
+        if ((r.style == style) && (r.key_to - r.key_from == key.len)) { if (raw same_text(f.keys[r.key_from...r.key_to], key)) { pass q.value; } }
+        q = raw find_next(@f.index, hash, q.at);
+    }
+    pass -1i64;
+};
+func:put_on = NIL(RunShelf->:f, int64:hash, int64:style, fixed uint8[]:key, fixed TextGlyph[]:glyphs, int64:less) never fails {
+    ShelfRow:r = ShelfRow{ style: style, key_from: f.keys.count, key_to: f.keys.count + key.len, first: f.glyphs.count, glyphs: glyphs.len };
+    drop add_all(@f.keys, key);
+    int64:i = 0i64;
+    while (i < glyphs.len) decreases (glyphs.len - i) { TextGlyph:g = glyphs[i]; g.cluster = ((g.cluster => int64) - less) =>! int32; drop list_push(@f.glyphs, g); i = i + 1i64; }
+    drop remember(@f.index, hash, f.rows.count);
+    drop list_push(@f.rows, r);
+    pass NIL;
+};
+func:take_from = bool(RunShelf->:f, int64:hash, int64:style, fixed uint8[]:key, int64:from, List<TextGlyph>->:out) never fails {
+    int64:k = raw look_on(f, hash, style, key);
+    if (k < 0i64) { pass false; }
+    drop list_clear(out);
+    ShelfRow:r = f.rows[k];
+    int64:i = 0i64;
+    while (i < r.glyphs) decreases (r.glyphs - i) { TextGlyph:g = f.glyphs[r.first + i]; g.cluster = ((g.cluster => int64) + from) =>! int32; drop list_push(out, g); i = i + 1i64; }
+    pass true;
+};
+// The glyphs of a run, into `out`, which is emptied; `from` is added to where they come from. False when nobody has shaped it lately.
+pub func:recall_run = bool(RunCache->:c, int64:style, fixed uint8[]:key, int64:from, List<TextGlyph>->:out) never fails {
+    int64:hash = raw hash_of(key, raw mixed(HASH_START, style));
+    if (c.turned) { if (raw take_from(@c.other, hash, style, key, from, out)) { c.hits = c.hits + 1i64; pass true; } }
+    else if (raw take_from(@c.one, hash, style, key, from, out)) { c.hits = c.hits + 1i64; pass true; }
+    bool:old_one = is (c.turned) : raw take_from(@c.one, hash, style, key, from, out) : raw take_from(@c.other, hash, style, key, from, out);
+    if (!old_one) { c.misses = c.misses + 1i64; pass false; }
+    c.hits = c.hits + 1i64;
+    // On the first shelf again, for somebody has asked for it
+    drop keep_run(c, style, key, from, (<-out)[0i64...(<-out).count]);
+    pass true;
+};
+pub func:keep_run = NIL(RunCache->:c, int64:style, fixed uint8[]:key, int64:from, fixed TextGlyph[]:glyphs) never fails {
+    int64:size = is (c.turned) : raw size_of_shelf(@c.other) : raw size_of_shelf(@c.one);
+    if (2i64 * (size + key.len + (24i64 * glyphs.len) + 72i64) > c.most) { c.turned = !c.turned; if (c.turned) { drop empty_it(@c.other); } else { drop empty_it(@c.one); } }
+    int64:hash = raw hash_of(key, raw mixed(HASH_START, style));
+    if (c.turned) { drop put_on(@c.other, hash, style, key, glyphs, from); } else { drop put_on(@c.one, hash, style, key, glyphs, from); }
+    pass NIL;
+};

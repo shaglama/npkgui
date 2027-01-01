@@ -1,0 +1,57 @@
+mod:wp24_facts;
+
+use "./batch.npk".*;
+use "../src/system/os_files.npk".*;
+use "../src/fonts/font_facts.npk".*;
+
+// Each case is the path of a font file. The answer: how many faces it has, and for each of them a line of numbers with its style and its blocks, and its names. n[0] is a character: whether the face n[1] has it, instead
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    string:name = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
+    WholeFile:all = raw read_whole(string_bytes(name), 1073741824i64);
+    fixed uint8[]:b = all.bytes[0i64...all.bytes.len];
+    int64:at = 0i64;
+    while (at < b.len) decreases (b.len - at) {
+        Case:c = raw case_at(b, at);
+        at = c.to;
+        int64:file = raw open_to_read(b[c.from...c.to]);
+        List<uint8>:o = raw list_init::<uint8>(256i64);
+        if (c.n[0i64] > 0i64) { drop answer(is (raw file_has(file, c.n[1i64], c.n[0i64] =>! uint32)) : 1i64 : 0i64, 0i64, 0i64, 0i64, o[0i64...0i64]); drop close_it(file); continue; }
+        int64:n = raw faces_in(file);
+        int64:i = 0i64;
+        while (i < n) decreases (n - i) {
+            FontFacts:f = raw font_facts(file, i);
+            string:line = `&{is (f.good) : 1i64 : 0i64} &{f.weight_low} &{f.weight_high} &{f.width_low} &{f.width_high} &{f.slope} &{is (f.slants) : 1i64 : 0i64} &{is (f.monospace) : 1i64 : 0i64} &{is (f.colour) : 1i64 : 0i64} &{is (f.variable) : 1i64 : 0i64}`;
+            drop add_all(@o, string_bytes(line));
+            int64:k = 0i64;
+            while (k < 16i64) decreases (16i64 - k) { string:more = ` &{f.blocks[k]}`; drop add_all(@o, string_bytes(more)); k = k + 1i64; }
+            drop list_push(@o, 10u8);
+            drop add_all(@o, f.names[0i64...f.names.count]);
+            drop list_push(@o, 0u8);
+            i = i + 1i64;
+        }
+        drop close_it(file);
+        drop answer(n, 0i64, 0i64, 0i64, o[0i64...o.count]);
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

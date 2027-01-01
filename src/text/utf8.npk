@@ -1,0 +1,46 @@
+mod:utf8;
+
+// Characters out of bytes, and back. Bytes that are no UTF-8 are U+FFFD, as many as WHATWG's rules say, which the libraries underneath have, too: all of them see the same characters at the same places.
+#[derive(Copy)]
+pub struct:Char = { uint32:c; int64:size; };    // `size` bytes, at least one
+pub func:char_at = Char(fixed uint8[]:b, int64:at) never fails {
+    if ((at < 0i64) || (at >= b.len)) { pass Char{ c: 65533u32, size: 1i64 }; }
+    int64:first = b[at] => int64;
+    if (first < 128i64) { pass Char{ c: b[at] => uint32, size: 1i64 }; }
+    if ((first < 194i64) || (first > 244i64)) { pass Char{ c: 65533u32, size: 1i64 }; }
+    int64:more = is (first < 224i64) : 1i64 : (is (first < 240i64) : 2i64 : 3i64);
+    int64:v = first & (is (more == 1i64) : 31i64 : (is (more == 2i64) : 15i64 : 7i64));
+    // The second byte has narrower limits after some first ones: nothing is written longer than it has to be, no halves of pairs, and nothing above U+10FFFF
+    int64:low = is (first == 224i64) : 160i64 : (is (first == 240i64) : 144i64 : 128i64);
+    int64:high = is (first == 237i64) : 159i64 : (is (first == 244i64) : 143i64 : 191i64);
+    int64:k = 1i64;
+    while (k <= more) decreases (more + 1i64 - k) {
+        if (at + k >= b.len) { pass Char{ c: 65533u32, size: k }; }
+        int64:w = b[at + k] => int64;
+        if ((w < low) || (w > high)) { pass Char{ c: 65533u32, size: k }; }
+        v = (v << 6i64) | (w & 63i64);
+        low = 128i64;
+        high = 191i64;
+        k = k + 1i64;
+    }
+    pass Char{ c: v =>! uint32, size: more + 1i64 };
+};
+// The character that ends before `at`, for going backwards
+pub func:char_before = Char(fixed uint8[]:b, int64:at) never fails {
+    int64:k = 1i64;
+    while ((k <= 4i64) && (k <= at) && (at <= b.len)) decreases (5i64 - k) {
+        Char:c = raw char_at(b, at - k);
+        if (c.size == k) { if ((c.c != 65533u32) || (k == 1i64)) { if (k > 1i64) { pass c; } if (((b[at - 1i64] => int64) & 192i64) != 128i64) { pass c; } } else { pass c; } }
+        k = k + 1i64;
+    }
+    pass Char{ c: 65533u32, size: 1i64 };
+};
+pub func:put_char = NIL(List<uint8>->:o, uint32:c) never fails {
+    int64:v = is ((c > 1114111u32) || ((c >= 55296u32) && (c <= 57343u32))) : 65533i64 : c => int64;
+    if (v < 128i64) { drop list_push(o, v =>! uint8); pass NIL; }
+    int64:more = is (v < 2048i64) : 1i64 : (is (v < 65536i64) : 2i64 : 3i64);
+    int64:lead = is (more == 1i64) : 192i64 : (is (more == 2i64) : 224i64 : 240i64);
+    drop list_push(o, (lead | (v >> (6i64 * more))) =>! uint8);
+    while (more > 0i64) decreases more { more = more - 1i64; drop list_push(o, (128i64 | ((v >> (6i64 * more)) & 63i64)) =>! uint8); }
+    pass NIL;
+};

@@ -3,7 +3,7 @@
 [![CI](https://github.com/shaglama/npkgui/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shaglama/npkgui/actions/workflows/ci.yml)
 
 A GUI toolkit for Linux, in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick), without C libraries underneath: its own text, images, compositing, Vulkan binding and desktop
-services. **In development.** The libraries it stands on are being built from the bottom up, and the toolkit comes after them. This repository holds the plan for all of them, and the toolkit later on.
+services. **In development.** The libraries it stands on are done, its fonts and its text layout are here, and windows and widgets come next. This repository also holds the plan for all of them.
 
 What it's meant to be good at:
 
@@ -28,7 +28,8 @@ What it's meant to be good at:
 | [npkbus](https://github.com/shaglama/npkbus) | Desktop services over D-Bus: screen readers, portals, notifications, media keys, input methods, logind | Done |
 | [npkaudio](https://github.com/shaglama/npkaudio) | Sound: a mixer with PipeWire and ALSA, WAV, FLAC and Opus, and the clock for video | Done, but for AAC |
 | [npkvideo](https://github.com/shaglama/npkvideo) | Video | Planned |
-| **npkgui** | Windows, layout, widgets, input | Planned |
+| **npkgui** | Fonts and text layout | Done |
+| | Windows, layout, widgets, input | Next |
 | [npkterm](https://github.com/shaglama/npkterm), [npkdocview](https://github.com/shaglama/npkdocview), [npktest-ui](https://github.com/shaglama/npktest-ui), [npkforge](https://github.com/shaglama/npkforge) | Terminal, documents, UI tests, IDE parts | Planned |
 
 ## The plan
@@ -43,11 +44,65 @@ What it's meant to be good at:
 
 Every library's own plan is in its `research` directory. A package is ticked when its tests pass, not when its code is written.
 
-## What's here to run
+## Text
 
-`src/seed` has five small programs that pin down the riskiest arithmetic of the plan. `scripts/verify_seed.sh` builds them with `npkc`, runs them at `-O0` and `-O2`, and has NIKOS check them where it's installed.
-It needs Linux on x86-64, LLVM 20.1.8 and the compiler at the commit in [`.github/ci/pins.env`](.github/ci/pins.env).
+![Text in many weights and scripts, with a selection, emoji, source code, justified lines and decorations](docs/text.png)
+
+What is here so far: everything between a string and glyphs at their places, for every script that [npktext-shape](https://github.com/shaglama/npktext-shape) knows, in both directions.
+
+- **Fonts without fontconfig.** The system's fonts are found while the program already runs; the next time they are known in 2 ms. Families, weights, widths and slopes are matched as CSS Fonts 4 says, variable fonts included.
+- **Somebody always has the letter.** What a font doesn't have comes from one for that script, a whole grapheme at a time; emoji from a font with colours. Without any font there is a small one in the program itself, and a character that
+  no font has shows its number.
+- **Lines** break by Unicode 18 (UAX #14), go in both directions, and are made anew for another width in a tenth of the time, for only letters that touch a cut are shaped again.
+- **Everything an editor needs**: carets, also where directions meet, hits, selections, movement by sight and by words, tabs, and source code in which nobody can hide anything by turning directions.
+- **Labels, too**: alignment, justified lines, a number of lines at most, ellipses at the end, the beginning or in the middle, decorations, features of fonts, boxes inside of the text.
+- **Whole pixels** for every line at every scale, and the same glyphs at the same places on every machine, for nothing works with floating point.
+
+```nitpick
+use "../../npkgui/src/api/npkgui_text_api.npk".*;
+use "../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, Scene, PointQ6};
+
+func:px = int64(int64:n) pure never fails { pass n << 6i64; };                                  // logical pixels have 6 fractional bits
+
+// Puts a heading into a scene, as wide as `width` allows, and says how high it is
+func:heading = int64(TextEngine->:text, SceneRenderer->:r, Scene->:s, PointQ6:at, int64:width, fixed uint8[]:utf8) never fails {
+    SpanStyle:look = raw plain_style(raw font_families_in(text, "Inter, system-ui"), raw px(20i64), 4280032031u32);     // 0xFF1C1B1F
+    look.weight = 600i64;
+    StyleSpan[1]:spans = [StyleSpan{ from: 0i64, style: raw text_style(text, look) }];
+    ParagraphStyle:how = raw paragraph_style();
+    how.most_lines = 2i64;
+    how.overflow = TextOverflow.EllipsisEnd;
+
+    Paragraph:p = raw new_paragraph();                                                          // keep it: laying it out again costs nothing when nothing has changed
+    drop set_text(@p, utf8, spans[0i64...1i64], how);
+    drop lay_out(text, @r.assets.fonts, @p, width);
+    drop paint_paragraph(text, @r.assets.fonts, @p, s, at, raw text_paint());
+    pass p.height;
+};
+```
+
+`TextEngine:text = raw text_engine(FontPolicy.Everything);` makes the engine, and `look_for_fonts(@text.fonts, until)` between two frames goes on looking for fonts.
+
+## How it is tested
+
+| | |
+| :--- | :--- |
+| Cuts | All 22,143 official tests of Unicode 18 for graphemes, words and lines, and 100,000 random texts next to the rules written down a second time |
+| Layout | 1,800 random paragraphs in seven scripts, 10,700 lines and 86,900 glyphs, next to a model in Python that shapes every line with HarfBuzz |
+| Carets | 38,000 places next to the same model: where they stand, and where they go |
+| Fonts | 3,600 wishes next to CSS's rules; every font of a machine next to fontTools; 2,500 spoiled ones |
+| Pictures | Twelve, to the last bit, at `-O0` and `-O2` |
+| Proofs | NIKOS: what reads font files and text of strangers reads nothing outside of them |
+
+```sh
+python3 tests/assets.py                 # fonts, and Unicode's files, into ~/.cache/npkgui
+python3 tests/suite.py --references     # HarfBuzz, fontTools, numpy and Pillow
+scripts/ci.sh                           # every gate
+```
+
+It needs Linux on x86-64, LLVM 20.1.8, a C compiler, Python 3.14, and [Nitpick](https://github.com/alternative-intelligence-cp/nitpick) and the libraries above next to this repository, at the commits in
+[`.github/ci/pins.env`](.github/ci/pins.env). The proofs need NIKOS; without it `NPKGUI_ALLOW_NO_NIKOS=1` leaves them out.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE). `assets/fonts` has Inter and JetBrains Mono, under the SIL Open Font License 1.1, which is beside them; a part of Inter is in the program itself (`src/fonts/embedded_font.npk`).

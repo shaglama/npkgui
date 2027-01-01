@@ -1,0 +1,187 @@
+mod:os_files;
+
+// Files and folders, by calls to the kernel. Nothing here fails: what can't be read is empty, and says so.
+fixed int64:SYS_READ = 0i64;
+fixed int64:SYS_WRITE = 1i64;
+fixed int64:SYS_CLOSE = 3i64;
+fixed int64:SYS_FSTAT = 5i64;
+fixed int64:SYS_PREAD = 17i64;
+fixed int64:SYS_FSYNC = 74i64;
+fixed int64:SYS_RENAME = 82i64;
+fixed int64:SYS_MKDIR = 83i64;
+fixed int64:SYS_UNLINK = 87i64;
+fixed int64:SYS_READLINK = 89i64;
+fixed int64:SYS_GETDENTS = 217i64;
+fixed int64:SYS_OPENAT = 257i64;
+fixed int64:HERE = -100i64;                     // AT_FDCWD
+fixed int64:READ_ONLY = 526336i64;              // O_CLOEXEC | O_NONBLOCK: a pipe would be waited for otherwise; for folders O_DIRECTORY instead
+fixed int64:READ_FOLDER = 589824i64;
+fixed int64:WRITE_NEW = 524481i64;              // O_CLOEXEC | O_WRONLY | O_CREAT | O_EXCL
+fixed int64:STAT_BYTES = 144i64;
+
+pub func:answer_of = int64(Result<int64>:r) never fails { if (r.is_error) { pass -1i64; } pass r.value; };
+// A text with a 0 behind it, as the kernel wants a path
+func:path_bytes = buffer(fixed uint8[]:name) never fails {
+    buffer:p = buffer_new(name.len + 1i64);
+    int64:i = 0i64;
+    while (i < name.len) decreases (name.len - i) { p[i] = name[i]; i = i + 1i64; }
+    pass p;
+};
+func:open_at = int64(fixed uint8[]:path, int64:flags, int64:mode) never fails { buffer:p = raw path_bytes(path); pass (raw answer_of(sys(SYS_OPENAT, HERE, p[0i64...p.len].ptr, flags, mode))); };
+func:call_path = bool(int64:call, fixed uint8[]:path, int64:more) never fails { buffer:p = raw path_bytes(path); pass (raw answer_of(sys(call, p[0i64...p.len].ptr, more))) >= 0i64; };
+pub func:close_it = NIL(int64:file) never fails { if (file >= 0i64) { discard(raw answer_of(sys(SYS_CLOSE, file))); } pass NIL; };
+// -1 when it can't be opened
+pub func:open_to_read = int64(fixed uint8[]:path) never fails { pass (raw open_at(path, READ_ONLY, 0i64)); };
+
+pub enum:FileKind = { Missing; Plain; Folder; Other; };
+pub struct:FileFacts = { FileKind:kind; int64:size; int64:changed_ns; int64:device; int64:number; };         // the last two are the same for the same file
+func:number_at = int64(fixed uint8[]:b, int64:at, int64:n) never fails {
+    int64:v = 0i64;
+    int64:i = n;
+    while (i > 0i64) decreases i { i = i - 1i64; v = (v << 8i64) | (b[at + i] => int64); }
+    pass v;
+};
+pub func:facts_of = FileFacts(int64:file) never fails {
+    FileFacts:f = FileFacts{ kind: FileKind.Missing, size: 0i64, changed_ns: 0i64, device: 0i64, number: 0i64 };
+    buffer:b = buffer_new(STAT_BYTES);
+    if ((raw answer_of(sys(SYS_FSTAT, file, b[0i64...STAT_BYTES].ptr))) < 0i64) { pass f; }
+    fixed uint8[]:s = b[0i64...STAT_BYTES];
+    int64:kind = (raw number_at(s, 24i64, 4i64)) & 61440i64;
+    f.kind = is (kind == 32768i64) : FileKind.Plain : (is (kind == 16384i64) : FileKind.Folder : FileKind.Other);
+    f.size = raw number_at(s, 48i64, 8i64);
+    f.changed_ns = (((raw number_at(s, 88i64, 8i64)) & 8589934591i64) * 1000000000i64) + ((raw number_at(s, 96i64, 8i64)) & 1073741823i64);
+    f.device = raw number_at(s, 0i64, 8i64);
+    f.number = raw number_at(s, 8i64, 8i64);
+    pass f;
+};
+// Fills `to` from byte `at` on, as far as the file goes. How many bytes these are.
+pub func:read_at = int64(int64:file, int64:at, uint8[]:to) never fails {
+    int64:have = 0i64;
+    while (have < to.len) decreases (to.len - have) {
+        uint8[]:left = to[have...to.len];
+        int64:n = raw answer_of(sys(SYS_PREAD, file, left.ptr, left.len, at + have));
+        if (n <= 0i64) { break; }
+        have = have + n;
+    }
+    pass have;
+};
+pub struct:WholeFile = { bool:good; buffer:bytes; };
+// A plain file of up to `most` bytes.
+pub func:read_whole = WholeFile(fixed uint8[]:path, int64:most) never fails {
+    int64:file = raw open_to_read(path);
+    FileFacts:f = raw facts_of(file);
+    if ((f.kind != FileKind.Plain) || (f.size > most) || (f.size < 0i64)) { drop close_it(file); pass WholeFile{ good: false, bytes: buffer_new(0i64) }; }
+    buffer:b = buffer_new(f.size);
+    int64:n = raw read_at(file, 0i64, b[0i64...f.size]);
+    drop close_it(file);
+    pass WholeFile{ good: (n == f.size), bytes: move(b) };
+};
+func:write_all = bool(int64:file, fixed uint8[]:from) never fails {
+    int64:done = 0i64;
+    while (done < from.len) decreases (from.len - done) {
+        fixed uint8[]:left = from[done...from.len];
+        int64:n = raw answer_of(sys(SYS_WRITE, file, left.ptr =>! uint8->, left.len));
+        if (n <= 0i64) { pass false; }
+        done = done + n;
+    }
+    pass true;
+};
+// A file that is there as a whole or not at all: it is written beside its place and then moved there. Nobody else can read it when `private`.
+pub func:write_whole = bool(fixed uint8[]:path, fixed uint8[]:bytes, bool:private) never fails {
+    List<uint8>:beside = raw list_init::<uint8>(path.len + 32i64);
+    drop add_all(@beside, path);
+    string:mark = `.new-&{raw answer_of(sys(39i64))}`;
+    drop add_all(@beside, string_bytes(mark));
+    fixed uint8[]:name = beside[0i64...beside.count];
+    // One that was left behind by a program with the same number
+    discard(raw call_path(SYS_UNLINK, name, 0i64));
+    int64:file = raw open_at(name, WRITE_NEW, is (private) : 384i64 : 420i64);
+    if (file < 0i64) { pass false; }
+    bool:good = raw write_all(file, bytes);
+    if (good) { discard(raw answer_of(sys(SYS_FSYNC, file))); }
+    drop close_it(file);
+    if (good) { buffer:from = raw path_bytes(name); buffer:to = raw path_bytes(path); good = (raw answer_of(sys(SYS_RENAME, from[0i64...from.len].ptr, to[0i64...to.len].ptr))) >= 0i64; }
+    if (!good) { discard(raw call_path(SYS_UNLINK, name, 0i64)); }
+    pass good;
+};
+// A folder and all that it is in, as far as they aren't there yet
+pub func:make_folder = NIL(fixed uint8[]:path) never fails {
+    int64:i = 1i64;
+    while (i <= path.len) decreases (path.len + 1i64 - i) {
+        bool:part = (i == path.len);
+        if (!part) { part = (path[i] == 47u8); }
+        if (part) { discard(raw call_path(SYS_MKDIR, path[0i64...i], 448i64)); }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+pub func:remove_file = bool(fixed uint8[]:path) never fails { pass (raw call_path(SYS_UNLINK, path, 0i64)); };
+pub func:add_all = NIL(List<uint8>->:l, fixed uint8[]:b) never fails { int64:i = 0i64; while (i < b.len) decreases (b.len - i) { drop list_push(l, b[i]); i = i + 1i64; } pass NIL; };
+
+// What is in a folder: names one behind the other in `text`, without . and .., in no order
+pub struct:FolderEntry = { int64:from; int64:to; FileKind:kind; };         // Other is also what the file system doesn't say, and links
+pub struct:Folder = { bool:good; FileFacts:facts; List<uint8>:text; List<FolderEntry>:entries; };
+pub func:read_folder = Folder(fixed uint8[]:path, int64:most) never fails {
+    Folder:f = Folder{ good: false, facts: raw facts_of(-1i64), text: raw list_init::<uint8>(1024i64), entries: raw list_init::<FolderEntry>(32i64) };
+    int64:file = raw open_at(path, READ_FOLDER, 0i64);
+    if (file < 0i64) { pass f; }
+    f.facts = raw facts_of(file);
+    f.good = (f.facts.kind == FileKind.Folder);
+    buffer:b = buffer_new(32768i64);
+    int64:turns = 1048576i64;
+    while (f.good && (turns > 0i64)) decreases turns {
+        turns = turns - 1i64;
+        int64:n = raw answer_of(sys(SYS_GETDENTS, file, b[0i64...32768i64].ptr, 32768i64));
+        if (n <= 0i64) { break; }
+        int64:at = 0i64;
+        while (at + 20i64 <= n) decreases (n - at) {
+            int64:size = raw number_at(b[0i64...32768i64], at + 16i64, 2i64);
+            if ((size < 20i64) || (at + size > n)) { break; }
+            int64:kind = b[at + 18i64] => int64;
+            int64:from = f.text.count;
+            int64:k = at + 19i64;
+            while ((k < at + size) && (b[k] != 0u8)) decreases (at + size - k) { drop list_push(@f.text, b[k]); k = k + 1i64; }
+            int64:long = f.text.count - from;
+            bool:dots = ((long == 1i64) && (f.text[from] == 46u8));
+            if ((long == 2i64) && !dots) { dots = ((f.text[from] == 46u8) && (f.text[from + 1i64] == 46u8)); }
+            if (dots || (long == 0i64)) { drop list_truncate(@f.text, from); }
+            else { drop list_push(@f.entries, FolderEntry{ from: from, to: f.text.count, kind: is (kind == 8i64) : FileKind.Plain : (is (kind == 4i64) : FileKind.Folder : FileKind.Other) }); }
+            at = at + size;
+            if (f.entries.count >= most) { turns = 0i64; break; }
+        }
+    }
+    drop close_it(file);
+    pass move(f);
+};
+
+// The value of a variable of this program, or ""
+pub func:own_value = string(string:name) never fails {
+    cstring[]:all = environ();
+    fixed uint8[]:n = string_bytes(name);
+    int64:i = 0i64;
+    while (i < all.len) decreases (all.len - i) {
+        string:one = string_concat(string_from_bytes(all[i].ptr, all[i].len), "");
+        fixed uint8[]:t = string_bytes(one);
+        if (t.len > n.len) {
+            if ((t[n.len] == 61u8) && (raw same_text(t[0i64...n.len], n))) { fixed uint8[]:v = t[(n.len + 1i64)...t.len]; pass string_concat(string_from_bytes(v.ptr, v.len), ""); }
+        }
+        i = i + 1i64;
+    }
+    pass "";
+};
+pub func:same_text = bool(fixed uint8[]:a, fixed uint8[]:b) never fails {
+    if (a.len != b.len) { pass false; }
+    int64:i = 0i64;
+    while (i < a.len) decreases (a.len - i) { if (a[i] != b[i]) { pass false; } i = i + 1i64; }
+    pass true;
+};
+// Where the program that runs is: the folder of its file, without a / at the end, or ""
+pub func:own_folder = string() never fails {
+    buffer:b = buffer_new(4096i64);
+    buffer:link = raw path_bytes(string_bytes("/proc/self/exe"));
+    int64:n = raw answer_of(sys(SYS_READLINK, link[0i64...link.len].ptr, b[0i64...4096i64].ptr, 4096i64));
+    while ((n > 0i64) && (b[n - 1i64] != 47u8)) decreases n { n = n - 1i64; }
+    if (n <= 1i64) { pass ""; }
+    fixed uint8[]:t = b[0i64...(n - 1i64)];
+    pass string_concat(string_from_bytes(t.ptr, t.len), "");
+};

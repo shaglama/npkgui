@@ -1,0 +1,910 @@
+mod:text_lines;
+
+// Lines: where a paragraph is cut for a width, how its pieces lie from left to right, and where carets stand. What was shaped as a whole is used in pieces as it is; only where a letter depends on what is on the other side of a cut
+// a few are shaped again.
+use "../../../npktext-bidi/src/contracts/handles.npk".{ParaId, LineId};
+use "../../../npktext-bidi/src/contracts/bidi_types.npk".{BidiRun, RunDir};
+use "../../../npktext-bidi/src/core/implicit_i1_i2.npk".{release_paragraph};
+use "../../../npktext-bidi/src/layout/reorder_l1_l4.npk".{reorder_line, line_runs};
+use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
+use "../fonts/fonts.npk".*;
+use "../fonts/font_lists.npk".{HanKind};
+use "./utf8.npk".*;
+use "./text_styles.npk".*;
+use "./paragraph.npk".*;
+use "./run_cache.npk".{TextGlyph};
+use "./segmenter.npk".{MARK_GRAPHEME, MARK_WORD, next_mark, mark_before, word_end_after, word_start_before, word_at, ByteSpan};
+
+pub fixed int64:ANY_WIDTH = 1073741824i64;      // in 1/64 of a pixel: nothing is ever cut
+func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
+
+// --- Finding stops, items and glyphs by their bytes
+pub func:stop_of = int64(Paragraph->:p, int64:at) never fails {
+    int64:low = 0i64;
+    int64:high = raw higher(p.stops.count - 1i64, 0i64);
+    while (low < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if (raw stop_lies_before(p, mid, at)) { low = mid + 1i64; } else { high = mid; } }
+    pass low;
+};
+func:stop_lies_before = bool(Paragraph->:p, int64:i, int64:at) never fails { pass (p.stops[i].at => int64) < at; };
+func:item_of = int64(Paragraph->:p, int64:at) never fails {
+    int64:low = 0i64;
+    int64:high = raw higher(p.items.count - 1i64, 0i64);
+    while (low < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if (raw item_ends_by(p, mid, at)) { low = mid + 1i64; } else { high = mid; } }
+    pass low;
+};
+func:item_ends_by = bool(Paragraph->:p, int64:i, int64:at) never fails { pass p.items[i].to <= at; };
+// How many glyphs of an item, from its first in the order of reading, belong to text before `at`
+func:glyphs_before = int64(Paragraph->:p, TextItem->:t, int64:at) never fails {
+    bool:back = ((t.level & 1i64) == 1i64);
+    int64:low = 0i64;
+    int64:high = t.glyphs;
+    while (low < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if (raw glyph_lies_before(p, t.first_glyph + (is (back) : t.glyphs - 1i64 - mid : mid), at)) { low = mid + 1i64; } else { high = mid; } }
+    pass low;
+};
+func:glyph_lies_before = bool(Paragraph->:p, int64:i, int64:at) never fails { pass (p.glyphs[i].cluster => int64) < at; };
+func:is_unsafe = bool(Paragraph->:p, int64:stop) never fails { pass ((p.stops[stop].flags => int64) & STOP_UNSAFE) != 0i64; };
+func:has_flag = bool(Paragraph->:p, int64:stop, int64:flag) never fails { pass ((p.stops[stop].flags => int64) & flag) != 0i64; };
+// The nearest stops around one where nothing has to be shaped again. Those at the ends of items are
+func:safe_after = int64(Paragraph->:p, int64:stop) never fails { int64:k = stop + 1i64; while ((k < p.stops.count - 1i64) && (raw is_unsafe(p, k))) decreases (p.stops.count - k) { k = k + 1i64; } pass k; };
+func:safe_before = int64(Paragraph->:p, int64:stop) never fails { int64:k = stop - 1i64; while ((k > 0i64) && (raw is_unsafe(p, k))) decreases k { k = k - 1i64; } pass (raw higher(k, 0i64)); };
+
+// --- Widths
+// What the style of an item adds between two stops of it
+func:gaps_between = int64(TextEngine->:e, Paragraph->:p, int64:style, uint32:script, int64:i, int64:k) never fails {
+    SpanStyle:y = e.styles.rows[style];
+    if ((y.letter_gap == 0i64) && (y.word_gap == 0i64)) { pass 0i64; }
+    int64:each = is (raw is_cursive(script)) : 0i64 : y.letter_gap << 10i64;
+    int64:sum = 0i64;
+    int64:j = i;
+    while (j < k) decreases (k - j) { sum = sum + each + (is (raw has_flag(p, j, STOP_GAP)) : y.word_gap << 10i64 : 0i64); j = j + 1i64; }
+    pass sum;
+};
+// Shapes what is between two stops of an item by itself: how wide that is
+func:shaped_width = int64(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:i, int64:k) never fails {
+    TextItem:t = p.items[raw item_of(p, (p.stops[i].at => int64))];
+    if ((i >= k) || (t.kind != ItemKind.Text)) { pass p.stops[k].x - p.stops[i].x; }
+    int64:n = raw shape_part(e, s, p.text[0i64...p.text.count], @t, (p.stops[i].at => int64), (p.stops[k].at => int64));
+    int64:units = 0i64;
+    int64:j = 0i64;
+    while (j < n) decreases (n - j) { units = units + (e.fresh[j].advance => int64); j = j + 1i64; }
+    pass (raw length_of(units, t.size, t.units)) + (raw gaps_between(e, p, t.style, t.script, i, k));
+};
+// From one stop to another as it is when a line begins and ends there, but for tabs
+func:width_between = int64(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:i, int64:k) never fails {
+    if (i >= k) { pass 0i64; }
+    int64:from = i;
+    int64:to = k;
+    int64:w = 0i64;
+    if (raw is_unsafe(p, i)) {
+        from = raw safe_after(p, i);
+        if (from >= k) { pass (raw shaped_width(e, s, p, i, k)); }
+        w = raw shaped_width(e, s, p, i, from);
+    }
+    if (raw is_unsafe(p, k)) { to = raw higher(raw safe_before(p, k), from); w = w + (raw shaped_width(e, s, p, to, k)); }
+    pass w + p.stops[to].x - p.stops[from].x;
+};
+// A tab always leads on. What is within 1/16 of a pixel of a place is there: in source code text often ends at one, but for what is rounded
+func:next_tab = int64(int64:x, int64:tab) pure never fails { if (tab <= 0i64) { pass x; } pass (((x + 4096i64) / tab) + 1i64) * tab; };
+// How wide a tab is at most: so many spaces of the first font
+func:tab_length = int64(TextEngine->:e, ShapeSession->:s, Paragraph->:p) never fails {
+    SpanStyle:y = e.styles.rows[p.spans[0i64].style];
+    int64:n = raw first_font(@e.fonts, s, raw chain_of_style(e, p.spans[0i64].style));
+    if (n < 0i64) { pass y.size << 12i64; }
+    uint8[1]:space = [32u8];
+    TextItem:t = TextItem{ kind: ItemKind.Text, from: 0i64, to: 1i64, level: 0i64, script: 1281455214u32, style: p.spans[0i64].style, font: n, units: raw higher(e.fonts.instances[n].metrics.units_per_em => int64, 1i64), size: y.size, first_glyph: 0i64, glyphs: 0i64, box: -1i64 };
+    int64:count = raw shape_part(e, s, space[0i64...1i64], @t, 0i64, 1i64);
+    if (count != 1i64) { pass y.size << 12i64; }
+    pass ((raw length_of(e.fresh[0i64].advance => int64, t.size, t.units)) + ((y.letter_gap + y.word_gap) << 10i64)) * (is (p.style.tab < 1i64) : 1i64 : (raw lower(p.style.tab, 64i64)));
+};
+func:chain_of_style = int64(TextEngine->:e, int64:style) never fails { SpanStyle:y = e.styles.rows[style]; pass (raw font_chain(@e.fonts, FontWish{ families: y.families, weight: y.weight, width: y.width, slope: y.slope, size: y.size })); };
+
+// --- Where a line ends
+func:break_line = int64(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:i, int64:room, int64:tab) never fails {
+    int64:end_stop = p.stops.count - 1i64;
+    int64:k = i;
+    if (p.style.wrap == TextWrap.None) {
+        k = i + 1i64;
+        while ((k < end_stop) && !(raw has_flag(p, k, STOP_MUST))) decreases (end_stop - k) { k = k + 1i64; }
+        pass (raw lower(k, end_stop));
+    }
+    bool:anywhere = (p.style.wrap == TextWrap.Anywhere);
+    // `x` is where it is, and `seen` where the last thing ends that isn't a space
+    int64:x = 0i64;
+    if ((i < end_stop) && (raw is_unsafe(p, i))) { int64:safe = raw safe_after(p, i); x = (raw shaped_width(e, s, p, i, safe)) - (p.stops[safe].x - p.stops[i].x); }
+    int64:start = x;
+    int64:seen = 0i64;
+    int64:last = -1i64;
+    while (k <= end_stop) decreases (end_stop + 1i64 - k) {
+        int64:flags = (p.stops[k].flags => int64);
+        if (k > i) {
+            if ((k == end_stop) || ((flags & STOP_LINE) != 0i64) || (anywhere && ((flags & STOP_SPACE) == 0i64))) {
+                int64:w = seen;
+                // Only near the edge it matters that letters may look otherwise there
+                if (((flags & STOP_UNSAFE) != 0i64) && (w < room + 8388608i64) && (w > room - 8388608i64)) { w = seen + (raw width_between(e, s, p, i, k)) - (start + p.stops[k].x - p.stops[i].x); }
+                if (w > room) { break; }
+                last = k;
+                if (((flags & STOP_MUST) != 0i64) || (k == end_stop)) { pass k; }
+            }
+        }
+        if (k == end_stop) { break; }
+        if ((flags & STOP_TAB) != 0i64) { x = raw next_tab(x, tab); }
+        else { x = x + p.stops[k + 1i64].x - p.stops[k].x; }
+        if ((flags & STOP_SPACE) == 0i64) { seen = x; }
+        if ((seen > room + 8388608i64) && (last >= 0i64)) { break; }
+        k = k + 1i64;
+    }
+    if (last > i) { pass last; }
+    // A word that is wider than a line: as much of it as there is room for, and one grapheme at least
+    k = i;
+    x = start;
+    last = i + 1i64;
+    while (k < end_stop) decreases (end_stop - k) {
+        int64:flags = (p.stops[k].flags => int64);
+        if ((k > i) && ((flags & STOP_LINE) != 0i64)) { last = k; break; }
+        x = is ((flags & STOP_TAB) != 0i64) : raw next_tab(x, tab) : x + p.stops[k + 1i64].x - p.stops[k].x;
+        k = k + 1i64;
+        int64:w = x;
+        if ((raw is_unsafe(p, k)) && (x < room + 8388608i64) && (x > room - 8388608i64)) { w = raw width_between(e, s, p, i, k); }
+        if ((w > room) && (k > i + 1i64)) { if ((raw has_flag(p, k - 1i64, STOP_SPACE)) || (x > room + 8388608i64)) { if (raw has_flag(p, k - 1i64, STOP_SPACE)) { last = k; continue; } } break; }
+        last = k;
+    }
+    pass (raw lower(last, end_stop));
+};
+
+// --- Pieces of items
+func:copy_glyphs = NIL(Paragraph->:p, TextItem->:t, int64:from, int64:to) never fails {
+    int64:a = raw glyphs_before(p, t, from);
+    int64:b = raw glyphs_before(p, t, to);
+    bool:back = ((t.level & 1i64) == 1i64);
+    int64:i = is (back) : t.glyphs - b : a;
+    int64:stop = is (back) : t.glyphs - a : b;
+    while (i < stop) decreases (stop - i) { TextGlyph:g = p.glyphs[t.first_glyph + i]; drop list_push(@p.more, g); i = i + 1i64; }
+    pass NIL;
+};
+func:shape_more = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, TextItem->:t, int64:from, int64:to) never fails {
+    int64:n = raw shape_part(e, s, p.text[0i64...p.text.count], t, from, to);
+    int64:i = 0i64;
+    while (i < n) decreases (n - i) { TextGlyph:g = e.fresh[i]; drop list_push(@p.more, g); i = i + 1i64; }
+    pass NIL;
+};
+// A part of an item as it stands on a line, without its place
+func:piece_of = TextRun(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:item, int64:from, int64:to, int64:level) never fails {
+    TextItem:t = p.items[item];
+    TextRun:r = TextRun{ kind: t.kind, from: from, to: to, level: level, style: t.style, script: t.script, font: t.font, units: t.units, size: t.size, box: t.box, own: false, first_glyph: 0i64, glyphs: 0i64, x: 0i64, width: 0i64, gaps_before: 0i64 };
+    int64:a = raw stop_of(p, from);
+    int64:b = raw stop_of(p, to);
+    if (t.kind != ItemKind.Text) { r.width = p.stops[b].x - p.stops[a].x; pass r; }
+    bool:cut_a = (from > t.from) && (raw is_unsafe(p, a));
+    bool:cut_b = (to < t.to) && (raw is_unsafe(p, b));
+    if (!cut_a && !cut_b) {
+        int64:first = raw glyphs_before(p, @t, from);
+        int64:last = raw glyphs_before(p, @t, to);
+        r.glyphs = last - first;
+        r.first_glyph = t.first_glyph + (is ((t.level & 1i64) == 1i64) : t.glyphs - last : first);
+        r.width = p.stops[b].x - p.stops[a].x;
+        // The item's own end is exact, and so is this
+        pass r;
+    }
+    r.own = true;
+    r.first_glyph = p.more.count;
+    int64:mid_a = is (cut_a) : (p.stops[raw safe_after(p, a)].at => int64) : from;
+    int64:mid_b = is (cut_b) : (p.stops[raw safe_before(p, b)].at => int64) : to;
+    if (mid_a >= mid_b) { drop shape_more(e, s, p, @t, from, to); }
+    else {
+        bool:back = ((t.level & 1i64) == 1i64);
+        if (back && cut_b) { drop shape_more(e, s, p, @t, mid_b, to); }
+        if (!back && cut_a) { drop shape_more(e, s, p, @t, from, mid_a); }
+        drop copy_glyphs(p, @t, mid_a, mid_b);
+        if (back && cut_a) { drop shape_more(e, s, p, @t, from, mid_a); }
+        if (!back && cut_b) { drop shape_more(e, s, p, @t, mid_b, to); }
+    }
+    r.glyphs = p.more.count - r.first_glyph;
+    int64:units = 0i64;
+    int64:i = 0i64;
+    while (i < r.glyphs) decreases (r.glyphs - i) { units = units + (p.more[r.first_glyph + i].advance => int64); i = i + 1i64; }
+    r.width = (raw length_of(units, t.size, t.units)) + (raw gaps_between(e, p, t.style, t.script, a, b));
+    pass r;
+};
+// The runs of some bytes in the order of reading or in that of the screen, behind those that are there. They lie in one segment.
+func:add_runs = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, TextSegment->:g, int64:from, int64:to) never fails {
+    if (from >= to) { pass NIL; }
+    if (g.plain) { drop add_pieces(e, s, p, from, to, 0i64); pass NIL; }
+    if (!(raw open_segment(e, p, g))) { drop add_pieces(e, s, p, from, to, 0i64); pass NIL; }
+    Result<LineId>:line = reorder_line(@e.bidi, e.open, from - g.from, to - g.from);
+    if (!line.is_error) {
+        int64:first = 0i64;
+        int64:turns = to - from + 1i64;
+        while (turns > 0i64) decreases turns {
+            turns = turns - 1i64;
+            BidiRun[32]:some = raw no_runs();
+            int64:n = line_runs(@e.bidi, line.value, first, some[0i64...32i64]) ?| 0i64;
+            int64:i = 0i64;
+            while ((i < n) && (i < 32i64)) decreases (n - i) { drop add_pieces(e, s, p, some[i].byte_start + g.from, some[i].byte_end + g.from, some[i].level => int64); i = i + 1i64; }
+            if (n < 32i64) { break; }
+            first = first + n;
+        }
+    }
+    pass NIL;
+};
+// The directions of a segment are found once for all lines that are made of it
+func:open_segment = bool(TextEngine->:e, Paragraph->:p, TextSegment->:g) never fails {
+    if (e.open_from == g.from) { pass true; }
+    drop close_segment(e);
+    Result<ParaId>:id = bidi_of_segment(e, p, g.from, g.to);
+    if (id.is_error) { pass false; }
+    e.open = id.value;
+    e.open_from = g.from;
+    pass true;
+};
+func:close_segment = NIL(TextEngine->:e) never fails {
+    if (e.open_from >= 0i64) { Result<NIL>:z = release_paragraph(@e.bidi, e.open); if (z.is_error) { } }
+    e.open_from = -1i64;
+    pass NIL;
+};
+func:add_pieces = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:from, int64:to, int64:level) never fails {
+    int64:first = raw item_of(p, from);
+    int64:last = raw item_of(p, to - 1i64);
+    int64:i = first;
+    bool:back = ((level & 1i64) == 1i64);
+    while (i <= last) decreases (last + 1i64 - i) {
+        int64:k = is (back) : first + last - i : i;
+        int64:a = raw higher(from, p.items[k].from);
+        int64:b = raw lower(to, p.items[k].to);
+        if (a < b) { TextRun:r = raw piece_of(e, s, p, k, a, b, level); drop list_push(@p.runs, r); }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+
+// --- A line
+#[derive(Copy)]
+struct:Stretch = { int64:above; int64:below; };         // whole pixels from the baseline
+func:to_px = int64(int64:v, int64:scale_120) pure never fails { int64:n = (v * scale_120) + 3932160i64; pass (is (n >= 0i64) : n / 7864320i64 : -((7864319i64 - n) / 7864320i64)); };
+func:from_px = int64(int64:px, int64:scale_120) pure never fails { pass (is (px >= 0i64) : ((px * 7680i64) + (scale_120 / 2i64)) / scale_120 : -((((-px) * 7680i64) + (scale_120 / 2i64)) / scale_120)); };
+func:stretch_of_font = Stretch(TextEngine->:e, Paragraph->:p, int64:font, int64:size) never fails {
+    int64:scale = raw scale_of(p);
+    int64:em = raw higher(e.fonts.instances[font].metrics.units_per_em => int64, 1i64);
+    int64:up = raw to_px(raw length_of(e.fonts.instances[font].metrics.ascender => int64, size, em), scale);
+    int64:down = raw to_px(raw length_of(-(e.fonts.instances[font].metrics.descender => int64), size, em), scale);
+    int64:more = raw to_px(raw length_of(e.fonts.instances[font].metrics.line_gap => int64, size, em), scale);
+    if ((p.style.line_height <= 0i64) && (p.style.line_factor <= 0i64)) { pass Stretch{ above: up + (more / 2i64), below: down + more - (more / 2i64) }; }
+    int64:all = is (p.style.line_height > 0i64) : raw to_px(p.style.line_height << 10i64, scale) : raw to_px((size * p.style.line_factor) >> 6i64, scale);
+    int64:left = all - up - down;
+    int64:above = up + (is (left >= 0i64) : left / 2i64 : -((1i64 - left) / 2i64));
+    pass Stretch{ above: above, below: all - above };
+};
+func:scale_of = int64(Paragraph->:p) never fails { pass (raw higher(30i64, raw lower(p.style.scale_120, 1920i64))); };
+func:style_at = int64(Paragraph->:p, int64:at) never fails {
+    int64:low = 0i64;
+    int64:high = p.spans.count - 1i64;
+    while (low < high) decreases (high - low) { int64:mid = (low + high + 1i64) / 2i64; if (raw span_begins_by(p, mid, at)) { low = mid; } else { high = mid - 1i64; } }
+    pass p.spans[low].style;
+};
+func:span_begins_by = bool(Paragraph->:p, int64:i, int64:at) never fails { pass p.spans[i].from <= at; };
+pub func:style_of_byte = int64(Paragraph->:p, int64:at) never fails { pass (raw style_at(p, at)); };
+// How much the first `n` of `count` spaces get of what all together have
+pub func:gap_share = int64(int64:all, int64:count, int64:n) pure never fails { if (count <= 0i64) { pass 0i64; } pass (n * (all / count)) + (is (n < all % count) : n : all % count); };
+func:segment_of = TextSegment(Paragraph->:p, int64:at) never fails {
+    int64:low = 0i64;
+    int64:high = p.segments.count - 1i64;
+    while (low < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if (raw segment_ends_by(p, mid, at)) { low = mid + 1i64; } else { high = mid; } }
+    TextSegment:g = p.segments[low];
+    pass g;
+};
+func:segment_ends_by = bool(Paragraph->:p, int64:i, int64:at) never fails { pass p.segments[i].to <= at; };
+
+// The sign that something is left out, at the end of the runs. It looks as the text at `at`
+func:add_ellipsis = int64(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:at, int64:level) never fails {
+    int64:style = raw style_at(p, at);
+    SpanStyle:y = e.styles.rows[style];
+    int64:chain = raw chain_of_style(e, style);
+    uint8[3]:one = [226u8, 128u8, 166u8];
+    int64:n = raw font_for(@e.fonts, s, chain, one[0i64...3i64], 1517910393u32, HanKind.Unknown);
+    uint8[3]:text = is (n >= 0i64) : one : [46u8, 46u8, 46u8];
+    if (n < 0i64) { n = raw first_font(@e.fonts, s, chain); }
+    if (n < 0i64) { pass 0i64; }
+    TextItem:t = TextItem{ kind: ItemKind.Text, from: 0i64, to: 3i64, level: level, script: 1281455214u32, style: style, font: n, units: raw higher(e.fonts.instances[n].metrics.units_per_em => int64, 1i64), size: y.size, first_glyph: 0i64, glyphs: 0i64, box: -1i64 };
+    TextRun:r = TextRun{ kind: ItemKind.Text, from: at, to: at, level: level, style: style, script: t.script, font: n, units: t.units, size: t.size, box: -1i64, own: true, first_glyph: p.more.count, glyphs: 0i64, x: 0i64, width: 0i64, gaps_before: 0i64 };
+    int64:made = raw shape_part(e, s, text[0i64...3i64], @t, 0i64, 3i64);
+    int64:m = 0i64;
+    while (m < made) decreases (made - m) { TextGlyph:g = e.fresh[m]; drop list_push(@p.more, g); m = m + 1i64; }
+    r.glyphs = p.more.count - r.first_glyph;
+    int64:units = 0i64;
+    int64:i = 0i64;
+    while (i < r.glyphs) decreases (r.glyphs - i) { p.more[r.first_glyph + i].cluster = (at) =>! int32; units = units + (p.more[r.first_glyph + i].advance => int64); i = i + 1i64; }
+    r.width = raw length_of(units, t.size, t.units);
+    drop list_push(@p.runs, r);
+    pass r.width;
+};
+func:ellipsis_width = int64(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:at, int64:level) never fails {
+    int64:runs = p.runs.count;
+    int64:more = p.more.count;
+    int64:w = raw add_ellipsis(e, s, p, at, level);
+    drop list_truncate(@p.runs, runs);
+    drop list_truncate(@p.more, more);
+    pass w;
+};
+// Puts the last `n` runs of a line before the others of it
+func:turn_runs = NIL(Paragraph->:p, int64:first, int64:n) never fails {
+    int64:i = 0i64;
+    while (i < n) decreases (n - i) { TextRun:r = p.runs[p.runs.count - 1i64]; drop list_truncate(@p.runs, p.runs.count - 1i64); drop list_insert(@p.runs, first, r); i = i + 1i64; }
+    pass NIL;
+};
+// What is hidden of a line between two stops, so that the rest and an ellipsis have room
+func:hide = ByteSpan(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:i, int64:j, int64:room, int64:sign) never fails {
+    int64:left = raw higher(room - sign, 0i64);
+    int64:from = (p.stops[i].at => int64);
+    int64:to = (p.stops[j].at => int64);
+    TextOverflow:how = p.style.overflow;
+    if (how == TextOverflow.EllipsisStart) {
+        int64:k = j;
+        while (k > i) decreases k { if ((raw width_between(e, s, p, k - 1i64, j)) > left) { break; } k = k - 1i64; }
+        while ((k < j) && (raw has_flag(p, k, STOP_SPACE))) decreases (j - k) { k = k + 1i64; }
+        pass ByteSpan{ from: from, to: (p.stops[k].at => int64) };
+    }
+    int64:half = is (how == TextOverflow.EllipsisMiddle) : left / 2i64 : left;
+    // A letter that joins may be narrower with the next one than alone, so it looks a little further than to the first that doesn't fit
+    int64:a = i;
+    int64:k = i + 1i64;
+    while ((k <= j) && (k <= a + 4i64)) decreases (j + 1i64 - k) { if ((raw width_between(e, s, p, i, k)) <= half) { a = k; } k = k + 1i64; }
+    int64:used = raw width_between(e, s, p, i, a);
+    while ((a > i) && (raw has_flag(p, a - 1i64, STOP_SPACE))) decreases a { a = a - 1i64; }
+    if (how != TextOverflow.EllipsisMiddle) { pass ByteSpan{ from: (p.stops[a].at => int64), to: to }; }
+    int64:b = j;
+    while (b > a) decreases b { if ((raw width_between(e, s, p, b - 1i64, j)) > left - used) { break; } b = b - 1i64; }
+    pass ByteSpan{ from: (p.stops[a].at => int64), to: (p.stops[b].at => int64) };
+};
+
+func:add_line = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:i, int64:j, int64:wide, int64:tab, bool:cut_here) never fails {
+    int64:scale = raw scale_of(p);
+    int64:from = (p.stops[i].at => int64);
+    int64:to = (p.stops[j].at => int64);
+    TextSegment:g = raw segment_of(p, from);
+    bool:first_line = (i == 0i64);
+    if (!first_line) { first_line = raw has_flag(p, i, STOP_MUST); }
+    int64:indent = is (first_line) : 0i64 : p.style.indent << 10i64;
+    int64:room = (wide << 10i64) - indent;
+    TextLine:l = TextLine{ from: from, to: to, shown_to: to, x: 0i64, width: 0i64, top: 0i64, height: 0i64, baseline: 0i64, top_px: 0i64, height_px: 0i64, baseline_px: 0i64, first_run: p.runs.count, runs: 0i64, hidden_from: to, hidden_to: to,
+                           rtl: (g.level & 1i64) == 1i64, hard: (j == p.stops.count - 1i64) || (raw has_flag(p, j, STOP_MUST)), gap_more: 0i64, gaps: 0i64 };
+    int64:k = j;
+    while ((k > i) && (raw has_flag(p, k - 1i64, STOP_SPACE))) decreases k { k = k - 1i64; }
+    l.shown_to = (p.stops[k].at => int64);
+    if (cut_here) {
+        // The end of the line itself is no text that could be left out
+        int64:last = j;
+        if ((last > i) && (raw has_flag(p, last - 1i64, STOP_BREAK))) { last = last - 1i64; }
+        TextOverflow:asked = p.style.overflow;
+        if ((asked == TextOverflow.EllipsisMiddle) && !(raw is_one_level(p, from, (p.stops[last].at => int64)))) { p.style.overflow = TextOverflow.EllipsisEnd; }
+        // It looks as the text in front of it, so how wide it is depends on where it will stand
+        int64:sign = raw ellipsis_width(e, s, p, from, g.level);
+        ByteSpan:h = raw hide(e, s, p, i, last, room, sign);
+        int64:turns = 4i64;
+        while (turns > 0i64) decreases turns {
+            turns = turns - 1i64;
+            int64:there = raw ellipsis_width(e, s, p, raw higher(h.from - 1i64, from), g.level);
+            if (there == sign) { break; }
+            ByteSpan:other = raw hide(e, s, p, i, last, room, there);
+            // A smaller one leaves room for more text, if it is still that small there
+            if ((there < sign) && ((raw ellipsis_width(e, s, p, raw higher(other.from - 1i64, from), g.level)) > there)) { break; }
+            sign = there;
+            h = other;
+        }
+        l.hidden_from = h.from;
+        l.hidden_to = h.to;
+        l.shown_to = (p.stops[last].at => int64);
+        drop add_runs(e, s, p, @g, from, h.from);
+        int64:before = p.runs.count - l.first_run;
+        discard(raw add_ellipsis(e, s, p, raw higher(h.from - 1i64, from), g.level));
+        p.runs[p.runs.count - 1i64].from = h.from;
+        p.runs[p.runs.count - 1i64].to = h.from;
+        if (l.rtl) { drop turn_runs(p, l.first_run, 1i64); }
+        int64:now = p.runs.count;
+        drop add_runs(e, s, p, @g, h.to, (p.stops[last].at => int64));
+        if (l.rtl) { drop turn_runs(p, l.first_run, p.runs.count - now); }
+        p.style.overflow = asked;
+        p.cut = true;
+    }
+    else { drop add_runs(e, s, p, @g, from, to); }
+    l.runs = p.runs.count - l.first_run;
+    drop set_tabs(p, @l, tab);
+    // From left to right. Spaces behind the end of the line hang over its edge, on the left when the text goes from right to left
+    int64:x = 0i64;
+    int64:hung = 0i64;
+    int64:above = 0i64;
+    int64:below = 0i64;
+    int64:style = raw style_at(p, from);
+    int64:n = raw first_font(@e.fonts, s, raw chain_of_style(e, style));
+    if (n >= 0i64) { Stretch:t = raw stretch_of_font(e, p, n, e.styles.rows[style].size); above = t.above; below = t.below; }
+    bool:fixed_height = ((p.style.line_height > 0i64) || (p.style.line_factor > 0i64));
+    int64:r = 0i64;
+    while (r < l.runs) decreases (l.runs - r) {
+        TextRun:q = p.runs[l.first_run + r];
+        q.x = x;
+        x = x + q.width;
+        if ((q.from >= l.shown_to) && (q.to > q.from)) { hung = hung + q.width; }
+        else if (q.to > l.shown_to) { hung = hung + (raw hanging_part(e, p, @l, @q)); }
+        p.runs[l.first_run + r] = q;
+        Stretch:t = Stretch{ above: above, below: below };
+        if (q.kind == ItemKind.Box) { t = Stretch{ above: raw to_px(p.boxes[q.box].ascent << 10i64, scale), below: raw to_px(p.boxes[q.box].descent << 10i64, scale) }; }
+        else if (q.kind != ItemKind.Break) {
+            // Each style asks for room, and with a height that fonts decide each font, too
+            int64:own = raw first_font(@e.fonts, s, raw chain_of_style(e, q.style));
+            if (own >= 0i64) { t = raw stretch_of_font(e, p, own, q.size); }
+            if (!fixed_height && (q.font >= 0i64) && (q.font != own)) { Stretch:u = raw stretch_of_font(e, p, q.font, q.size); t.above = raw higher(t.above, u.above); t.below = raw higher(t.below, u.below); }
+        }
+        above = raw higher(above, t.above);
+        below = raw higher(below, t.below);
+        r = r + 1i64;
+    }
+    int64:width = x - hung;
+    if (l.rtl && (hung > 0i64)) { r = 0i64; while (r < l.runs) decreases (l.runs - r) { p.runs[l.first_run + r].x = p.runs[l.first_run + r].x - hung; r = r + 1i64; } }
+    int64:free = room - width;
+    if ((p.style.align == TextAlign.Justify) && !l.hard && !cut_here && (free > 0i64) && (wide < ANY_WIDTH)) { drop justify(p, @l, i, k, free); if (l.gaps > 0i64) { width = room; free = 0i64; } }
+    int64:offset = 0i64;
+    if (free <= 0i64) { offset = is (l.rtl) : free : 0i64; }
+    else {
+        pick (p.style.align) {
+            (TextAlign.Center) { offset = free / 2i64; },
+            (TextAlign.Right) { offset = free; },
+            (TextAlign.Left) { },
+            (TextAlign.End) { offset = is (l.rtl) : 0i64 : free; },
+            (*) { offset = is (l.rtl) : free : 0i64; }
+        }
+    }
+    if (wide >= ANY_WIDTH) { offset = 0i64; }
+    if (!l.rtl) { offset = offset + indent; }
+    l.x = raw to_q6(offset);
+    l.width = (width + 1023i64) >> 10i64;
+    l.top_px = is (p.lines.count == 0i64) : 0i64 : p.lines[p.lines.count - 1i64].top_px + p.lines[p.lines.count - 1i64].height_px;
+    l.height_px = raw higher(above + below, 1i64);
+    l.baseline_px = l.top_px + above;
+    l.top = raw from_px(l.top_px, scale);
+    l.height = (raw from_px(l.top_px + l.height_px, scale)) - l.top;
+    l.baseline = raw from_px(l.baseline_px, scale);
+    drop list_push(@p.lines, l);
+    p.width = raw higher(p.width, l.width + (is (l.rtl) : indent >> 10i64 : indent >> 10i64));
+    p.height = l.top + l.height;
+    pass NIL;
+};
+func:is_one_level = bool(Paragraph->:p, int64:from, int64:to) never fails {
+    if (from >= to) { pass true; }
+    int64:i = raw item_of(p, from);
+    int64:last = raw item_of(p, to - 1i64);
+    int64:level = p.items[i].level;
+    while (i <= last) decreases (last + 1i64 - i) { if (p.items[i].level != level) { pass false; } i = i + 1i64; }
+    pass true;
+};
+// The part of a run that is behind the end of what is seen of a line, as its own glyphs have it
+func:hanging_part = int64(TextEngine->:e, Paragraph->:p, TextLine->:l, TextRun->:r) never fails {
+    if (r.from == r.to) { pass 0i64; }
+    List<int64>:o = raw run_offsets(e, p, l, r);
+    pass r.width - o[raw within_list(@o, (raw stop_of(p, l.shown_to)) - (raw stop_of(p, r.from)))];
+};
+// Tabs go to the next of their places, counted from where the line begins to be read
+func:set_tabs = NIL(Paragraph->:p, TextLine->:l, int64:tab) never fails {
+    int64:after = -1i64;
+    int64:turns = l.runs;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        // The next tab in the order of reading
+        int64:best = -1i64;
+        int64:i = 0i64;
+        while (i < l.runs) decreases (l.runs - i) { if (raw is_next_tab(p, l.first_run + i, after, best)) { best = l.first_run + i; } i = i + 1i64; }
+        if (best < 0i64) { pass NIL; }
+        after = p.runs[best].from;
+        int64:x = 0i64;
+        i = 0i64;
+        while (i < l.runs) decreases (l.runs - i) { if (raw comes_earlier(p, l.first_run + i, after)) { x = x + p.runs[l.first_run + i].width; } i = i + 1i64; }
+        p.runs[best].width = (raw next_tab(x, tab)) - x;
+    }
+    pass NIL;
+};
+func:is_next_tab = bool(Paragraph->:p, int64:r, int64:after, int64:best) never fails { if ((p.runs[r].kind != ItemKind.Tab) || (p.runs[r].from <= after)) { pass false; } if (best < 0i64) { pass true; } pass p.runs[r].from < p.runs[best].from; };
+func:comes_earlier = bool(Paragraph->:p, int64:r, int64:at) never fails { pass p.runs[r].from < at; };
+// Gives `free` to the spaces between two stops
+func:justify = NIL(Paragraph->:p, TextLine->:l, int64:i, int64:k, int64:free) never fails {
+    int64:n = 0i64;
+    int64:j = i;
+    while (j < k) decreases (k - j) { if (raw has_flag(p, j, STOP_GAP)) { n = n + 1i64; } j = j + 1i64; }
+    if (n == 0i64) { pass NIL; }
+    l.gaps = n;
+    l.gap_more = free;
+    int64:r = 0i64;
+    while (r < l.runs) decreases (l.runs - r) {
+        TextRun:q = p.runs[l.first_run + r];
+        int64:before = 0i64;
+        int64:inside = 0i64;
+        j = i;
+        int64:from = raw stop_of(p, q.from);
+        int64:to = raw lower(raw stop_of(p, q.to), k);
+        while (j < to) decreases (to - j) { if (raw has_flag(p, j, STOP_GAP)) { if (j < from) { before = before + 1i64; } else { inside = inside + 1i64; } } j = j + 1i64; }
+        q.gaps_before = before;
+        q.width = q.width + (raw gap_share(free, n, before + inside)) - (raw gap_share(free, n, before));
+        p.runs[l.first_run + r] = q;
+        r = r + 1i64;
+    }
+    int64:x = is (l.runs > 0i64) : p.runs[l.first_run].x : 0i64;
+    r = 0i64;
+    while (r < l.runs) decreases (l.runs - r) { p.runs[l.first_run + r].x = x; x = x + p.runs[l.first_run + r].width; r = r + 1i64; }
+    pass NIL;
+};
+
+// Makes the lines of a paragraph for a width in 1/64 of a logical pixel, or ANY_WIDTH, unless it has them.
+pub func:lay_out = NIL(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:wide) never fails {
+    discard(raw shape_paragraph(e, s, p));
+    int64:w = raw higher(0i64, raw lower(wide, ANY_WIDTH));
+    if (p.wanted == w) { pass NIL; }
+    p.wanted = w;
+    drop list_clear(@p.lines);
+    drop list_clear(@p.runs);
+    drop list_clear(@p.more);
+    p.width = 0i64;
+    p.height = 0i64;
+    p.cut = false;
+    int64:tab = raw tab_length(e, s, p);
+    int64:last = p.stops.count - 1i64;
+    if (p.segments.count == 0i64) { drop list_push(@p.segments, TextSegment{ from: 0i64, to: 0i64, level: is (p.style.direction == TextDirection.RightToLeft) : 1i64 : 0i64, plain: p.style.direction != TextDirection.RightToLeft }); }
+    int64:most = is (p.style.most_lines <= 0i64) : 4611686018427387904i64 : p.style.most_lines;
+    int64:i = 0i64;
+    bool:more = true;
+    while (more) decreases (is (more) : last + 2i64 - i : 0i64) {
+        bool:first_line = (i == 0i64);
+        if (!first_line) { first_line = raw has_flag(p, i, STOP_MUST); }
+        int64:room = (w << 10i64) - (is (first_line) : 0i64 : p.style.indent << 10i64);
+        int64:j = is (i >= last) : last : raw break_line(e, s, p, i, room, tab);
+        bool:over = (j >= last) && !((j > i) && (raw has_flag(p, last, STOP_MUST)));
+        bool:cut_here = false;
+        if ((p.lines.count + 1i64 >= most) && !over) {
+            // There is more, and no room for it
+            if (p.style.overflow != TextOverflow.Shown) { cut_here = true; while ((j < last) && !(raw has_flag(p, j, STOP_MUST))) decreases (last - j) { j = j + 1i64; } }
+            p.cut = true;
+            over = true;
+        }
+        else if ((p.style.overflow != TextOverflow.Shown) && (p.style.wrap == TextWrap.None) && (j > i)) {
+            int64:k = j;
+            while ((k > i) && (raw has_flag(p, k - 1i64, STOP_SPACE))) decreases k { k = k - 1i64; }
+            cut_here = (raw width_between(e, s, p, i, k)) > room;
+        }
+        drop add_line(e, s, p, i, j, w, tab, cut_here);
+        if (over) { break; }
+        if (j >= last) { i = last; } else { i = raw higher(j, i + 1i64); }
+        if (p.lines.count > p.stops.count + 1i64) { break; }
+        more = true;
+    }
+    drop close_segment(e);
+    pass NIL;
+};
+// How wide a word is that stands on a line alone, if its letters look otherwise then and it could be wider than `least`
+func:lonely_width = int64(TextEngine->:e, ShapeSession->:s, Paragraph->:p, int64:i, int64:k, int64:least) never fails {
+    if ((i >= k) || (!(raw is_unsafe(p, i)) && !(raw is_unsafe(p, k)))) { pass 0i64; }
+    int64:w = p.stops[k].x - p.stops[i].x;
+    if (w + (w / 4i64) + 524288i64 < least) { pass 0i64; }
+    int64:j = k;
+    while ((j > i) && (raw has_flag(p, j - 1i64, STOP_SPACE))) decreases j { j = j - 1i64; }
+    pass (raw width_between(e, s, p, i, k)) - (p.stops[k].x - p.stops[j].x);
+};
+// How narrow a paragraph can be without a word being cut, and how wide it is when nothing makes it break, in 1/64 of a logical pixel.
+#[derive(Copy)]
+pub struct:NaturalWidths = { int64:least; int64:most; };
+pub func:natural_widths = NaturalWidths(TextEngine->:e, ShapeSession->:s, Paragraph->:p) never fails {
+    discard(raw shape_paragraph(e, s, p));
+    int64:tab = raw tab_length(e, s, p);
+    int64:last = p.stops.count - 1i64;
+    int64:x = 0i64;
+    int64:seen = 0i64;
+    int64:word = 0i64;
+    int64:begun = 0i64;
+    int64:least = 0i64;
+    int64:most = 0i64;
+    int64:k = 0i64;
+    while (k < last) decreases (last - k) {
+        int64:flags = (p.stops[k].flags => int64);
+        if ((k > 0i64) && ((flags & STOP_MUST) != 0i64)) { most = raw higher(most, seen); x = 0i64; seen = 0i64; }
+        // What can't be cut, as it is when a line begins with it
+        if (((flags & STOP_LINE) != 0i64) || (p.style.wrap == TextWrap.Anywhere)) { least = raw higher(least, raw lonely_width(e, s, p, begun, k, least)); word = 0i64; begun = k; }
+        word = is ((flags & STOP_TAB) != 0i64) : raw next_tab(word, tab) : word + p.stops[k + 1i64].x - p.stops[k].x;
+        x = is ((flags & STOP_TAB) != 0i64) : raw next_tab(x, tab) : x + p.stops[k + 1i64].x - p.stops[k].x;
+        if ((flags & STOP_SPACE) == 0i64) { seen = x; least = raw higher(least, word); }
+        k = k + 1i64;
+    }
+    most = raw higher(most, seen);
+    least = raw higher(least, raw lonely_width(e, s, p, begun, last, least));
+    pass NaturalWidths{ least: ((is (p.style.wrap == TextWrap.None) : most : least) + 1023i64) >> 10i64, most: (most + 1023i64) >> 10i64 };
+};
+
+// --- Glyphs of a run, from left to right, from the left end of the run and the baseline, with 16 fractional bits
+#[derive(Copy)]
+pub struct:PlacedGlyph = { uint32:glyph; int64:cluster; int64:x; int64:y; };
+pub func:run_glyphs = NIL(TextEngine->:e, Paragraph->:p, TextLine->:l, TextRun->:r, List<PlacedGlyph>->:out) never fails {
+    if (r.kind != ItemKind.Text) { pass NIL; }
+    SpanStyle:y = e.styles.rows[r.style];
+    bool:spread = ((y.letter_gap != 0i64) && !(raw is_cursive(r.script)));
+    bool:wider = (r.from < r.to) && (spread || (y.word_gap != 0i64) || (l.gaps > 0i64));
+    bool:back = ((r.level & 1i64) == 1i64);
+    int64:units = 0i64;
+    int64:gaps = 0i64;
+    int64:g = 0i64;
+    // The offsets of its graphemes say what is added to each cluster
+    List<int64>:o = is (wider) : raw run_offsets(e, p, l, r) : raw list_init::<int64>(1i64);
+    int64:a = is (wider) : raw stop_of(p, r.from) : 0i64;
+    while (g < r.glyphs) decreases (r.glyphs - g) {
+        TextGlyph:q = raw glyph_of(p, r, g);
+        int64:own = 0i64;
+        int64:k = g + 1i64;
+        if (wider) {
+            // All glyphs of a grapheme, which may have more than one cluster
+            int64:here = raw grapheme_with(p, (q.cluster => int64));
+            int64:advance = (q.advance => int64);
+            while ((k < r.glyphs) && (raw is_of_grapheme(p, r, k, here))) decreases (r.glyphs - k) { advance = advance + ((raw glyph_of(p, r, k)).advance => int64); k = k + 1i64; }
+            // From its beginning to that of the next one, less what its glyphs are wide
+            int64:next = is (back) : (is (g > 0i64) : raw grapheme_with(p, ((raw glyph_of(p, r, g - 1i64)).cluster => int64)) : raw stop_of(p, r.to)) : (is (k < r.glyphs) : raw grapheme_with(p, ((raw glyph_of(p, r, k)).cluster => int64)) : raw stop_of(p, r.to));
+            own = o[raw within_list(@o, next - a)] - o[raw within_list(@o, here - a)] - (raw length_of(advance, r.size, r.units));
+            if ((own < 2i64) && (own > -2i64)) { own = 0i64; }
+        }
+        if (back) { gaps = gaps + own; }
+        while (g < k) decreases (k - g) {
+            q = raw glyph_of(p, r, g);
+            drop list_push(out, PlacedGlyph{ glyph: q.glyph, cluster: (q.cluster => int64), x: gaps + (raw length_of(units + (q.dx => int64), r.size, r.units)), y: -(raw length_of((q.dy => int64), r.size, r.units)) });
+            units = units + (q.advance => int64);
+            g = g + 1i64;
+        }
+        if (!back) { gaps = gaps + own; }
+    }
+    pass NIL;
+};
+func:within_list = int64(List<int64>->:o, int64:i) never fails { pass (raw higher(0i64, raw lower(i, (<-o).count - 1i64))); };
+func:glyph_of = TextGlyph(Paragraph->:p, TextRun->:r, int64:i) never fails { if (r.own) { TextGlyph:g = p.more[r.first_glyph + i]; pass g; } TextGlyph:g = p.glyphs[r.first_glyph + i]; pass g; };
+// The stop where the grapheme with a byte begins
+func:grapheme_with = int64(Paragraph->:p, int64:at) never fails { int64:k = raw stop_of(p, at); pass (is ((p.stops[k].at => int64) > at) : raw higher(k - 1i64, 0i64) : k); };
+func:is_of_grapheme = bool(Paragraph->:p, TextRun->:r, int64:i, int64:grapheme) never fails { pass (raw grapheme_with(p, ((raw glyph_of(p, r, i)).cluster => int64))) == grapheme; };
+
+// --- Carets
+// Where the graphemes of a run begin, from the side where it begins to be read, with 16 fractional bits: one for each stop of it and the end
+pub func:run_offsets = List<int64>(TextEngine->:e, Paragraph->:p, TextLine->:l, TextRun->:r) never fails {
+    int64:a = raw stop_of(p, r.from);
+    int64:b = raw stop_of(p, r.to);
+    List<int64>:o = raw list_init::<int64>(b - a + 1i64);
+    int64:j = a;
+    while (j < b) decreases (b - j) { drop list_push(@o, 0i64); j = j + 1i64; }
+    drop list_push(@o, r.width);
+    if (r.from == r.to) { pass o; }
+    if (r.kind == ItemKind.Tab) { pass o; }
+    if (!r.own) { j = a; while (j < b) decreases (b - j) { o[j - a] = p.stops[j].x - p.stops[a].x; j = j + 1i64; } }
+    else {
+        // The same as in stops_of_item, for glyphs of its own
+        bool:back = ((r.level & 1i64) == 1i64);
+        int64:sum = 0i64;
+        int64:g = 0i64;
+        int64:k = a;
+        while (g < r.glyphs) decreases (r.glyphs - g) {
+            int64:cluster = (p.more[r.first_glyph + (is (back) : r.glyphs - 1i64 - g : g)].cluster => int64);
+            int64:advance = 0i64;
+            while ((g < r.glyphs) && (raw own_cluster(p, r.first_glyph + (is (back) : r.glyphs - 1i64 - g : g), cluster))) decreases (r.glyphs - g) { advance = advance + (p.more[r.first_glyph + (is (back) : r.glyphs - 1i64 - g : g)].advance => int64); g = g + 1i64; }
+            int64:to = is (g < r.glyphs) : (p.more[r.first_glyph + (is (back) : r.glyphs - 1i64 - g : g)].cluster => int64) : r.to;
+            int64:from = k;
+            while ((k < b) && (raw stop_lies_before(p, k, to))) decreases (b - k) { k = k + 1i64; }
+            int64:m = from;
+            while (m < k) decreases (k - m) { o[m - a] = raw length_of(sum + ((advance * (m - from)) / (k - from)), r.size, r.units); m = m + 1i64; }
+            sum = sum + advance;
+        }
+        int64:gaps = 0i64;
+        j = a;
+        while (j < b) decreases (b - j) { o[j - a] = o[j - a] + gaps; gaps = gaps + (raw gaps_between(e, p, r.style, r.script, j, j + 1i64)); j = j + 1i64; }
+    }
+    if (l.gaps > 0i64) {
+        int64:seen = r.gaps_before;
+        j = a;
+        while (j < b) decreases (b - j) {
+            o[j - a] = o[j - a] + (raw gap_share(l.gap_more, l.gaps, seen)) - (raw gap_share(l.gap_more, l.gaps, r.gaps_before));
+            if ((raw has_flag(p, j, STOP_GAP)) && ((p.stops[j].at => int64) < l.shown_to)) { seen = seen + 1i64; }
+            j = j + 1i64;
+        }
+    }
+    pass o;
+};
+func:own_cluster = bool(Paragraph->:p, int64:i, int64:cluster) never fails { pass (p.more[i].cluster => int64) == cluster; };
+
+// Where text goes in: between two graphemes, and with the one before it (`upstream`) or the one behind it. That makes a difference at the end of a line and where directions change
+#[derive(Copy)]
+pub struct:TextPlace = { int64:at; bool:upstream; };
+pub func:line_count = int64(Paragraph->:p) never fails { pass p.lines.count; };
+// The line that a caret stands on
+pub func:line_of_place = int64(Paragraph->:p, TextPlace:q) never fails {
+    int64:low = 0i64;
+    int64:high = raw higher(p.lines.count - 1i64, 0i64);
+    while (low < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if (raw line_ends_by(p, mid, q)) { low = mid + 1i64; } else { high = mid; } }
+    pass low;
+};
+func:line_ends_by = bool(Paragraph->:p, int64:i, TextPlace:q) never fails { if (q.at > p.lines[i].to) { pass true; } pass (q.at == p.lines[i].to) && (!q.upstream || p.lines[i].hard); };
+// A caret: in 1/64 of a logical pixel from the corner of the paragraph. When `split` the next letter may also come out at `other_x`, if it goes in the other direction.
+#[derive(Copy)]
+pub struct:Caret = { int64:line; int64:x; int64:top; int64:height; bool:rtl; bool:split; int64:other_x; };
+struct:CaretEdgeAt = { bool:found; int64:x; bool:rtl; };
+func:edge_of = CaretEdgeAt(TextEngine->:e, Paragraph->:p, int64:line, int64:at, bool:upstream) never fails {
+    TextLine:l = p.lines[line];
+    int64:i = 0i64;
+    while (i < l.runs) decreases (l.runs - i) {
+        TextRun:r = p.runs[l.first_run + i];
+        if (is (upstream) : ((at > r.from) && (at <= r.to)) : ((at >= r.from) && (at < r.to))) {
+            List<int64>:o = raw run_offsets(e, p, @l, @r);
+            int64:k = (raw stop_of(p, at)) - (raw stop_of(p, r.from));
+            int64:x = o[raw lower(k, o.count - 1i64)];
+            bool:back = ((r.level & 1i64) == 1i64);
+            pass CaretEdgeAt{ found: true, x: (l.x << 10i64) + r.x + (is (back) : r.width - x : x), rtl: back };
+        }
+        i = i + 1i64;
+    }
+    pass CaretEdgeAt{ found: false, x: 0i64, rtl: l.rtl };
+};
+pub func:caret_at = Caret(TextEngine->:e, Paragraph->:p, TextPlace:q) never fails {
+    int64:line = raw line_of_place(p, q);
+    TextLine:l = p.lines[line];
+    CaretEdgeAt:a = raw edge_of(e, p, line, q.at, q.upstream);
+    CaretEdgeAt:b = raw edge_of(e, p, line, q.at, !q.upstream);
+    // In front of an ellipsis, on an empty line, or at its end: what there is on the one side counts
+    if (!a.found) { a = b; }
+    if (!a.found) { a.x = (l.x << 10i64) + (is (l.rtl != (q.at > l.from)) : (raw line_extent(p, @l)) : 0i64); a.rtl = l.rtl; }
+    bool:split = b.found && (b.rtl != a.rtl) && ((b.x - a.x > 1024i64) || (a.x - b.x > 1024i64));
+    pass Caret{ line: line, x: raw to_q6(a.x), top: l.top, height: l.height, rtl: a.rtl, split: split, other_x: raw to_q6(b.x) };
+};
+func:line_extent = int64(Paragraph->:p, TextLine->:l) never fails { if (l.runs == 0i64) { pass 0i64; } TextRun:r = p.runs[l.first_run + l.runs - 1i64]; pass r.x + r.width; };
+
+// Which place a point is next to, in 1/64 of a logical pixel
+pub func:line_at = int64(Paragraph->:p, int64:y) never fails {
+    int64:low = 0i64;
+    int64:high = raw higher(p.lines.count - 1i64, 0i64);
+    while (low < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if (raw line_is_above(p, mid, y)) { low = mid + 1i64; } else { high = mid; } }
+    pass low;
+};
+func:line_is_above = bool(Paragraph->:p, int64:i, int64:y) never fails { pass p.lines[i].top + p.lines[i].height <= y; };
+pub func:place_at_x = TextPlace(TextEngine->:e, Paragraph->:p, int64:line, int64:x) never fails {
+    TextLine:l = p.lines[line];
+    int64:want = (x - l.x) << 10i64;
+    int64:best = -1i64;
+    int64:i = 0i64;
+    // The run under it, or the nearest one
+    while (i < l.runs) decreases (l.runs - i) { if (raw may_be_hit(p, l.first_run + i)) { if ((best < 0i64) || (raw starts_by(p, l.first_run + i, want))) { best = l.first_run + i; } } i = i + 1i64; }
+    if (best < 0i64) { pass TextPlace{ at: l.from, upstream: false }; }
+    TextRun:r = p.runs[best];
+    if (r.from == r.to) { pass TextPlace{ at: r.from, upstream: r.from > l.from }; }
+    bool:back = ((r.level & 1i64) == 1i64);
+    int64:inside = is (back) : r.x + r.width - want : want - r.x;
+    List<int64>:o = raw run_offsets(e, p, @l, @r);
+    int64:first = raw stop_of(p, r.from);
+    i = 0i64;
+    while (i + 1i64 < o.count) decreases (o.count - i) {
+        if (inside < o[i + 1i64]) {
+            if (2i64 * inside < o[i] + o[i + 1i64]) { pass TextPlace{ at: (p.stops[first + i].at => int64), upstream: false }; }
+            break;
+        }
+        i = i + 1i64;
+    }
+    int64:at = (p.stops[raw lower(first + i + 1i64, p.stops.count - 1i64)].at => int64);
+    pass TextPlace{ at: raw lower(at, r.to), upstream: true };
+};
+// The end of a line itself is nothing that one could be behind
+func:may_be_hit = bool(Paragraph->:p, int64:r) never fails { pass p.runs[r].kind != ItemKind.Break; };
+func:starts_by = bool(Paragraph->:p, int64:r, int64:x) never fails { pass p.runs[r].x <= x; };
+pub func:place_at = TextPlace(TextEngine->:e, Paragraph->:p, int64:x, int64:y) never fails { pass (raw place_at_x(e, p, raw line_at(p, y), x)); };
+
+// What is behind text that is chosen: boxes from left to right, line by line, in 1/64 of a logical pixel. A line whose end is chosen, too, gets a little more.
+#[derive(Copy)]
+pub struct:TextBox = { int64:line; int64:x0; int64:x1; int64:top; int64:height; };
+pub func:boxes_of = NIL(TextEngine->:e, Paragraph->:p, int64:from, int64:to, List<TextBox>->:out) never fails {
+    if (from >= to) { pass NIL; }
+    int64:line = raw line_of_place(p, TextPlace{ at: from, upstream: false });
+    while (line < p.lines.count) decreases (p.lines.count - line) {
+        TextLine:l = p.lines[line];
+        if (l.from >= to) { pass NIL; }
+        int64:first = (<-out).count;
+        int64:i = 0i64;
+        while (i < l.runs) decreases (l.runs - i) {
+            TextRun:r = p.runs[l.first_run + i];
+            int64:a = raw higher(r.from, from);
+            int64:b = raw lower(r.to, to);
+            if ((a < b) && (r.kind != ItemKind.Break)) {
+                List<int64>:o = raw run_offsets(e, p, @l, @r);
+                int64:base = raw stop_of(p, r.from);
+                int64:u = o[raw lower((raw stop_of(p, a)) - base, o.count - 1i64)];
+                int64:v = o[raw lower((raw stop_of(p, b)) - base, o.count - 1i64)];
+                bool:back = ((r.level & 1i64) == 1i64);
+                int64:x0 = raw to_q6((l.x << 10i64) + r.x + (is (back) : r.width - v : u));
+                int64:x1 = raw to_q6((l.x << 10i64) + r.x + (is (back) : r.width - u : v));
+                int64:n = (<-out).count;
+                // Next to the one before it
+                bool:near = false;
+                if (n > first) { near = ((<-out)[n - 1i64].x1 >= x0 - 1i64); }
+                if (near) { (<-out)[n - 1i64].x1 = x1; }
+                else { drop list_push(out, TextBox{ line: line, x0: x0, x1: x1, top: l.top, height: l.height }); }
+            }
+            i = i + 1i64;
+        }
+        if (l.hard && (to >= l.to) && (l.to > l.shown_to) && (line + 1i64 < p.lines.count)) {
+            int64:more = l.height / 4i64;
+            int64:x = l.x + (is (l.rtl) : -more : l.width);
+            int64:n = (<-out).count;
+            bool:near = false;
+            if (n > first) { near = is (l.rtl) : (<-out)[first].x0 <= x + more + 1i64 : (<-out)[n - 1i64].x1 >= x - 1i64; }
+            if (near) { if (l.rtl) { (<-out)[first].x0 = x; } else { (<-out)[n - 1i64].x1 = (<-out)[n - 1i64].x1 + more; } }
+            else { drop list_push(out, TextBox{ line: line, x0: x, x1: x + more, top: l.top, height: l.height }); }
+        }
+        line = line + 1i64;
+    }
+    pass NIL;
+};
+
+// --- Moving
+#[derive(Copy)]
+pub enum:TextMove = { Left; Right; Next; Before; WordLeft; WordRight; WordNext; WordBefore; LineStart; LineEnd; Up; Down; Start; End; };
+#[derive(Copy)]
+pub struct:Moved = { TextPlace:place; bool:left; };                 // `left`: there is nothing more in this direction, and who has other paragraphs goes on there
+// The x that a caret keeps while it goes up and down belongs to the caller.
+pub func:move_place = Moved(TextEngine->:e, Paragraph->:p, TextPlace:q, TextMove:m, int64:keep_x) never fails {
+    int64:n = p.text.count;
+    fixed uint8[]:marks = p.marks[0i64...p.marks.count];
+    bool:rtl = (raw segment_of(p, raw lower(q.at, raw higher(n - 1i64, 0i64)))).level % 2i64 == 1i64;
+    pick (m) {
+        (TextMove.Start) { pass Moved{ place: TextPlace{ at: 0i64, upstream: false }, left: false }; },
+        (TextMove.End) { pass Moved{ place: TextPlace{ at: n, upstream: n > 0i64 }, left: false }; },
+        (TextMove.Next) { if (q.at >= n) { pass Moved{ place: q, left: true }; } pass Moved{ place: TextPlace{ at: raw next_mark(marks, q.at, MARK_GRAPHEME), upstream: false }, left: false }; },
+        (TextMove.Before) { if (q.at <= 0i64) { pass Moved{ place: q, left: true }; } pass Moved{ place: TextPlace{ at: raw mark_before(marks, q.at, MARK_GRAPHEME), upstream: false }, left: false }; },
+        (TextMove.LineStart) { TextLine:l = p.lines[raw line_of_place(p, q)]; pass Moved{ place: TextPlace{ at: l.from, upstream: false }, left: false }; },
+        (TextMove.LineEnd) {
+            TextLine:l = p.lines[raw line_of_place(p, q)];
+            // In front of what ends the line, and on a line that was cut in front of its last space
+            int64:at = l.to;
+            if ((l.to > l.from) && (raw has_flag(p, (raw stop_of(p, l.to)) - 1i64, STOP_BREAK))) { at = (p.stops[(raw stop_of(p, l.to)) - 1i64].at => int64); }
+            else if (!l.hard && (l.shown_to < l.to)) { at = (p.stops[(raw stop_of(p, l.to)) - 1i64].at => int64); pass Moved{ place: TextPlace{ at: at, upstream: false }, left: false }; }
+            pass Moved{ place: TextPlace{ at: at, upstream: at > l.from }, left: false };
+        },
+        (TextMove.WordNext) { if (q.at >= n) { pass Moved{ place: q, left: true }; } pass Moved{ place: TextPlace{ at: raw word_end_after(marks, q.at), upstream: true }, left: false }; },
+        (TextMove.WordBefore) { if (q.at <= 0i64) { pass Moved{ place: q, left: true }; } pass Moved{ place: TextPlace{ at: raw word_start_before(marks, q.at), upstream: false }, left: false }; },
+        (TextMove.WordLeft) { pass (raw move_place(e, p, q, is (rtl) : TextMove.WordNext : TextMove.WordBefore, keep_x)); },
+        (TextMove.WordRight) { pass (raw move_place(e, p, q, is (rtl) : TextMove.WordBefore : TextMove.WordNext, keep_x)); },
+        (TextMove.Up) { int64:line = raw line_of_place(p, q); if (line == 0i64) { pass Moved{ place: q, left: true }; } pass Moved{ place: raw place_at_x(e, p, line - 1i64, keep_x), left: false }; },
+        (TextMove.Down) { int64:line = raw line_of_place(p, q); if (line + 1i64 >= p.lines.count) { pass Moved{ place: q, left: true }; } pass Moved{ place: raw place_at_x(e, p, line + 1i64, keep_x), left: false }; },
+        (*) { pass (raw move_by_sight(e, p, q, m == TextMove.Right, rtl)); }
+    }
+};
+// To the next grapheme on the screen. Each one has a left and a right side; going right one comes to the right side of the one that was passed
+struct:SightStep = { int64:from; int64:to; bool:rtl; };
+func:move_by_sight = Moved(TextEngine->:e, Paragraph->:p, TextPlace:q, bool:right, bool:rtl) never fails {
+    int64:line = raw line_of_place(p, q);
+    TextLine:l = p.lines[line];
+    List<SightStep>:all = raw list_init::<SightStep>(64i64);
+    int64:i = 0i64;
+    while (i < l.runs) decreases (l.runs - i) {
+        TextRun:r = p.runs[l.first_run + i];
+        bool:back = ((r.level & 1i64) == 1i64);
+        int64:a = raw stop_of(p, r.from);
+        int64:b = raw stop_of(p, r.to);
+        int64:k = a;
+        while ((k < b) && (r.kind != ItemKind.Break)) decreases (b - k) { int64:j = is (back) : a + b - 1i64 - k : k; drop list_push(@all, SightStep{ from: (p.stops[j].at => int64), to: (p.stops[j + 1i64].at => int64), rtl: back }); k = k + 1i64; }
+        i = i + 1i64;
+    }
+    // Between which two it stands: `slot` of them are left of it
+    int64:slot = -1i64;
+    i = 0i64;
+    while (i < all.count) decreases (all.count - i) {
+        bool:back = all[i].rtl;
+        if (!q.upstream && (all[i].from == q.at)) { slot = is (back) : i + 1i64 : i; }
+        if (q.upstream && (all[i].to == q.at)) { slot = is (back) : i : i + 1i64; }
+        i = i + 1i64;
+    }
+    if (slot < 0i64) {
+        // At an end where there is nothing on its own side
+        i = 0i64;
+        while (i < all.count) decreases (all.count - i) { bool:back = all[i].rtl; if (all[i].to == q.at) { slot = is (back) : i : i + 1i64; } if (all[i].from == q.at) { slot = is (back) : i + 1i64 : i; } i = i + 1i64; }
+        if (slot < 0i64) { slot = is (l.rtl) : 0i64 : all.count; }
+    }
+    if (right && (slot < all.count)) { pass Moved{ place: TextPlace{ at: is (all[slot].rtl) : all[slot].from : all[slot].to, upstream: !all[slot].rtl }, left: false }; }
+    if (!right && (slot > 0i64)) { pass Moved{ place: TextPlace{ at: is (all[slot - 1i64].rtl) : all[slot - 1i64].to : all[slot - 1i64].from, upstream: all[slot - 1i64].rtl }, left: false }; }
+    // Over the edge: on to the line that is read next, or to the one before
+    if (right != rtl) {
+        if (line + 1i64 >= p.lines.count) { pass Moved{ place: q, left: true }; }
+        pass Moved{ place: TextPlace{ at: p.lines[line + 1i64].from, upstream: false }, left: false };
+    }
+    if (line == 0i64) { pass Moved{ place: q, left: true }; }
+    pass (raw move_place(e, p, TextPlace{ at: p.lines[line - 1i64].from, upstream: false }, TextMove.LineEnd, 0i64));
+};

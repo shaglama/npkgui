@@ -1,0 +1,99 @@
+mod:text_styles;
+
+// How text looks: every style that a program uses has a number, and paragraphs know only these.
+use "../../../npktext-shape/src/api/npktext_shape_api.npk".{Feature, WHOLE_RUN, language_tags};
+use "../system/os_files.npk".{add_all, same_text};
+use "../fonts/font_lists.npk".{HanKind, han_kind};
+
+#[derive(Copy)]
+pub enum:TextLineKind = { None; Solid; Double; Dotted; Dashed; Wavy; };
+// Lengths are in logical pixels with 6 fractional bits, and colours 0xAARRGGBB
+#[derive(Copy)]
+pub struct:SpanStyle = {
+    int64:families;                             // of font_families
+    int64:size; int64:weight; int64:width; int64:slope;         // as FontWish has them
+    int64:language;                             // of text_language; 0 when nobody knows
+    int64:features;                             // of text_features; 0 for what fonts do by themselves
+    int64:letter_gap; int64:word_gap;           // more space behind each character, and behind each space
+    // From here on nothing changes where a glyph is
+    uint32:color; uint32:backdrop;              // behind the text, 0 for nothing
+    TextLineKind:underline; uint32:underline_color;     // 0 is the text's
+    bool:strike;
+    int64:tag;                                  // whatever the program wants to know again: a link, for instance
+};
+pub struct:FeatureSet = { List<uint8>:name; List<Feature>:features; };
+pub struct:TextLanguage = { List<uint8>:name; uint32[3]:tags; HanKind:han; };
+pub struct:TextStyles = { List<SpanStyle>:rows; List<FeatureSet>:features; List<TextLanguage>:languages; };
+pub func:text_styles = TextStyles() never fails {
+    TextStyles:t = TextStyles{ rows: raw list_init::<SpanStyle>(16i64), features: raw list_init::<FeatureSet>(4i64), languages: raw list_init::<TextLanguage>(4i64) };
+    discard(raw features_in(@t, ""));
+    discard(raw language_in(@t, ""));
+    pass move(t);
+};
+pub func:plain_style = SpanStyle(int64:families, int64:size, uint32:color) never fails {
+    pass SpanStyle{ families: families, size: size, weight: 400i64, width: 1000i64, slope: 0i64, language: 0i64, features: 0i64, letter_gap: 0i64, word_gap: 0i64, color: color, backdrop: 0u32, underline: TextLineKind.None, underline_color: 0u32, strike: false, tag: 0i64 };
+};
+// Whether two styles give the same glyphs at the same places
+pub func:same_shape = bool(SpanStyle->:a, SpanStyle->:b) never fails {
+    pass (a.families == b.families) && (a.size == b.size) && (a.weight == b.weight) && (a.width == b.width) && (a.slope == b.slope) && (a.language == b.language) && (a.features == b.features) && (a.letter_gap == b.letter_gap) && (a.word_gap == b.word_gap);
+};
+func:same_style = bool(SpanStyle->:a, SpanStyle->:b) never fails {
+    pass (raw same_shape(a, b)) && (a.color == b.color) && (a.backdrop == b.backdrop) && (a.underline == b.underline) && (a.underline_color == b.underline_color) && (a.strike == b.strike) && (a.tag == b.tag);
+};
+// The number of a style. The same style has the same number.
+pub func:style_in = int64(TextStyles->:t, SpanStyle:s) never fails {
+    SpanStyle:w = s;
+    w.size = is (w.size < 64i64) : 64i64 : (is (w.size > 1048576i64) : 1048576i64 : w.size);
+    w.weight = is (w.weight < 1i64) : 1i64 : (is (w.weight > 1000i64) : 1000i64 : w.weight);
+    w.width = is (w.width < 100i64) : 100i64 : (is (w.width > 10000i64) : 10000i64 : w.width);
+    w.letter_gap = raw gap_of(w.letter_gap);
+    w.word_gap = raw gap_of(w.word_gap);
+    if ((w.features < 0i64) || (w.features >= t.features.count)) { w.features = 0i64; }
+    if ((w.language < 0i64) || (w.language >= t.languages.count)) { w.language = 0i64; }
+    // The latest ones first, for these are asked for again
+    int64:i = t.rows.count;
+    while (i > 0i64) decreases i { i = i - 1i64; if (raw same_style(@t.rows[i], @w)) { pass i; } }
+    drop list_push(@t.rows, w);
+    pass t.rows.count - 1i64;
+};
+func:gap_of = int64(int64:v) pure never fails { pass (is (v < -65536i64) : -65536i64 : (is (v > 65536i64) : 65536i64 : v)); };
+
+// OpenType features, as in CSS but without quotation marks: "tnum, liga 0, ss01, cv05 2"
+pub func:features_in = int64(TextStyles->:t, string:text) never fails {
+    fixed uint8[]:b = string_bytes(text);
+    int64:i = 0i64;
+    while (i < t.features.count) decreases (t.features.count - i) { if (raw same_text(t.features[i].name[0i64...t.features[i].name.count], b)) { pass i; } i = i + 1i64; }
+    FeatureSet:f = FeatureSet{ name: raw list_init::<uint8>(b.len + 1i64), features: raw list_init::<Feature>(4i64) };
+    drop add_all(@f.name, b);
+    i = 0i64;
+    while (i < b.len) decreases (b.len - i) {
+        int64:to = i;
+        while ((to < b.len) && (b[to] != 44u8)) decreases (b.len - to) { to = to + 1i64; }
+        while ((i < to) && (b[i] == 32u8)) decreases (to - i) { i = i + 1i64; }
+        if (i + 4i64 <= to) {
+            uint32:tag = ((b[i] => uint32) << 24u32) | ((b[i + 1i64] => uint32) << 16u32) | ((b[i + 2i64] => uint32) << 8u32) | (b[i + 3i64] => uint32);
+            uint32:v = 1u32;
+            int64:k = i + 4i64;
+            bool:first = true;
+            while (k < to) decreases (to - k) { if ((b[k] >= 48u8) && (b[k] <= 57u8)) { v = (is (first) : 0u32 : (v % 10000u32) * 10u32) + ((b[k] - 48u8) => uint32); first = false; } k = k + 1i64; }
+            drop list_push(@f.features, Feature{ tag: tag, value: v, byte_lo: 0u32, byte_hi: WHOLE_RUN });
+        }
+        i = to + 1i64;
+    }
+    drop list_push(@t.features, move(f));
+    pass t.features.count - 1i64;
+};
+// A language as BCP 47 has it, "de" or "zh-Hant-HK": some fonts have other letters for it, and Han letters look different in each
+pub func:language_in = int64(TextStyles->:t, string:name) never fails {
+    fixed uint8[]:b = string_bytes(name);
+    int64:i = 0i64;
+    while (i < t.languages.count) decreases (t.languages.count - i) { if (raw same_text(t.languages[i].name[0i64...t.languages[i].name.count], b)) { pass i; } i = i + 1i64; }
+    TextLanguage:l = TextLanguage{ name: raw list_init::<uint8>(b.len + 1i64), tags: [0u32, 0u32, 0u32], han: raw han_kind(b) };
+    drop add_all(@l.name, b);
+    uint32[8]:tags = [];
+    int64:n = raw language_tags(b, tags[0i64...8i64]);
+    i = 0i64;
+    while ((i < 3i64) && (i < n) && (n <= 8i64)) decreases (3i64 - i) { l.tags[i] = tags[i]; i = i + 1i64; }
+    drop list_push(@t.languages, move(l));
+    pass t.languages.count - 1i64;
+};

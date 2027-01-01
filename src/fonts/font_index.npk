@@ -1,0 +1,313 @@
+mod:font_index;
+
+// All faces that there are: those that the application brings, those that come with this library, and those of the system. Who links no fontconfig has to look for them itself. What was found is kept in a file, so that the next
+// program doesn't have to; and looking goes on in small steps while the program runs, so that no window waits for it.
+use "../system/os_files.npk".*;
+use "../system/hash_index.npk".*;
+use "../../../npkcompress/src/checksum/xxhash.npk".{xxh64};
+use "../../../npktext-shape/src/contracts/handles.npk".*;
+use "./font_facts.npk".*;
+
+pub enum:FaceSource = { Application; Bundled; System; };
+pub enum:FaceState = { Closed; Open; Broken; };
+pub struct:FaceRow = {
+    FaceSource:source;
+    List<uint8>:path; int64:index;              // the file, and which of its faces. No path for bytes that the application brought
+    int64:size; int64:changed_ns;               // of the file when it was read
+    FontFacts:facts;
+    bool:seen;                                  // in this walk
+    bool:gone;                                  // its file isn't there any more. Rows keep their numbers for ever
+    FaceState:state; FaceId:face;
+};
+pub struct:FontIndex = {
+    List<FaceRow>:rows;
+    HashIndex:by_path; HashIndex:by_family;     // of a name in small letters
+    int64:epoch;                                // one more whenever a face comes or goes
+    FontWalk:walk;
+};
+struct:WaitingFolder = { List<uint8>:path; int64:depth; };
+struct:SeenFolder = { int64:device; int64:number; };
+struct:FontWalk = {
+    bool:over; bool:changed;
+    List<WaitingFolder>:waiting; List<SeenFolder>:seen;
+    List<uint8>:path; int64:depth; Folder:folder; int64:next;       // where it is
+    int64:files;
+};
+fixed int64:DEEPEST = 8i64;
+fixed int64:MOST_FILES = 20000i64;
+fixed int64:MOST_ENTRIES = 65536i64;
+
+func:no_folder = Folder() never fails { pass Folder{ good: false, facts: raw facts_of(-1i64), text: raw list_init::<uint8>(1i64), entries: raw list_init::<FolderEntry>(1i64) }; };
+pub func:font_index = FontIndex() never fails {
+    FontWalk:w = FontWalk{ over: true, changed: false, waiting: raw list_init::<WaitingFolder>(8i64), seen: raw list_init::<SeenFolder>(32i64), path: raw list_init::<uint8>(256i64), depth: 0i64, folder: raw no_folder(), next: 0i64, files: 0i64 };
+    pass FontIndex{ rows: raw list_init::<FaceRow>(64i64), by_path: raw hash_index(), by_family: raw hash_index(), epoch: 1i64, walk: move(w) };
+};
+// Names are the same when they differ only in large and small letters, as far as these are ASCII
+func:small = uint8(uint8:b) pure never fails { pass (is ((b >= 65u8) && (b <= 90u8)) : b + 32u8 : b); };
+pub func:hash_of_name = int64(fixed uint8[]:t) never fails { int64:h = HASH_START; int64:i = 0i64; while (i < t.len) decreases (t.len - i) { h = raw mixed(h, (raw small(t[i])) => int64); i = i + 1i64; } pass h; };
+pub func:same_name = bool(fixed uint8[]:a, fixed uint8[]:b) never fails {
+    if (a.len != b.len) { pass false; }
+    int64:i = 0i64;
+    while (i < a.len) decreases (a.len - i) { if ((raw small(a[i])) != (raw small(b[i]))) { pass false; } i = i + 1i64; }
+    pass true;
+};
+pub func:row_has_name = bool(FaceRow->:r, fixed uint8[]:name) never fails {
+    fixed uint8[]:t = r.facts.names[0i64...r.facts.names.count];
+    int64:at = 0i64;
+    while (at < t.len) decreases (t.len - at) {
+        int64:to = at;
+        while ((to < t.len) && (t[to] != 10u8)) decreases (t.len - to) { to = to + 1i64; }
+        if (raw same_name(t[at...to], name)) { pass true; }
+        at = to + 1i64;
+    }
+    pass false;
+};
+pub func:add_row = int64(FontIndex->:x, move FaceRow:r) never fails {
+    int64:k = x.rows.count;
+    int64:hash = raw hash_of(r.path[0i64...r.path.count], HASH_START);
+    if (r.path.count > 0i64) { drop remember(@x.by_path, hash, k); }
+    int64:n = r.facts.names.count;
+    int64:at = 0i64;
+    while (at < n) decreases (n - at) {
+        int64:to = at;
+        while ((to < n) && (r.facts.names[to] != 10u8)) decreases (n - to) { to = to + 1i64; }
+        drop remember(@x.by_family, raw hash_of_name(r.facts.names[at...to]), k);
+        at = to + 1i64;
+    }
+    drop list_push(@x.rows, move(r));
+    pass k;
+};
+func:row_of = FaceRow(FaceSource:source, fixed uint8[]:path, int64:index, FileFacts->:f, move FontFacts:facts) never fails {
+    List<uint8>:p = raw list_init::<uint8>(path.len + 1i64);
+    drop add_all(@p, path);
+    pass FaceRow{ source: source, path: move(p), index: index, size: f.size, changed_ns: f.changed_ns, facts: move(facts), seen: true, gone: false, state: FaceState.Closed, face: NO_FACE };
+};
+// Reads what a file says of itself, if it isn't known or is another one now. True when it is a font file.
+pub func:add_font_file = bool(FontIndex->:x, FaceSource:source, fixed uint8[]:path) never fails {
+    int64:file = raw open_to_read(path);
+    FileFacts:f = raw facts_of(file);
+    if (f.kind != FileKind.Plain) { drop close_it(file); pass false; }
+    int64:hash = raw hash_of(path, HASH_START);
+    Found:q = raw find_next(@x.by_path, hash, -1i64);
+    bool:known = false;
+    bool:good = false;
+    int64:turns = x.rows.count;
+    while ((q.value >= 0i64) && (turns >= 0i64)) decreases (turns + 1i64) {
+        int64:k = q.value;
+        if (!(raw is_gone(x, k)) && (raw has_path(x, k, path))) {
+            if ((x.rows[k].size == f.size) && (x.rows[k].changed_ns == f.changed_ns)) { x.rows[k].seen = true; known = true; if (x.rows[k].facts.good) { good = true; } }
+            else { x.rows[k].gone = true; x.walk.changed = true; }
+        }
+        q = raw find_next(@x.by_path, hash, q.at);
+        turns = turns - 1i64;
+    }
+    if (!known) {
+        x.walk.changed = true;
+        int64:n = raw faces_in(file);
+        int64:i = 0i64;
+        while (i < n) decreases (n - i) {
+            FontFacts:facts = raw font_facts(file, i);
+            if (facts.good) { good = true; discard(raw add_row(x, raw row_of(source, path, i, @f, move(facts)))); }
+            i = i + 1i64;
+        }
+        // What is no font is remembered, too, so that nobody reads it again
+        if (!good) { discard(raw add_row(x, raw row_of(source, path, 0i64, @f, raw no_facts()))); }
+    }
+    drop close_it(file);
+    pass good;
+};
+func:is_gone = bool(FontIndex->:x, int64:k) never fails { pass x.rows[k].gone; };
+func:has_path = bool(FontIndex->:x, int64:k, fixed uint8[]:path) never fails { pass (raw same_text(x.rows[k].path[0i64...x.rows[k].path.count], path)); };
+
+// --- Looking for the system's fonts
+func:add_root = NIL(FontIndex->:x, string:folder, string:more) never fails {
+    if ((string_bytes(folder)).len == 0i64) { pass NIL; }
+    List<uint8>:p = raw list_init::<uint8>(256i64);
+    drop add_all(@p, string_bytes(folder));
+    while ((p.count > 1i64) && (p[p.count - 1i64] == 47u8)) decreases p.count { drop list_truncate(@p, p.count - 1i64); }
+    drop add_all(@p, string_bytes(more));
+    drop list_push(@x.walk.waiting, WaitingFolder{ path: move(p), depth: 0i64 });
+    pass NIL;
+};
+// Begins to look in all folders where the freedesktop.org specification puts fonts
+pub func:begin_walk = NIL(FontIndex->:x) never fails {
+    FontWalk:w = FontWalk{ over: false, changed: false, waiting: raw list_init::<WaitingFolder>(8i64), seen: raw list_init::<SeenFolder>(32i64), path: raw list_init::<uint8>(256i64), depth: 0i64, folder: raw no_folder(), next: 0i64, files: 0i64 };
+    x.walk = move(w);
+    int64:i = 0i64;
+    while (i < x.rows.count) decreases (x.rows.count - i) { x.rows[i].seen = false; i = i + 1i64; }
+    // The last one is looked at first
+    drop add_root(x, "/run/host/user-fonts", "");
+    drop add_root(x, "/run/host/fonts", "");
+    string:shared = raw own_value("XDG_DATA_DIRS");
+    if ((string_bytes(shared)).len == 0i64) { shared = "/usr/local/share:/usr/share"; }
+    fixed uint8[]:t = string_bytes(shared);
+    int64:to = t.len;
+    int64:turns = t.len + 1i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        int64:from = to;
+        while ((from > 0i64) && (t[raw before(from)] != 58u8)) decreases from { from = from - 1i64; }
+        fixed uint8[]:one = t[from...to];
+        drop add_root(x, string_concat(string_from_bytes(one.ptr, one.len), ""), "/fonts");
+        if (from == 0i64) { break; }
+        to = from - 1i64;
+    }
+    string:home = raw own_value("HOME");
+    string:own = raw own_value("XDG_DATA_HOME");
+    drop add_root(x, string_concat(home, ""), "/.fonts");
+    if ((string_bytes(own)).len > 0i64) { drop add_root(x, move(own), "/fonts"); } else { drop add_root(x, move(home), "/.local/share/fonts"); }
+    pass NIL;
+};
+func:before = int64(int64:i) pure never fails { pass (is (i > 0i64) : i - 1i64 : 0i64); };
+func:is_font_name = bool(fixed uint8[]:t) never fails {
+    if (t.len < 5i64) { pass false; }
+    fixed uint8[]:e = t[(t.len - 4i64)...t.len];
+    pass (raw same_name(e, string_bytes(".ttf"))) || (raw same_name(e, string_bytes(".otf"))) || (raw same_name(e, string_bytes(".ttc"))) || (raw same_name(e, string_bytes(".otc")));
+};
+// Looks on until `until`, a moment of mono_now. True when it is done: then `epoch` is another one if anything is different.
+pub func:walk_on = bool(FontIndex->:x, int64:until) never fails {
+    int64:turns = 4i64 * (MOST_ENTRIES + MOST_FILES);
+    while (!x.walk.over && (turns > 0i64)) decreases turns {
+        turns = turns - 1i64;
+        if (x.walk.next < x.walk.folder.entries.count) {
+            FolderEntry:e = x.walk.folder.entries[x.walk.next];
+            x.walk.next = x.walk.next + 1i64;
+            List<uint8>:p = raw list_init::<uint8>(256i64);
+            drop add_all(@p, x.walk.path[0i64...x.walk.path.count]);
+            drop list_push(@p, 47u8);
+            drop add_all(@p, x.walk.folder.text[e.from...e.to]);
+            bool:font = raw is_font_name(x.walk.folder.text[e.from...e.to]);
+            if (font && (e.kind != FileKind.Folder)) { if (x.walk.files < MOST_FILES) { x.walk.files = x.walk.files + 1i64; discard(raw add_font_file(x, FaceSource.System, p[0i64...p.count])); } }
+            else if ((e.kind == FileKind.Folder) || ((e.kind == FileKind.Other) && !font)) { if (x.walk.depth < DEEPEST) { drop list_push(@x.walk.waiting, WaitingFolder{ path: move(p), depth: x.walk.depth + 1i64 }); } }
+        }
+        else if (x.walk.waiting.count > 0i64) {
+            WaitingFolder:f = raw list_pop(@x.walk.waiting);
+            x.walk.next = 0i64;
+            x.walk.depth = f.depth;
+            x.walk.folder = raw read_folder(f.path[0i64...f.path.count], MOST_ENTRIES);
+            x.walk.path = move(f.path);
+            if (!x.walk.folder.good || (raw was_here(x, x.walk.folder.facts.device, x.walk.folder.facts.number))) { x.walk.folder = raw no_folder(); }
+        }
+        else { drop end_walk(x); }
+        if (mono_now() >= until) { break; }
+    }
+    pass x.walk.over;
+};
+func:was_here = bool(FontIndex->:x, int64:device, int64:number) never fails {
+    int64:i = 0i64;
+    while (i < x.walk.seen.count) decreases (x.walk.seen.count - i) { if ((x.walk.seen[i].device == device) && (x.walk.seen[i].number == number)) { pass true; } i = i + 1i64; }
+    drop list_push(@x.walk.seen, SeenFolder{ device: device, number: number });
+    pass false;
+};
+func:end_walk = NIL(FontIndex->:x) never fails {
+    int64:i = 0i64;
+    while (i < x.rows.count) decreases (x.rows.count - i) {
+        if ((x.rows[i].source == FaceSource.System) && !x.rows[i].seen && !x.rows[i].gone) { x.rows[i].gone = true; x.walk.changed = true; }
+        i = i + 1i64;
+    }
+    x.walk.over = true;
+    if (x.walk.changed) { x.epoch = x.epoch + 1i64; discard(raw keep_index(x)); }
+    pass NIL;
+};
+
+// --- The file that keeps them
+fixed int64:KEPT_MARK = 3554552108290887758i64;  // "NPKFONT1"
+func:put_n = NIL(List<uint8>->:o, int64:v, int64:n) never fails { int64:i = 0i64; while (i < n) decreases (n - i) { drop list_push(o, ((v >> (8i64 * i)) & 255i64) =>! uint8); i = i + 1i64; } pass NIL; };
+struct:Reading = { int64:at; bool:good; };
+func:take_n = int64(fixed uint8[]:b, Reading->:r, int64:n) never fails {
+    if (!r.good || (r.at > b.len - n)) { r.good = false; pass 0i64; }
+    uint64:v = 0u64;
+    int64:i = n;
+    while (i > 0i64) decreases i { i = i - 1i64; v = (v << 8u64) | (b[r.at + i] => uint64); }
+    r.at = r.at + n;
+    pass (v =>! int64);
+};
+func:take_text = List<uint8>(fixed uint8[]:b, Reading->:r) never fails {
+    int64:n = raw take_n(b, r, 2i64);
+    List<uint8>:t = raw list_init::<uint8>(is (n > 0i64) : n : 1i64);
+    if (!r.good || (r.at > b.len - n)) { r.good = false; pass move(t); }
+    drop add_all(@t, b[r.at...(r.at + n)]);
+    r.at = r.at + n;
+    pass move(t);
+};
+func:index_folder = string() never fails {
+    string:cache = raw own_value("XDG_CACHE_HOME");
+    if ((string_bytes(cache)).len > 0i64) { pass string_concat(cache, "/npkgui"); }
+    string:home = raw own_value("HOME");
+    if ((string_bytes(home)).len == 0i64) { pass ""; }
+    pass string_concat(home, "/.cache/npkgui");
+};
+func:keep_index = bool(FontIndex->:x) never fails {
+    string:folder = raw index_folder();
+    if ((string_bytes(folder)).len == 0i64) { pass false; }
+    List<uint8>:o = raw list_init::<uint8>(65536i64);
+    drop put_n(@o, KEPT_MARK, 8i64);
+    drop put_n(@o, 0i64, 8i64);
+    int64:i = 0i64;
+    while (i < x.rows.count) decreases (x.rows.count - i) {
+        if ((x.rows[i].source == FaceSource.System) && !x.rows[i].gone) { drop keep_row(@o, @x.rows[i]); }
+        i = i + 1i64;
+    }
+    int64:sum = (raw xxh64(o[16i64...o.count], 0u64)) =>! int64;
+    i = 0i64;
+    while (i < 8i64) decreases (8i64 - i) { o[8i64 + i] = ((sum >> (8i64 * i)) & 255i64) =>! uint8; i = i + 1i64; }
+    drop make_folder(string_bytes(folder));
+    string:name = string_concat(folder, "/fonts-1.index");
+    pass (raw write_whole(string_bytes(name), o[0i64...o.count], true));
+};
+func:keep_row = NIL(List<uint8>->:o, FaceRow->:r) never fails {
+    drop put_n(o, r.path.count, 2i64);
+    drop add_all(o, r.path[0i64...r.path.count]);
+    drop put_n(o, r.index, 2i64);
+    drop put_n(o, r.size, 8i64);
+    drop put_n(o, r.changed_ns, 8i64);
+    drop put_n(o, r.facts.weight_low, 2i64);
+    drop put_n(o, r.facts.weight_high, 2i64);
+    drop put_n(o, r.facts.width_low, 2i64);
+    drop put_n(o, r.facts.width_high, 2i64);
+    int64:flags = r.facts.slope | (is (r.facts.slants) : 4i64 : 0i64) | (is (r.facts.monospace) : 8i64 : 0i64) | (is (r.facts.colour) : 16i64 : 0i64) | (is (r.facts.variable) : 32i64 : 0i64) | (is (r.facts.good) : 64i64 : 0i64);
+    drop put_n(o, flags, 1i64);
+    int64:k = 0i64;
+    while (k < 16i64) decreases (16i64 - k) { drop put_n(o, r.facts.blocks[k], 8i64); k = k + 1i64; }
+    drop put_n(o, r.facts.names.count, 2i64);
+    drop add_all(o, r.facts.names[0i64...r.facts.names.count]);
+    pass NIL;
+};
+// What the last walk of any program has found. It is only believed until the next one, and nothing in it can do harm: a file that somebody has changed is thrown away.
+pub func:recall_index = bool(FontIndex->:x) never fails {
+    string:folder = raw index_folder();
+    if ((string_bytes(folder)).len == 0i64) { pass false; }
+    string:name = string_concat(folder, "/fonts-1.index");
+    WholeFile:w = raw read_whole(string_bytes(name), 67108864i64);
+    if (!w.good || (w.bytes.len < 16i64)) { pass false; }
+    fixed uint8[]:b = w.bytes[0i64...w.bytes.len];
+    Reading:r = Reading{ at: 0i64, good: true };
+    if ((raw take_n(b, @r, 8i64)) != KEPT_MARK) { pass false; }
+    if ((raw take_n(b, @r, 8i64)) != ((raw xxh64(b[16i64...b.len], 0u64)) =>! int64)) { pass false; }
+    while (r.good && (r.at < b.len)) decreases (b.len - r.at) {
+        List<uint8>:path = raw take_text(b, @r);
+        int64:index = raw take_n(b, @r, 2i64);
+        int64:size = raw take_n(b, @r, 8i64);
+        int64:changed = raw take_n(b, @r, 8i64);
+        FontFacts:f = raw no_facts();
+        f.weight_low = raw take_n(b, @r, 2i64);
+        f.weight_high = raw take_n(b, @r, 2i64);
+        f.width_low = raw take_n(b, @r, 2i64);
+        f.width_high = raw take_n(b, @r, 2i64);
+        int64:flags = raw take_n(b, @r, 1i64);
+        f.slope = is ((flags & 3i64) > 2i64) : 0i64 : flags & 3i64;
+        f.slants = ((flags & 4i64) != 0i64);
+        f.monospace = ((flags & 8i64) != 0i64);
+        f.colour = ((flags & 16i64) != 0i64);
+        f.variable = ((flags & 32i64) != 0i64);
+        f.good = ((flags & 64i64) != 0i64);
+        int64:k = 0i64;
+        while (k < 16i64) decreases (16i64 - k) { f.blocks[k] = raw take_n(b, @r, 8i64); k = k + 1i64; }
+        f.names = raw take_text(b, @r);
+        if (r.good && (path.count > 0i64)) {
+            discard(raw add_row(x, FaceRow{ source: FaceSource.System, path: move(path), index: index, size: size, changed_ns: changed, facts: move(f), seen: false, gone: false, state: FaceState.Closed, face: NO_FACE }));
+        }
+    }
+    x.epoch = x.epoch + 1i64;
+    pass r.good;
+};

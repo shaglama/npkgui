@@ -1,0 +1,13 @@
+mod:npkgui_text_api;
+
+// Fonts and text, for programs and libraries that want no windows: a terminal, a document viewer. The toolkit has all of it, too.
+pub use "../fonts/fonts.npk".{Fonts, FontPolicy, FontWish, FontInstance, look_for_fonts, fonts_epoch, set_desktop_fonts, add_font, font_families, font_chain, first_font, font_for, instance_has, is_colour_font, wants_colour};
+pub use "../fonts/font_lists.npk".{HanKind, han_kind};
+pub use "../text/utf8.npk".*;
+pub use "../text/segmenter.npk".*;
+pub use "../text/text_styles.npk".{TextLineKind, SpanStyle, plain_style};
+pub use "../text/paragraph.npk".{TextEngine, text_engine, font_families_in, text_style, text_features, text_language, TextDirection, TextAlign, TextWrap, TextOverflow, ParagraphStyle, paragraph_style, StyleSpan, InlineBox, Paragraph, TextLine, TextRun, ItemKind,
+    TextStop, new_paragraph, set_text, set_spans, add_inline_box, add_token, tricks_in};
+pub use "../text/text_lines.npk".{ANY_WIDTH, lay_out, NaturalWidths, natural_widths, TextPlace, line_count, line_of_place, line_at, place_at, place_at_x, Caret, caret_at, TextBox, boxes_of, TextMove, Moved, move_place, PlacedGlyph, run_glyphs, style_of_byte};
+pub use "../text/paragraph_paint.npk".{TextPaint, text_paint, SeenLines, lines_between, paint_lines, paint_paragraph, tofu_outline};
+pub use "../contracts/ui_errors.npk".*;

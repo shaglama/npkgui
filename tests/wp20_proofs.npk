@@ -1,0 +1,78 @@
+mod:wp20_proofs;
+
+// What NIKOS proves, for any bytes and any numbers: that no memory outside of what there is is read or written, and that nothing is divided by zero.
+use "../src/text/utf8.npk".*;
+use "../src/text/text_tables_u18.npk".*;
+use "../src/text/segmenter.npk".*;
+use "../src/fonts/font_facts.npk".*;
+use "../src/fonts/font_lists.npk".*;
+use "./veil.npk".*;
+
+pub func:proof_chars = int32() never fails {
+    uint8[24]:b = [];
+    drop veil_bytes(b[0i64...24i64]);
+    Char:c = raw char_at(b[0i64...24i64], raw veil_any(0i64));
+    Char:d = raw char_before(b[0i64...24i64], raw veil_any(24i64));
+    int64:r = raw text_record((raw veil_any(65i64)) =>! uint32);
+    if ((c.size == 9i64) && (d.size == 9i64) && (r == 1i64)) { pass 1i32; }
+    pass 0i32;
+};
+pub func:proof_steps = int32() never fails {
+    GraphemeStep:g = raw grapheme_step(raw veil_any(NO_GRAPHEME), (raw veil_any(65i64)) =>! uint32);
+    if (g.state == 7777i64) { pass 1i32; }
+    pass 0i32;
+};
+pub func:proof_style = int32() never fails {
+    uint8[96]:b = [];
+    drop veil_bytes(b[0i64...96i64]);
+    FontFacts:f = raw no_facts();
+    int64:n = raw veil_int(96i64, 0i64, 96i64);
+    drop take_table(@f, 1i64, b[0i64...n]);
+    drop take_table(@f, 2i64, b[0i64...n]);
+    drop take_table(@f, 3i64, b[0i64...n]);
+    drop take_table(@f, 4i64, b[0i64...n]);
+    if ((f.weight_low == 77777i64) && f.good) { pass 1i32; }
+    pass 0i32;
+};
+pub func:proof_blocks = int32() never fails {
+    uint8[96]:b = [];
+    drop veil_bytes(b[0i64...96i64]);
+    FontFacts:f = raw no_facts();
+    drop take_table(@f, 5i64, b[0i64...(raw veil_int(96i64, 0i64, 96i64))]);
+    bool:has = raw facts_have_block(@f.blocks, (raw veil_any(65i64)) =>! uint32);
+    if (has && (f.blocks[3i64] == 12345i64)) { pass 1i32; }
+    pass 0i32;
+};
+pub func:proof_marks = int32() never fails {
+    uint8[32]:m = [];
+    drop veil_bytes(m[0i64...32i64]);
+    int64:at = raw veil_any(3i64);
+    ByteSpan:w = raw word_at(m[0i64...32i64], at);
+    int64:n = (raw word_end_after(m[0i64...32i64], at)) + (raw word_start_before(m[0i64...32i64], at));
+    HanKind:k = raw han_kind(m[0i64...(raw veil_int(5i64, 0i64, 32i64))]);
+    if ((w.from == 99i64) && (n == 99i64) && (k == HanKind.Korean)) { pass 1i32; }
+    pass 0i32;
+};
+func:main = int32(cstring[]:_~argv) {
+    exit (raw proof_chars()) + (raw proof_steps()) + (raw proof_style()) + (raw proof_blocks()) + (raw proof_marks());
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

@@ -1,0 +1,575 @@
+mod:fonts;
+
+// The fonts of a program: which face a text gets for a family, weight, width and slope, by the rules of CSS Fonts 4, and which other one steps in for characters that it doesn't have. A font that was found once stays where it is:
+// nothing is taken away while the program runs. Every font is opened in a ShapeSession of the caller, which the renderer has, too.
+use "../system/os_files.npk".*;
+use "../system/hash_index.npk".*;
+use "../../../npktext-shape/src/api/npktext_shape_api.npk".*;
+use "../../../npktext-shape/src/ucd/ucd_lookup.npk".{char_props, props_ignorable, props_selector, decompose, compose, Decomposition};
+use "../text/utf8.npk".*;
+use "../text/text_tables_u18.npk".{text_record, REC_EMOJI, REC_CAN_BE_EMOJI, G_REGIONAL_INDICATOR};
+use "./font_facts.npk".*;
+use "./font_index.npk".*;
+use "./font_lists.npk".*;
+use "./embedded_font.npk".*;
+
+pub enum:FontPolicy = { Everything; BundledOnly; };         // BundledOnly: what the program brings, and nothing of the system. The same on every machine
+#[derive(Copy)]
+pub struct:FontWish = {
+    int64:families;                             // of font_families
+    int64:weight;                               // 1 to 1000; 400 is regular, 700 bold
+    int64:width;                                // in thousandths; 1000 is normal
+    int64:slope;                                // SLOPE_UPRIGHT, SLOPE_ITALIC, SLOPE_OBLIQUE
+    int64:size;                                 // in 1/64 of a pixel: some fonts have other shapes for small sizes
+};
+// A face at certain coordinates: what text is shaped and drawn with
+pub struct:FontInstance = {
+    int64:row; FontId:font; FontMetrics:metrics;
+    bool:bold; bool:slanted;                    // the renderer makes these up, for the face isn't
+    int64[4]:axes;                              // weight, width, slant, optical size
+    List<int64>:known;                          // which characters it has: 512 places, each a character and a bit
+};
+struct:ChainLink = { int64:row; int64:instance; };      // -1 while it isn't open, -2 when it can't be
+struct:FontChain = {
+    FontWish:wish; int64:epoch;
+    List<ChainLink>:links;
+    List<int64>:recent;                         // instances that stepped in lately
+    List<int64>:found_for; List<int64>:found;   // 1,024 places: for a character and its script, which instance
+};
+pub struct:Fonts = {
+    FontPolicy:policy;
+    FontIndex:index;
+    List<string>:stacks;
+    List<FontInstance>:instances;
+    List<FontChain>:chains;
+    HanKind:han;                                // what the user's language wants
+    string:desktop_sans; string:desktop_mono;   // what the desktop's settings say, or ""
+};
+
+pub func:fonts = Fonts(FontPolicy:policy) never fails {
+    string:locale = raw own_value("LC_ALL");
+    if ((string_bytes(locale)).len == 0i64) { locale = raw own_value("LC_CTYPE"); }
+    if ((string_bytes(locale)).len == 0i64) { locale = raw own_value("LANG"); }
+    Fonts:f = Fonts{ policy: policy, index: raw font_index(), stacks: raw list_init::<string>(8i64), instances: raw list_init::<FontInstance>(16i64), chains: raw list_init::<FontChain>(16i64), han: raw han_kind(string_bytes(locale)), desktop_sans: "", desktop_mono: "" };
+    drop add_bundled(@f);
+    if (policy == FontPolicy.Everything) { discard(raw recall_index(@f.index)); drop begin_walk(@f.index); }
+    pass move(f);
+};
+// Looks on for the system's fonts until `until`, a moment of mono_now; between two frames. True when there are others now than before, and text may look different.
+pub func:look_for_fonts = bool(Fonts->:f, int64:until) never fails {
+    int64:before = f.index.epoch;
+    discard(raw walk_on(@f.index, until));
+    pass (f.index.epoch != before);
+};
+pub func:fonts_epoch = int64(Fonts->:f) never fails { pass f.index.epoch; };
+// The families that the desktop's settings name, when they are known; "" for none
+pub func:set_desktop_fonts = NIL(Fonts->:f, string:sans, string:mono) never fails { f.desktop_sans = string_concat(sans, ""); f.desktop_mono = string_concat(mono, ""); f.index.epoch = f.index.epoch + 1i64; pass NIL; };
+
+// --- What comes with the library
+func:try_bundled = bool(Fonts->:f, string:folder, string:more) never fails {
+    if ((string_bytes(folder)).len == 0i64) { pass false; }
+    string:all = string_concat(folder, more);
+    string:sans = string_concat(all, "/fonts/Inter.ttf");
+    string:mono = string_concat(all, "/fonts/JetBrainsMono.ttf");
+    bool:good = raw add_font_file(@f.index, FaceSource.Bundled, string_bytes(sans));
+    if (good) { discard(raw add_font_file(@f.index, FaceSource.Bundled, string_bytes(mono))); }
+    pass good;
+};
+func:add_bundled = NIL(Fonts->:f) never fails {
+    string:own = raw own_value("NPKGUI_DATA_DIR");
+    bool:good = raw try_bundled(f, move(own), "");
+    if (!good) { string:here = raw own_folder(); good = raw try_bundled(f, move(here), "/../share/npkgui"); }
+    if (!good) {
+        string:shared = raw own_value("XDG_DATA_DIRS");
+        if ((string_bytes(shared)).len == 0i64) { shared = "/usr/local/share:/usr/share"; }
+        fixed uint8[]:t = string_bytes(shared);
+        int64:i = 0i64;
+        while ((i < t.len) && !good) decreases (t.len - i) {
+            int64:to = i;
+            while ((to < t.len) && (t[to] != 58u8)) decreases (t.len - to) { to = to + 1i64; }
+            fixed uint8[]:one = t[i...to];
+            good = raw try_bundled(f, string_concat(string_from_bytes(one.ptr, one.len), ""), "/npkgui");
+            i = to + 1i64;
+        }
+    }
+    // And one in the program itself, which is only used when nothing else can be
+    FontFacts:facts = raw no_facts();
+    facts.good = true;
+    drop add_all(@facts.names, string_bytes("npkgui Embedded"));
+    drop list_push(@facts.names, 10u8);
+    facts.blocks[0i64] = 3i64 | (1i64 << 32i64) | (1i64 << 33i64) | (1i64 << 34i64) | (1i64 << 35i64) | (1i64 << 37i64) | (1i64 << 38i64) | (1i64 << 39i64);
+    facts.blocks[3i64] = -9223372036854775807i64 - 1i64;
+    discard(raw add_row(@f.index, FaceRow{ source: FaceSource.Bundled, path: raw list_init::<uint8>(1i64), index: 0i64, size: 0i64, changed_ns: 0i64, facts: move(facts), seen: true, gone: false, state: FaceState.Closed, face: NO_FACE }));
+    pass NIL;
+};
+// A font that the program brings, of any kind that there is, also for the web. How many faces it had; 0 when it is none.
+pub func:add_font = int64(Fonts->:f, ShapeSession->:s, move buffer:file) never fails {
+    int32:n = raw face_count(file[0i64...file.len]);
+    if (n <= 0i32) { pass 0i64; }
+    Result<FaceId>:first = face_open(s, move(file), 0i32);
+    if (first.is_error) { pass 0i64; }
+    FaceId:face = first.value;
+    int64:good = 0i64;
+    int32:i = 0i32;
+    while (i < n) decreases (n - i) {
+        FaceId:one = face;
+        bool:open = true;
+        if (i > 0i32) { Result<FaceId>:r = face_open_sibling(s, face, i); if (r.is_error) { open = false; } else { one = r.value; } }
+        if (open) {
+            FontFacts:facts = raw facts_of_face(s, one);
+            if (facts.good) {
+                discard(raw add_row(@f.index, FaceRow{ source: FaceSource.Application, path: raw list_init::<uint8>(1i64), index: i => int64, size: 0i64, changed_ns: 0i64, facts: move(facts), seen: true, gone: false, state: FaceState.Open, face: one }));
+                good = good + 1i64;
+            }
+        }
+        i = i + 1i32;
+    }
+    if (good > 0i64) { f.index.epoch = f.index.epoch + 1i64; }
+    pass good;
+};
+func:facts_of_face = FontFacts(ShapeSession->:s, FaceId:face) never fails {
+    FontFacts:f = raw no_facts();
+    int64:i = 0i64;
+    while (i < 6i64) decreases (6i64 - i) {
+        uint32:tag = FACT_TABLES[i] =>! uint32;
+        int64:n = raw in_reach(face_table_len(s, face, tag) ?| 0i64, 0i64, MOST_BYTES[i]);
+        buffer:b = buffer_new(n);
+        int64:have = is (n > 0i64) : face_table(s, face, tag, 0i64, b[0i64...n]) ?| 0i64 : 0i64;
+        drop take_table(@f, i, b[0i64...(raw in_reach(have, 0i64, n))]);
+        i = i + 1i64;
+    }
+    i = 0i64;
+    while (i < 4i64) decreases (4i64 - i) { if ((face_table_len(s, face, COLOURED[i] =>! uint32) ?| -1i64) > 0i64) { f.colour = true; } i = i + 1i64; }
+    pass move(f);
+};
+func:no_axes = AxisInfo[32]() never fails { AxisInfo:z = AxisInfo{ axis_tag: 0u32, min_q16: 0i32, default_q16: 0i32, max_q16: 0i32, name_id: 0u16, is_hidden: false }; AxisInfo[32]:a = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]; pass a; };
+func:in_reach = int64(int64:v, int64:low, int64:high) pure never fails { pass (is (v < low) : low : (is (v > high) : high : v)); };
+fixed uint32:TAG_WGHT = 2003265652u32;
+fixed uint32:TAG_WDTH = 2003072104u32;
+fixed uint32:TAG_SLNT = 1936486004u32;
+fixed uint32:TAG_ITAL = 1769234796u32;
+fixed uint32:TAG_OPSZ = 1869640570u32;
+
+// --- Families and styles
+// A list of families as CSS writes it: `"Source Serif 4", Georgia, serif`. The same list has the same number.
+pub func:font_families = int64(Fonts->:f, string:families) never fails {
+    int64:i = 0i64;
+    while (i < f.stacks.count) decreases (f.stacks.count - i) { if (raw is_stack(f, i, families)) { pass i; } i = i + 1i64; }
+    drop list_push(@f.stacks, string_concat(families, ""));
+    pass f.stacks.count - 1i64;
+};
+func:is_stack = bool(Fonts->:f, int64:i, string:t) never fails { pass (raw same_text(string_bytes(f.stacks[i]), string_bytes(t))); };
+
+// How far a face is from what is wanted, smaller is nearer: the width first, then the slope, then the weight, as CSS Fonts 4 says in 5.2. What is a tie is decided by who brings it
+func:distance_of = int64(FaceRow->:r, FontWish->:w) never fails {
+    int64:d = 0i64;
+    // Narrower ones first for a narrow one, wider ones first for a wide one
+    if (w.width < r.facts.width_low) { d = (r.facts.width_low - w.width) + (is (w.width <= 1000i64) : 20000i64 : 0i64); }
+    else if (w.width > r.facts.width_high) { d = (w.width - r.facts.width_high) + (is (w.width <= 1000i64) : 0i64 : 20000i64); }
+    int64:slope = 0i64;
+    if (!r.facts.slants) {
+        if (w.slope == SLOPE_UPRIGHT) { slope = is (r.facts.slope == SLOPE_UPRIGHT) : 0i64 : (is (r.facts.slope == SLOPE_OBLIQUE) : 1i64 : 2i64); }
+        else { slope = is (r.facts.slope == w.slope) : 0i64 : (is (r.facts.slope == SLOPE_UPRIGHT) : 2i64 : 1i64); }
+    }
+    int64:low = r.facts.weight_low;
+    int64:high = r.facts.weight_high;
+    int64:v = w.weight;
+    int64:weight = 0i64;
+    if (v < low) {
+        weight = low - v;
+        if ((v >= 400i64) && (v <= 500i64)) { if (low > 500i64) { weight = weight + 2000i64; } }
+        else if (v < 400i64) { weight = weight + 2000i64; }
+    }
+    else if (v > high) {
+        weight = v - high;
+        if ((v >= 400i64) && (v <= 500i64)) { weight = weight + 1000i64; }
+        else if (v > 500i64) { weight = weight + 2000i64; }
+    }
+    int64:source = is (r.source == FaceSource.Application) : 0i64 : (is (r.source == FaceSource.Bundled) : 1i64 : 2i64);
+    pass (d << 24i64) | (slope << 20i64) | (weight << 4i64) | source;
+};
+func:comes_before = bool(FontIndex->:x, int64:a, int64:b) never fails {
+    int64:n = x.rows[a].path.count;
+    int64:m = x.rows[b].path.count;
+    int64:i = 0i64;
+    while ((i < n) && (i < m)) decreases (n - i) { if (x.rows[a].path[i] != x.rows[b].path[i]) { pass x.rows[a].path[i] < x.rows[b].path[i]; } i = i + 1i64; }
+    pass (is (n == m) : x.rows[a].index < x.rows[b].index : n < m);
+};
+// The best face of a family, or -1 when there is no such family
+func:face_of_family = int64(Fonts->:f, fixed uint8[]:name, FontWish->:w) never fails {
+    int64:hash = raw hash_of_name(name);
+    int64:best = -1i64;
+    int64:least = 0i64;
+    Found:q = raw find_next(@f.index.by_family, hash, -1i64);
+    int64:left = f.index.by_family.values.count;
+    while ((q.value >= 0i64) && (left > 0i64)) decreases left {
+        left = left - 1i64;
+        int64:k = q.value;
+        if (raw is_usable(f, k)) {
+            if (raw row_has_name(@f.index.rows[k], name)) {
+                int64:d = raw distance_of(@f.index.rows[k], w);
+                if ((best < 0i64) || (d < least)) { best = k; least = d; }
+                else if ((d == least) && (k != best)) { if (raw comes_before(@f.index, k, best)) { best = k; } }
+            }
+        }
+        q = raw find_next(@f.index.by_family, hash, q.at);
+    }
+    pass best;
+};
+func:is_usable = bool(Fonts->:f, int64:k) never fails { pass f.index.rows[k].facts.good && !f.index.rows[k].gone && (f.index.rows[k].state != FaceState.Broken); };
+
+// --- Instances
+func:open_row = bool(Fonts->:f, ShapeSession->:s, int64:k) never fails {
+    if (f.index.rows[k].state != FaceState.Closed) { pass f.index.rows[k].state == FaceState.Open; }
+    f.index.rows[k].state = FaceState.Broken;
+    int64:n = f.index.rows[k].path.count;
+    if (n == 0i64) {
+        Result<FaceId>:r = face_open(s, raw embedded_font(), 0i32);
+        if (r.is_error) { pass false; }
+        f.index.rows[k].face = r.value;
+    }
+    else {
+        // Another face of the same file may be open already
+        int64:sibling = -1i64;
+        int64:hash = raw hash_of(f.index.rows[k].path[0i64...n], HASH_START);
+        Found:q = raw find_next(@f.index.by_path, hash, -1i64);
+        int64:left = f.index.by_path.values.count;
+        while ((q.value >= 0i64) && (left > 0i64)) decreases left {
+            left = left - 1i64;
+            int64:j = q.value;
+            if ((j != k) && (raw is_open(f, j))) { if (raw same_text(f.index.rows[j].path[0i64...f.index.rows[j].path.count], f.index.rows[k].path[0i64...n])) { sibling = j; } }
+            q = raw find_next(@f.index.by_path, hash, q.at);
+        }
+        int32:index = f.index.rows[k].index =>! int32;
+        if (sibling >= 0i64) {
+            Result<FaceId>:r = face_open_sibling(s, f.index.rows[sibling].face, index);
+            if (r.is_error) { pass false; }
+            f.index.rows[k].face = r.value;
+        }
+        else {
+            WholeFile:w = raw read_whole(f.index.rows[k].path[0i64...n], 268435456i64);
+            if (!w.good) { pass false; }
+            Result<FaceId>:r = face_open(s, move(w.bytes), index);
+            if (r.is_error) { pass false; }
+            f.index.rows[k].face = r.value;
+        }
+    }
+    f.index.rows[k].state = FaceState.Open;
+    pass true;
+};
+func:is_open = bool(Fonts->:f, int64:k) never fails { pass !f.index.rows[k].gone && (f.index.rows[k].state == FaceState.Open); };
+// The instance of a face for a wish, or -2 when its file is no font after all
+func:instance_of = int64(Fonts->:f, ShapeSession->:s, int64:k, FontWish->:w) never fails {
+    if (!(raw open_row(f, s, k))) { pass -2i64; }
+    FontFacts->:facts = @f.index.rows[k].facts;
+    int64:weight = raw in_reach(w.weight, facts.weight_low, facts.weight_high);
+    int64:width = raw in_reach(w.width, facts.width_low, facts.width_high);
+    bool:leans = (w.slope != SLOPE_UPRIGHT);
+    int64[4]:axes = [0i64, 0i64, 0i64, 0i64];
+    VariationAxisCoord:z = VariationAxisCoord{ axis_tag: 0u32, value_q16: 0i32 };
+    VariationAxisCoord[5]:at = [z, z, z, z, z];
+    int64:n = 0i64;
+    FaceId:face = f.index.rows[k].face;
+    if (facts.variable) {
+        AxisInfo[32]:all = raw no_axes();
+        int64:count = face_axes(s, face, all[0i64...32i64]) ?| 0i64;
+        int64:i = 0i64;
+        while ((i < count) && (count <= 32i64) && (n < 5i64)) decreases (count - i) {
+            AxisInfo:a = all[i];
+            bool:set = true;
+            int64:v = 0i64;
+            if (a.axis_tag == TAG_WGHT) { v = weight << 16i64; axes[0i64] = weight; }
+            else if (a.axis_tag == TAG_WDTH) { v = (width << 16i64) / 10i64; axes[1i64] = width; }
+            else if (a.axis_tag == TAG_ITAL) { v = is (leans) : 65536i64 : 0i64; axes[2i64] = axes[2i64] | (is (leans) : 1i64 : 0i64); }
+            else if (a.axis_tag == TAG_SLNT) { v = is (leans) : raw in_reach(-655360i64, a.min_q16 => int64, a.max_q16 => int64) : 0i64; axes[2i64] = axes[2i64] | (is (leans) : 2i64 : 0i64); }
+            else if (a.axis_tag == TAG_OPSZ) { int64:px = raw in_reach((w.size + 32i64) >> 6i64, (a.min_q16 => int64) >> 16i64, (a.max_q16 => int64) >> 16i64); v = px << 16i64; axes[3i64] = px; }
+            else { set = false; }
+            if (set) { at[n] = VariationAxisCoord{ axis_tag: a.axis_tag, value_q16: (raw in_reach(v, a.min_q16 => int64, a.max_q16 => int64)) =>! int32 }; n = n + 1i64; }
+            i = i + 1i64;
+        }
+    }
+    bool:bold = ((w.weight >= 600i64) && (facts.weight_high < 600i64) && !facts.colour);
+    bool:slanted = (leans && (facts.slope == SLOPE_UPRIGHT) && !facts.slants && !facts.colour);
+    int64:i = 0i64;
+    while (i < f.instances.count) decreases (f.instances.count - i) { if (raw is_instance(@f.instances[i], k, @axes, bold, slanted)) { pass i; } i = i + 1i64; }
+    Result<FontId>:font = font_create(s, face, at[0i64...n]);
+    if (font.is_error) { f.index.rows[k].state = FaceState.Broken; pass -2i64; }
+    Result<FontMetrics>:m = font_metrics(s, font.value);
+    if (m.is_error) { f.index.rows[k].state = FaceState.Broken; pass -2i64; }
+    List<int64>:known = raw list_init::<int64>(512i64);
+    i = 0i64;
+    while (i < 512i64) decreases (512i64 - i) { drop list_push(@known, -1i64); i = i + 1i64; }
+    drop list_push(@f.instances, FontInstance{ row: k, font: font.value, metrics: m.value, bold: bold, slanted: slanted, axes: axes, known: move(known) });
+    pass f.instances.count - 1i64;
+};
+func:is_instance = bool(FontInstance->:i, int64:row, int64[4]->:axes, bool:bold, bool:slanted) never fails {
+    pass (i.row == row) && (i.bold == bold) && (i.slanted == slanted) && (i.axes[0i64] == (<-axes)[0i64]) && (i.axes[1i64] == (<-axes)[1i64]) && (i.axes[2i64] == (<-axes)[2i64]) && (i.axes[3i64] == (<-axes)[3i64]);
+};
+pub func:is_colour_font = bool(Fonts->:f, int64:instance) never fails { pass f.index.rows[f.instances[instance].row].facts.colour; };
+
+// --- Chains: the fonts of a stack in their order
+pub func:font_chain = int64(Fonts->:f, FontWish:w) never fails {
+    int64:i = 0i64;
+    while (i < f.chains.count) decreases (f.chains.count - i) {
+        if (raw is_chain(@f.chains[i], @w)) { if (f.chains[i].epoch != f.index.epoch) { drop fill_chain(f, i); } pass i; }
+        i = i + 1i64;
+    }
+    List<int64>:places = raw list_init::<int64>(1024i64);
+    List<int64>:found = raw list_init::<int64>(1024i64);
+    drop list_push(@f.chains, FontChain{ wish: w, epoch: 0i64, links: raw list_init::<ChainLink>(8i64), recent: raw list_init::<int64>(8i64), found_for: move(places), found: move(found) });
+    drop fill_chain(f, f.chains.count - 1i64);
+    pass f.chains.count - 1i64;
+};
+func:is_chain = bool(FontChain->:c, FontWish->:w) never fails { pass (c.wish.families == w.families) && (c.wish.weight == w.weight) && (c.wish.width == w.width) && (c.wish.slope == w.slope) && (c.wish.size == w.size); };
+func:add_link = NIL(Fonts->:f, int64:c, fixed uint8[]:family) never fails {
+    FontWish:w = f.chains[c].wish;
+    int64:k = raw face_of_family(f, family, @w);
+    if (k < 0i64) { pass NIL; }
+    int64:i = 0i64;
+    while (i < f.chains[c].links.count) decreases (f.chains[c].links.count - i) { if (f.chains[c].links[i].row == k) { pass NIL; } i = i + 1i64; }
+    drop list_push(@f.chains[c].links, ChainLink{ row: k, instance: -1i64 });
+    pass NIL;
+};
+// Each of a list of families. Of a generic one only the first that there is
+func:add_families = NIL(Fonts->:f, int64:c, fixed uint8[]:t, bool:only_first) never fails {
+    int64:before = f.chains[c].links.count;
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) {
+        int64:to = i;
+        while ((to < t.len) && (t[to] != 44u8)) decreases (t.len - to) { to = to + 1i64; }
+        int64:from = i;
+        int64:last = to;
+        while ((from < last) && (raw is_trimmed(t[from]))) decreases (last - from) { from = from + 1i64; }
+        while ((last > from) && (raw is_trimmed(t[raw one_before(last)]))) decreases last { last = last - 1i64; }
+        if (from < last) {
+            fixed uint8[]:name = t[from...last];
+            string:more = raw generic_families(name);
+            if (((string_bytes(more)).len > 0i64) && !only_first) {
+                bool:mono = (raw same_name(name, string_bytes("monospace"))) || (raw same_name(name, string_bytes("ui-monospace")));
+                string:own = is (mono) : string_concat(f.desktop_mono, "") : string_concat(f.desktop_sans, "");
+                if ((raw same_name(name, string_bytes("system-ui"))) || mono) { drop add_link(f, c, string_bytes(own)); }
+                drop add_families(f, c, string_bytes(more), true);
+            }
+            else { drop add_link(f, c, name); if (only_first && (f.chains[c].links.count > before)) { pass NIL; } }
+        }
+        i = to + 1i64;
+    }
+    pass NIL;
+};
+func:one_before = int64(int64:i) pure never fails { pass (is (i > 0i64) : i - 1i64 : 0i64); };
+func:is_trimmed = bool(uint8:b) pure never fails { pass (b == 32u8) || (b == 9u8) || (b == 34u8) || (b == 39u8); };
+func:fill_chain = NIL(Fonts->:f, int64:c) never fails {
+    f.chains[c].epoch = f.index.epoch;
+    drop list_clear(@f.chains[c].links);
+    drop list_clear(@f.chains[c].recent);
+    drop list_clear(@f.chains[c].found_for);
+    drop list_clear(@f.chains[c].found);
+    int64:i = 0i64;
+    while (i < 1024i64) decreases (1024i64 - i) { drop list_push(@f.chains[c].found_for, -1i64); drop list_push(@f.chains[c].found, -1i64); i = i + 1i64; }
+    string:list = string_concat(f.stacks[f.chains[c].wish.families], "");
+    drop add_families(f, c, string_bytes(list), false);
+    if (f.chains[c].links.count == 0i64) { drop add_families(f, c, string_bytes("sans-serif"), false); }
+    drop add_link(f, c, string_bytes("npkgui Embedded"));
+    pass NIL;
+};
+func:link_instance = int64(Fonts->:f, ShapeSession->:s, int64:c, int64:i) never fails {
+    int64:n = f.chains[c].links[i].instance;
+    if (n != -1i64) { pass n; }
+    FontWish:w = f.chains[c].wish;
+    n = raw instance_of(f, s, f.chains[c].links[i].row, @w);
+    f.chains[c].links[i].instance = n;
+    pass n;
+};
+// The first font of a chain: whose spaces, tabs and lines count. There is always one; -1 only when there is no memory.
+pub func:first_font = int64(Fonts->:f, ShapeSession->:s, int64:c) never fails {
+    int64:i = 0i64;
+    while (i < f.chains[c].links.count) decreases (f.chains[c].links.count - i) { int64:n = raw link_instance(f, s, c, i); if (n >= 0i64) { pass n; } i = i + 1i64; }
+    pass -1i64;
+};
+
+// --- Who has a character
+pub func:instance_has = bool(Fonts->:f, ShapeSession->:s, int64:n, uint32:c) never fails {
+    int64:place = (c => int64) & 511i64;
+    int64:k = f.instances[n].known[place];
+    if ((k >= 0i64) && ((k >> 1i64) == (c => int64))) { pass (k & 1i64) == 1i64; }
+    uint32:g = nominal_glyph(s, f.index.rows[f.instances[n].row].face, c) ?| 0u32;
+    f.instances[n].known[place] = ((c => int64) << 1i64) | (is (g != 0u32) : 1i64 : 0i64);
+    pass g != 0u32;
+};
+// Also when it can be written with others: the shaper takes characters apart and puts them together
+func:can_write = bool(Fonts->:f, ShapeSession->:s, int64:n, uint32:c) never fails {
+    if (raw instance_has(f, s, n, c)) { pass true; }
+    uint32:v = c;
+    int64:turns = 4i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        Decomposition:d = raw decompose(v);
+        if (d.a == 0u32) { pass false; }
+        if (d.b != 0u32) { if (!(raw instance_has(f, s, n, d.b))) { pass false; } }
+        if (raw instance_has(f, s, n, d.a)) { pass true; }
+        v = d.a;
+    }
+    pass false;
+};
+// How well a font writes a cluster: 0 not even its first character, 1 that one, 2 all of it
+func:can_write_all = int64(Fonts->:f, ShapeSession->:s, int64:n, fixed uint8[]:t) never fails {
+    int64:how = 0i64;
+    uint32:joined = 0u32;
+    int64:at = 0i64;
+    while (at < t.len) decreases (t.len - at) {
+        Char:c = raw char_at(t, at);
+        uint32:props = raw char_props(c.c);
+        bool:unseen = raw props_ignorable(props);
+        if ((at == 0i64) && unseen) { how = 2i64; }
+        else if (!unseen) {
+            bool:good = raw can_write(f, s, n, c.c);
+            uint32:both = is (joined != 0u32) : raw compose(joined, c.c) : 0u32;
+            if (!good && (both != 0u32)) { good = raw instance_has(f, s, n, both); }
+            if (at == 0i64) { if (!good) { pass 0i64; } how = 2i64; } else if (!good) { how = 1i64; }
+            joined = is (at == 0i64) : c.c : both;
+        }
+        else if ((raw props_selector(props)) && (c.c != 65038u32) && (c.c != 65039u32) && (how == 2i64)) {
+            // A certain shape of a Han letter, for instance
+            Char:before = raw char_before(t, at);
+            if ((variation_glyph(s, f.index.rows[f.instances[n].row].face, before.c, c.c) ?| 0u32) == 0u32) { how = 1i64; }
+        }
+        at = at + c.size;
+    }
+    pass how;
+};
+// Whether a cluster is a picture in colours: by itself, or because a selector says so
+pub func:wants_colour = bool(fixed uint8[]:t) never fails {
+    Char:c = raw char_at(t, 0i64);
+    int64:r = raw text_record(c.c);
+    if (t.len <= c.size) { pass (r & REC_EMOJI) != 0i64; }
+    if ((r & REC_CAN_BE_EMOJI) == 0i64) { pass false; }
+    Char:next = raw char_at(t, c.size);
+    if (next.c == 65038u32) { pass false; }
+    if (next.c == 65039u32) { pass true; }
+    // Flags, other colours of skin, and families behind joiners
+    pass ((r & REC_EMOJI) != 0i64) || (next.c == 8205u32) || ((next.c >= 127995u32) && (next.c <= 127999u32));
+};
+
+// The font for a grapheme: an instance, or -1 when no font at all has it. `script` is its tag in ISO 15924.
+pub func:font_for = int64(Fonts->:f, ShapeSession->:s, int64:c, fixed uint8[]:t, uint32:script, HanKind:kind) never fails {
+    Char:first = raw char_at(t, 0i64);
+    bool:alone = (t.len == first.size);
+    int64:key = (first.c => int64) | ((script => int64) << 21i64) | ((kind =>! int64) << 54i64);
+    int64:place = (raw mixed(HASH_START, key)) & 1023i64;
+    if (alone) { if (f.chains[c].found_for[place] == key) { pass f.chains[c].found[place]; } }
+    int64:n = raw look_up_font(f, s, c, t, script, kind, raw wants_colour(t));
+    if (alone) { f.chains[c].found_for[place] = key; f.chains[c].found[place] = n; }
+    pass n;
+};
+func:look_up_font = int64(Fonts->:f, ShapeSession->:s, int64:c, fixed uint8[]:t, uint32:script, HanKind:kind, bool:colour) never fails {
+    int64:partly = -1i64;
+    uint32:first = (raw char_at(t, 0i64)).c;
+    // Its own fonts
+    int64:i = 0i64;
+    while (i < f.chains[c].links.count) decreases (f.chains[c].links.count - i) {
+        // One that isn't open yet is only opened when it may have the character
+        bool:maybe = (f.chains[c].links[i].instance >= 0i64);
+        if (f.chains[c].links[i].instance == -1i64) { maybe = raw facts_have_block(@f.index.rows[f.chains[c].links[i].row].facts.blocks, first); }
+        if (maybe) {
+            int64:n = raw link_instance(f, s, c, i);
+            if (n >= 0i64) {
+                int64:how = raw can_write_all(f, s, n, t);
+                if (!colour || (raw is_colour_font(f, n))) { if (how == 2i64) { pass n; } }
+                if ((how > 0i64) && (partly < 0i64)) { partly = n; }
+            }
+        }
+        i = i + 1i64;
+    }
+    // Those that helped before
+    i = 0i64;
+    while (i < f.chains[c].recent.count) decreases (f.chains[c].recent.count - i) {
+        int64:n = f.chains[c].recent[i];
+        if (raw is_right_kind(f, n, colour, script, kind)) { if ((raw can_write_all(f, s, n, t)) == 2i64) { pass n; } }
+        i = i + 1i64;
+    }
+    // Those that are known to be good for it
+    string:list = is (colour) : raw generic_families(string_bytes("emoji")) : raw script_families(script, is (kind == HanKind.Unknown) : f.han : kind);
+    int64:n = raw try_families(f, s, c, t, string_bytes(list), colour);
+    if (n >= 0i64) { pass n; }
+    // And any other, the nearest first
+    List<int64>:tried = raw list_init::<int64>(16i64);
+    int64:turns = 24i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        int64:k = raw nearest_face(f, c, first, colour, @tried);
+        if (k < 0i64) { break; }
+        drop list_push(@tried, k);
+        n = raw try_row(f, s, c, t, k);
+        if (n >= 0i64) { pass n; }
+        if ((n == -3i64) && (partly < 0i64)) { FontWish:w = f.chains[c].wish; partly = raw instance_of(f, s, k, @w); }
+    }
+    if (colour && (partly < 0i64)) { pass (raw look_up_font(f, s, c, t, script, kind, false)); }
+    pass (is (partly >= 0i64) : partly : -1i64);
+};
+// Letters of Han that helped for one language aren't right for another
+func:is_right_kind = bool(Fonts->:f, int64:n, bool:colour, uint32:script, HanKind:kind) never fails {
+    if (colour != (raw is_colour_font(f, n))) { pass false; }
+    pass (kind == HanKind.Unknown) || (script != 1214344809u32);
+};
+func:try_families = int64(Fonts->:f, ShapeSession->:s, int64:c, fixed uint8[]:t, fixed uint8[]:list, bool:colour) never fails {
+    FontWish:w = f.chains[c].wish;
+    int64:i = 0i64;
+    while (i < list.len) decreases (list.len - i) {
+        int64:to = i;
+        while ((to < list.len) && (list[to] != 44u8)) decreases (list.len - to) { to = to + 1i64; }
+        int64:k = raw face_of_family(f, list[i...to], @w);
+        if (k >= 0i64) { if (!colour || (raw row_has_colour(f, k))) { int64:n = raw try_row(f, s, c, t, k); if (n >= 0i64) { pass n; } } }
+        i = to + 1i64;
+    }
+    pass -1i64;
+};
+func:row_has_colour = bool(Fonts->:f, int64:k) never fails { pass f.index.rows[k].facts.colour; };
+// Opens a face if it has the character: an instance that writes all of it, -3 when it writes some of it, and -2 when nothing
+func:try_row = int64(Fonts->:f, ShapeSession->:s, int64:c, fixed uint8[]:t, int64:k) never fails {
+    uint32:first = (raw char_at(t, 0i64)).c;
+    if (!(raw facts_have_block(@f.index.rows[k].facts.blocks, first))) { pass -2i64; }
+    if ((f.index.rows[k].state == FaceState.Closed) && (f.index.rows[k].path.count > 0i64)) {
+        // Large fonts are only read when they will be used
+        int64:file = raw open_to_read(f.index.rows[k].path[0i64...f.index.rows[k].path.count]);
+        bool:has = raw file_has(file, f.index.rows[k].index, first);
+        drop close_it(file);
+        if (!has) { pass -2i64; }
+    }
+    FontWish:w = f.chains[c].wish;
+    int64:n = raw instance_of(f, s, k, @w);
+    if (n < 0i64) { pass -2i64; }
+    int64:how = raw can_write_all(f, s, n, t);
+    if (how == 0i64) { pass -2i64; }
+    if (how == 1i64) { pass -3i64; }
+    // At the front of those that helped
+    int64:i = 0i64;
+    while (i < f.chains[c].recent.count) decreases (f.chains[c].recent.count - i) { if (f.chains[c].recent[i] == n) { pass n; } i = i + 1i64; }
+    drop list_insert(@f.chains[c].recent, 0i64, n);
+    if (f.chains[c].recent.count > 12i64) { drop list_truncate(@f.chains[c].recent, 12i64); }
+    pass n;
+};
+func:begins_name = bool(FaceRow->:r, string:t) never fails { fixed uint8[]:b = string_bytes(t); if (r.facts.names.count < b.len) { pass false; } pass (raw same_name(r.facts.names[0i64...b.len], b)); };
+func:nearest_face = int64(Fonts->:f, int64:c, uint32:first, bool:colour, List<int64>->:tried) never fails {
+    FontWish:w = f.chains[c].wish;
+    bool:mono = false;
+    if (f.chains[c].links.count > 0i64) { mono = f.index.rows[f.chains[c].links[0i64].row].facts.monospace; }
+    int64:best = -1i64;
+    int64:least = 0i64;
+    int64:k = 0i64;
+    while (k < f.index.rows.count) decreases (f.index.rows.count - k) {
+        if (raw is_usable(f, k)) {
+            if ((f.index.rows[k].facts.colour == colour) && (raw facts_have_block(@f.index.rows[k].facts.blocks, first)) && !(raw is_listed(tried, k))) {
+                int64:d = raw distance_of(@f.index.rows[k], @w);
+                // Families of Noto are made to go with each other, those without serifs more so
+                if (!(raw begins_name(@f.index.rows[k], "Noto Sans"))) { d = d + (1i64 << 44i64); }
+                if (!(raw begins_name(@f.index.rows[k], "Noto"))) { d = d + (1i64 << 45i64); }
+                if (f.index.rows[k].facts.monospace != mono) { d = d + (1i64 << 43i64); }
+                if ((best < 0i64) || (d < least)) { best = k; least = d; }
+                else if (d == least) { if (raw comes_before(@f.index, k, best)) { best = k; } }
+            }
+        }
+        k = k + 1i64;
+    }
+    pass best;
+};
+func:is_listed = bool(List<int64>->:l, int64:v) never fails { int64:i = 0i64; while (i < (<-l).count) decreases ((<-l).count - i) { if ((<-l)[i] == v) { pass true; } i = i + 1i64; } pass false; };

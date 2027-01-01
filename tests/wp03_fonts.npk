@@ -1,0 +1,72 @@
+mod:wp03_fonts;
+
+use "./batch.npk".*;
+use "../src/system/os_files.npk".{add_all, read_whole, WholeFile};
+use "../../npktext-shape/src/api/npktext_shape_api.npk".{ShapeSession, session_init, DEFAULT_SHAPE_LIMITS, ShapeNoSlot, ShapeStaleHandle, ShapeBadFont, ShapeTooLarge, ShapeBadRange};
+use "../src/fonts/fonts.npk".*;
+use "../src/fonts/font_lists.npk".*;
+
+// What each of many wishes gets. First argument: 1 for the system's fonts, 0 only for those of this library; the last: the cases. A case is, by n[0]:
+//   0: a font file that the program brings. The answer: how many faces
+//   1: a family list, a 0, and a grapheme: weight n[1], width n[2], slope n[3], size n[4], script n[5]. The answer: instance, whether bold (1) and slanted (2) are made up, the coordinates, and the row, and as bytes the name of the family and the file
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 3i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[2i64].ptr, argv[2i64].len));
+    fixed uint8[]:b = file.bytes[0i64...file.bytes.len];
+    ShapeSession:s = raw session_init(DEFAULT_SHAPE_LIMITS);
+    string:which = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
+    bool:all = ((string_bytes(which))[0i64] == 49u8);
+    Fonts:f = raw fonts(is (all) : FontPolicy.Everything : FontPolicy.BundledOnly);
+    while (raw looks(@f)) unbounded { discard(raw look_for_fonts(@f, mono_now() + 10000000i64)); }
+    int64:at = 0i64;
+    while (at < b.len) decreases (b.len - at) {
+        Case:c = raw case_at(b, at);
+        at = c.to;
+        if (c.n[0i64] == 0i64) {
+            WholeFile:w = raw read_whole(b[c.from...c.to], 268435456i64);
+            drop answer(raw add_font(@f, @s, move(w.bytes)), 0i64, 0i64, 0i64, b[0i64...0i64]);
+            continue;
+        }
+        int64:k = c.from;
+        while ((k < c.to) && (b[k] != 0u8)) decreases (c.to - k) { k = k + 1i64; }
+        fixed uint8[]:names = b[c.from...k];
+        int64:list = raw font_families(@f, string_from_bytes(names.ptr, names.len));
+        int64:chain = raw font_chain(@f, FontWish{ families: list, weight: c.n[1i64], width: c.n[2i64], slope: c.n[3i64], size: c.n[4i64] });
+        int64:n = is (k + 1i64 >= c.to) : raw first_font(@f, @s, chain) : raw font_for(@f, @s, chain, b[(k + 1i64)...c.to], c.n[5i64] =>! uint32, HanKind.Unknown);
+        List<uint8>:o = raw list_init::<uint8>(64i64);
+        if (n < 0i64) { drop answer(n, 0i64, 0i64, 0i64, o[0i64...0i64]); continue; }
+        int64:row = f.instances[n].row;
+        k = 0i64;
+        while (f.index.rows[row].facts.names[k] != 10u8) decreases (f.index.rows[row].facts.names.count - k) { drop list_push(@o, f.index.rows[row].facts.names[k]); k = k + 1i64; }
+        drop list_push(@o, 10u8);
+        drop add_all(@o, f.index.rows[row].path[0i64...f.index.rows[row].path.count]);
+        drop answer(n, (is (f.instances[n].bold) : 1i64 : 0i64) | (is (f.instances[n].slanted) : 2i64 : 0i64), f.instances[n].axes[0i64] | (f.instances[n].axes[1i64] << 16i64) | (f.instances[n].axes[2i64] << 32i64) | (f.instances[n].axes[3i64] << 40i64), row, o[0i64...o.count]);
+    }
+    exit 0i32;
+};
+func:looks = bool(Fonts->:f) never fails { pass !f.index.walk.over; };
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

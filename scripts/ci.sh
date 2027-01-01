@@ -1,27 +1,64 @@
 #!/usr/bin/env bash
-# scripts/ci.sh — npkgui CI gate driver.
-# Runs all Phase-0 seeds at -O0 and -O2. NIKOS is required locally; set NPKGUI_ALLOW_NO_NIKOS=1
-# on hosted runners where IKOS/NIKOS is not installed.
+# scripts/ci.sh [--part K/N]
+#
+# Every gate of npkgui: the Phase-0 seeds, the proof gate, and one suite for each work package. What a suite checks is written at its top. --part 2/4 runs every fourth step, beginning with the second: several machines
+# share the work.
+#
+# The other libraries have to be checked out next to this repository. NIKOS is needed too: where it is not installed, as on hosted runners, NPKGUI_ALLOW_NO_NIKOS=1 leaves the proofs out and says so; everything else runs.
 set -euo pipefail
-repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$repo"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-allow_no_nikos="${NPKGUI_ALLOW_NO_NIKOS:-0}"
+part=1 parts=1
+if (( $# > 0 )); then
+    [[ $# == 2 && "$1" == --part && "$2" =~ ^([1-9])/([1-9])$ ]] && (( BASH_REMATCH[1] <= BASH_REMATCH[2] )) || {
+        echo "usage: scripts/ci.sh [--part K/N]" >&2
+        exit 2
+    }
+    part="${BASH_REMATCH[1]}" parts="${BASH_REMATCH[2]}"
+fi
+
+for sibling in alternative-intelligence-cp/nitpick shaglama/npk{compress,img,text-bidi,text-shape,svg,vulkan,render-fb,render-gpu,shader,render-scene,bus,audio}; do
+    [[ -d "../${sibling#*/}" ]] || {
+        echo "[ci] FAIL: ../${sibling#*/} is missing: git clone https://github.com/$sibling next to this repository" >&2
+        exit 1
+    }
+done
+
 has_nikos=0
 if command -v "${IKOS_PP:-ikos-pp}" >/dev/null 2>&1 && command -v "${IKOS_ANALYZER:-ikos-analyzer}" >/dev/null 2>&1; then
     has_nikos=1
-fi
-
-echo "=== [1/2] Phase-0 seeds (-O0 and -O2) ==="
-if (( has_nikos )); then
-    bash scripts/verify_seed.sh --require-nikos
-    echo "=== [2/2] NIKOS static analysis: PASS (included in verify_seed.sh) ==="
-    echo "[ci] 2/2 GATES GREEN"
-elif [[ "$allow_no_nikos" == "1" ]]; then
-    bash scripts/verify_seed.sh
-    echo "=== [2/2] NIKOS static analysis: SKIPPED (NPKGUI_ALLOW_NO_NIKOS=1) ==="
-    echo "[ci] 1/2 GATES GREEN (1 SKIPPED: NIKOS)"
-else
-    echo "[ci] FAIL: ikos-pp / ikos-analyzer not found (set NPKGUI_ALLOW_NO_NIKOS=1 on hosted runners)" >&2
+elif [[ "${NPKGUI_ALLOW_NO_NIKOS:-0}" != "1" ]]; then
+    echo "[ci] FAIL: ikos-pp / ikos-analyzer not found (set NPKGUI_ALLOW_NO_NIKOS=1 to do without the proofs)" >&2
     exit 1
 fi
+
+count=0 ran=0
+step() { # label, command...
+    count=$((count + 1))
+    (( (count - 1) % parts == part - 1 )) || return 0
+    echo "=== [$count] $1 ==="
+    shift
+    "$@"
+    ran=$((ran + 1))
+}
+
+if (( has_nikos )); then
+    step "Phase-0 seeds (AT-GUI-01, 03)" bash scripts/verify_seed.sh --require-nikos
+    step "the proof gate finds planted faults" python3 -B tests/nikos_gate.py
+else
+    step "Phase-0 seeds, without NIKOS (AT-GUI-01)" bash scripts/verify_seed.sh
+fi
+step "WP-29 pictures of text (AT-GUI-05, 19, 26)" python3 -B tests/wp29_paint.py
+step "WP-09 lines next to a model with HarfBuzz (AT-GUI-08, 09, 23)" python3 -B tests/wp09_lines.py
+step "WP-26 how lines stand in their box (AT-GUI-08, 23)" python3 -B tests/wp26_style.py
+step "WP-10 carets, hits and movement (AT-GUI-09, 23)" python3 -B tests/wp10_carets.py
+step "WP-27 the short way is the same (AT-GUI-24)" python3 -B tests/wp27_fast.py
+step "WP-07 where text can be cut (AT-GUI-06, 07, 25)" python3 -B tests/wp07_segments.py
+step "WP-03 which font a text gets (AT-GUI-04, 05, 22)" python3 -B tests/wp03_fonts.py
+step "WP-24 what fonts say of themselves (AT-GUI-21)" python3 -B tests/wp24_facts.py
+step "WP-24 finding the system's fonts (AT-GUI-21)" python3 -B tests/wp24_index.py
+step "WP-23 proofs, and no floating point (AT-GUI-20)" python3 -B tests/wp20_proofs.py
+step "the program of the README" python3 -B tests/wp28_readme.py
+step "the blueprint and the code agree (AT-GUI-02)" python3 -B tests/check_npkgui_plan.py
+
+echo "[ci] $ran of $count steps passed (part $part/$parts)$( (( has_nikos )) || echo ', without the proofs')"

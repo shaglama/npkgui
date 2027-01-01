@@ -1,0 +1,5 @@
+mod:ui_errors;
+
+// The errors that the libraries underneath can have, for the `failsafe` of a program. None of them comes out of a call of this library.
+pub use "../../../npktext-shape/src/contracts/errors.npk".{ShapeStaleHandle, ShapeBadRange, ShapeNoSlot, ShapeBadFont, ShapeTooLarge};
+pub use "../../../npktext-bidi/src/contracts/errors.npk".{BidiParaTooLong, BidiNoSlot, BidiStaleHandle, BidiBadRange};

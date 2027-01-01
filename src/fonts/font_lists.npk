@@ -1,0 +1,62 @@
+mod:font_lists;
+
+// Which families are good for what, by name: what fontconfig would know. The first one that there is counts. Lists are as CSS has them, with commas.
+pub func:generic_families = string(fixed uint8[]:name) never fails {
+    if (raw either(name, "sans-serif", "ui-sans-serif")) { pass "Inter,Adwaita Sans,Cantarell,Noto Sans,Ubuntu Sans,Ubuntu,Open Sans,Roboto,Source Sans 3,DejaVu Sans,Liberation Sans,Arimo,FreeSans"; }
+    if (raw either(name, "system-ui", "ui-rounded")) { pass "Inter,Adwaita Sans,Cantarell,Noto Sans,Ubuntu Sans,Ubuntu,Open Sans,Roboto,Source Sans 3,DejaVu Sans,Liberation Sans,Arimo,FreeSans"; }
+    if (raw either(name, "monospace", "ui-monospace")) { pass "JetBrains Mono,Adwaita Mono,Source Code Pro,Fira Code,Noto Sans Mono,Ubuntu Sans Mono,Ubuntu Mono,DejaVu Sans Mono,Liberation Mono,Cousine,FreeMono"; }
+    if (raw either(name, "serif", "ui-serif")) { pass "Noto Serif,Source Serif 4,Libertinus Serif,DejaVu Serif,Liberation Serif,Tinos,Gelasio,FreeSerif"; }
+    if (raw either(name, "emoji", "color-emoji")) { pass "Noto Color Emoji,Twitter Color Emoji,Twemoji,JoyPixels,OpenMoji Color,Apple Color Emoji,Segoe UI Emoji,Noto Emoji,Symbola"; }
+    if (raw either(name, "math", "math")) { pass "STIX Two Math,Latin Modern Math,Noto Sans Math,Libertinus Math,Cambria Math,DejaVu Math TeX Gyre"; }
+    pass "";
+};
+use "./font_index.npk".{same_name};
+func:either = bool(fixed uint8[]:t, string:a, string:b) never fails { pass (raw same_name(t, string_bytes(a))) || (raw same_name(t, string_bytes(b))); };
+
+// Han letters look different in each of these, though they are the same characters
+pub enum:HanKind = { Unknown; Simplified; Traditional; HongKong; Japanese; Korean; };
+// From a language as BCP 47 has it, or a locale: "zh-Hant-TW", "ja_JP.UTF-8"
+pub func:han_kind = HanKind(fixed uint8[]:t) never fails {
+    if (t.len < 2i64) { pass HanKind.Unknown; }
+    bool:over = (t.len == 2i64);
+    if (!over) { over = ((t[2i64] == 45u8) || (t[2i64] == 95u8) || (t[2i64] == 46u8)); }
+    if (!over) { pass HanKind.Unknown; }
+    if (raw same_name(t[0i64...2i64], string_bytes("ja"))) { pass HanKind.Japanese; }
+    if (raw same_name(t[0i64...2i64], string_bytes("ko"))) { pass HanKind.Korean; }
+    if (!(raw same_name(t[0i64...2i64], string_bytes("zh")))) { pass HanKind.Unknown; }
+    HanKind:k = HanKind.Simplified;
+    int64:i = 3i64;
+    while (i < t.len) decreases (t.len - i) {
+        int64:to = i;
+        while ((to < t.len) && (t[to] != 45u8) && (t[to] != 95u8) && (t[to] != 46u8)) decreases (t.len - to) { to = to + 1i64; }
+        fixed uint8[]:w = t[i...to];
+        if ((raw same_name(w, string_bytes("HK"))) || (raw same_name(w, string_bytes("MO")))) { pass HanKind.HongKong; }
+        if ((raw same_name(w, string_bytes("Hant"))) || (raw same_name(w, string_bytes("TW")))) { k = HanKind.Traditional; }
+        i = to + 1i64;
+    }
+    pass k;
+};
+// For a script, as the four letters of ISO 15924. Most are written well by the family of Noto with its name, which `noto_name` gives.
+pub func:script_families = string(uint32:script, HanKind:kind) never fails {
+    string:han = "Noto Sans CJK SC,Noto Sans SC,Source Han Sans SC,WenQuanYi Micro Hei,WenQuanYi Zen Hei,Droid Sans Fallback,AR PL UMing CN,Noto Sans CJK TC,Noto Sans CJK JP,Noto Sans CJK KR";
+    pick (kind) {
+        (HanKind.Traditional) { han = "Noto Sans CJK TC,Noto Sans TC,Source Han Sans TC,AR PL UMing TW,Noto Sans CJK HK,Noto Sans CJK SC,Droid Sans Fallback,WenQuanYi Zen Hei"; },
+        (HanKind.HongKong) { han = "Noto Sans CJK HK,Noto Sans HK,Source Han Sans HK,Noto Sans CJK TC,Noto Sans TC,AR PL UMing HK,Noto Sans CJK SC,Droid Sans Fallback"; },
+        (HanKind.Japanese) { han = "Noto Sans CJK JP,Noto Sans JP,Source Han Sans,Source Han Sans JP,IPAexGothic,IPAGothic,VL Gothic,TakaoPGothic,Noto Sans CJK SC,Droid Sans Fallback"; },
+        (HanKind.Korean) { han = "Noto Sans CJK KR,Noto Sans KR,Source Han Sans K,Source Han Sans KR,NanumGothic,Baekmuk Gulim,UnDotum,Noto Sans CJK SC,Droid Sans Fallback"; },
+        (*) { }
+    }
+    pick (script) {
+        (1214344809u32, 1114599535u32) { pass han; },                                                                         // Hani, Bopo
+        (1214870113u32, 1264676449u32) { pass "Noto Sans CJK JP,Noto Sans JP,Source Han Sans,Source Han Sans JP,IPAexGothic,IPAGothic,VL Gothic,TakaoPGothic,Noto Sans CJK SC,Droid Sans Fallback"; },         // Hira, Kana
+        (1214344807u32) { pass "Noto Sans CJK KR,Noto Sans KR,Source Han Sans K,Source Han Sans KR,NanumGothic,Baekmuk Gulim,UnDotum,Noto Sans CJK SC"; },                                                       // Hang
+        (1281455214u32, 1198679403u32, 1132032620u32) { pass "Inter,Noto Sans,DejaVu Sans,Liberation Sans,Roboto,FreeSans"; },                                                                                 // Latn, Grek, Cyrl
+        (1098015074u32) { pass "Noto Sans Arabic,Noto Sans Arabic UI,Noto Naskh Arabic,Noto Naskh Arabic UI,Vazirmatn,DejaVu Sans,Amiri,Scheherazade New,Noto Kufi Arabic,KacstBook,FreeSans"; },                // Arab
+        (1214603890u32) { pass "Noto Sans Hebrew,DejaVu Sans,Liberation Sans,Noto Serif Hebrew,David CLM,FreeSans"; },                                                                                         // Hebr
+        (1147500129u32) { pass "Noto Sans Devanagari,Noto Sans Devanagari UI,Noto Serif Devanagari,Lohit Devanagari,Gargi,Nakula,FreeSans"; },                                                                 // Deva
+        (1113943655u32) { pass "Noto Sans Bengali,Noto Sans Bengali UI,Noto Serif Bengali,Lohit Bengali,Mukti,FreeSans"; },                                                                                    // Beng
+        (1416126825u32) { pass "Noto Sans Thai Looped,Noto Sans Thai,Noto Sans Thai UI,Noto Serif Thai,Loma,Waree,Garuda,FreeSerif"; },                                                                        // Thai
+        (1517910393u32, 1517517165u32) { pass "Noto Sans Symbols,Noto Sans Symbols 2,Noto Sans Symbols2,DejaVu Sans,Noto Sans Math,Symbola,FreeSerif,FreeMono"; },                                             // Zyyy, Zsym
+        (*) { pass ""; }
+    }
+};

@@ -1,6 +1,5 @@
-# Phase-0 seed gates (scripts/ci.sh) on a GitHub-hosted runner.
-# Tools come from .github/ci/pins.env and are checked by sha256; nothing here uses a secret.
-# NIKOS is not available on hosted runners, so it is skipped with NPKGUI_ALLOW_NO_NIKOS=1.
+# Every gate of scripts/ci.sh on GitHub-hosted runners, in four parts.
+# Tools and the other libraries come from .github/ci/pins.env, and fonts and Unicode's files from tests/assets.lock; all are checked by sha256, and nothing here uses a secret. NIKOS is not available on hosted runners, so its proofs are left out there (NPKGUI_ALLOW_NO_NIKOS=1).
 name: CI
 
 on:
@@ -16,13 +15,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  seeds:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+  gates:
+    name: gates ${{ matrix.part }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/4", "2/4", "3/4", "4/4"]
+    defaults:
+      run:
+        working-directory: npkgui
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: npkgui
           persist-credentials: false
 
       - name: Read pins
@@ -31,16 +39,25 @@ jobs:
           source .github/ci/pins.env
           echo "npkc=$NITPICK_COMMIT" >> "$GITHUB_OUTPUT"
 
-      - name: Tool cache (keyed by the compiler commit and the CI files)
+      - name: Check out Nitpick and the libraries beside it
+        run: bash .github/ci/get-siblings.sh
+
+      - name: Tool cache (keyed by compiler commit and CI files)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/npkgui-tools
-          key: npkgui-tools-ubuntu-24.04-npkc-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**') }}
+          key: npkgui-tools-ubuntu-26.04-npkc-${{ steps.pins.outputs.npkc }}-${{ hashFiles('npkgui/.github/ci/**') }}
 
-      - name: Set up pinned tools
+      - name: Cache of fonts and Unicode's files
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/npkgui/assets
+          key: npkgui-assets-${{ hashFiles('npkgui/tests/assets.lock') }}
+
+      - name: Set up pinned tools and assets
         run: bash .github/ci/setup-tools.sh "$HOME/npkgui-tools"
 
       - name: Run gates
         run: |
           source "$HOME/npkgui-tools/env.sh"
-          bash scripts/ci.sh
+          bash scripts/ci.sh --part ${{ matrix.part }}

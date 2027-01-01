@@ -1,0 +1,160 @@
+mod:layout_player;
+
+use "./batch.npk".*;
+use "./layout_case.npk".*;
+use "../src/system/os_files.npk".{add_all};
+use "../../npktext-shape/src/contracts/ot_types.npk".{DEFAULT_SHAPE_LIMITS};
+use "../../npktext-shape/src/session/shape_session.npk".{ShapeSession, session_init};
+use "../../npktext-bidi/src/contracts/bidi_types.npk".{SpoofDiag};
+use "../src/fonts/fonts.npk".{FontPolicy};
+use "../src/text/paragraph.npk".*;
+use "../src/text/text_lines.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+
+// Lays the paragraphs of its cases out, and says everything about them: see layout_case.npk
+func:tell_lines = NIL(TextEngine->:e, Paragraph->:p, bool:glyphs, List<uint8>->:o) never fails {
+    List<PlacedGlyph>:places = raw list_init::<PlacedGlyph>(64i64);
+    int64:i = 0i64;
+    while (i < p.lines.count) decreases (p.lines.count - i) {
+        TextLine:l = p.lines[i];
+        drop put(o, `L &{l.from} &{l.to} &{l.shown_to} &{l.x} &{l.width} &{l.top} &{l.height} &{l.baseline} &{l.top_px} &{l.height_px} &{l.baseline_px} &{l.hidden_from} &{l.hidden_to} &{raw bit(l.rtl)} &{raw bit(l.hard)} &{l.gaps} &{l.gap_more}`);
+        int64:k = 0i64;
+        while (glyphs && (k < l.runs)) decreases (l.runs - k) {
+            TextRun:r = p.runs[l.first_run + k];
+            drop put(o, `R &{r.kind =>! int64} &{r.from} &{r.to} &{r.level} &{r.font} &{r.x} &{r.width} &{r.style} &{raw bit(r.own)}`);
+            drop list_clear(@places);
+            drop run_glyphs(e, p, @l, @r, @places);
+            int64:g = 0i64;
+            while (g < places.count) decreases (places.count - g) { drop put(o, `G &{places[g].glyph => int64} &{places[g].cluster} &{places[g].x} &{places[g].y}`); g = g + 1i64; }
+            k = k + 1i64;
+        }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+func:tell_carets = NIL(TextEngine->:e, Paragraph->:p, List<uint8>->:o) never fails {
+    int64:i = 0i64;
+    while (i < p.stops.count) decreases (p.stops.count - i) {
+        int64:at = (p.stops[i].at => int64);
+        int64:side = 0i64;
+        while (side < 2i64) decreases (2i64 - side) {
+            TextPlace:q = TextPlace{ at: at, upstream: side == 1i64 };
+            Caret:c = raw caret_at(e, p, q);
+            drop put(o, `C &{at} &{side} &{c.line} &{c.x} &{raw bit(c.rtl)} &{raw bit(c.split)} &{c.other_x}`);
+            int64:m = 0i64;
+            while (m < 10i64) decreases (10i64 - m) { Moved:v = raw move_place(e, p, q, raw move_at(m), c.x); drop put(o, `M &{m} &{v.place.at} &{raw bit(v.place.upstream)} &{raw bit(v.left)}`); m = m + 1i64; }
+            side = side + 1i64;
+        }
+        i = i + 1i64;
+    }
+    // What is behind a few pieces of it
+    List<TextBox>:boxes = raw list_init::<TextBox>(8i64);
+    i = 0i64;
+    while (i < p.stops.count) decreases (p.stops.count - i) {
+        int64:k = i + 1i64 + ((i * 7i64) % 11i64);
+        if (k < p.stops.count) {
+            drop list_clear(@boxes);
+            drop boxes_of(e, p, (p.stops[i].at => int64), (p.stops[k].at => int64), @boxes);
+            int64:n = 0i64;
+            while (n < boxes.count) decreases (boxes.count - n) { drop put(o, `X &{(p.stops[i].at => int64)} &{(p.stops[k].at => int64)} &{boxes[n].line} &{boxes[n].x0} &{boxes[n].x1}`); n = n + 1i64; }
+        }
+        i = i + 3i64;
+    }
+    pass NIL;
+};
+func:tell_hits = NIL(TextEngine->:e, Paragraph->:p, List<uint8>->:o) never fails {
+    int64:i = 0i64;
+    while (i < p.lines.count) decreases (p.lines.count - i) {
+        int64:x = -640i64;
+        while (x < p.width + 1280i64) decreases (p.width + 1280i64 - x) {
+            TextPlace:q = raw place_at(e, p, p.lines[i].x + x, p.lines[i].top + (p.lines[i].height / 2i64));
+            drop put(o, `H &{i} &{p.lines[i].x + x} &{q.at} &{raw bit(q.upstream)}`);
+            x = x + 197i64;
+        }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    fixed uint8[]:b = file.bytes[0i64...file.bytes.len];
+    ShapeSession:s = raw session_init(DEFAULT_SHAPE_LIMITS);
+    TextEngine:e = raw text_engine(FontPolicy.BundledOnly);
+    int64:at = 0i64;
+    while (at < b.len) decreases (b.len - at) {
+        Case:c = raw case_at(b, at);
+        at = c.to;
+        CaseText:x = raw paragraph_of_case(@e, @s, b, @c);
+        bool:code = x.code;
+        Paragraph:p = move(x.p);
+        int64:tell = c.n[5i64] >> 32i64;
+        int64:i = 0i64;
+        int64:k = 0i64;
+        int64:began = mono_now();
+        int64:shaped = e.shaped;
+        NaturalWidths:w = raw natural_widths(@e, @s, @p);
+        int64:first = e.shaped - shaped;
+        int64:mid = mono_now();
+        drop lay_out(@e, @s, @p, c.n[0i64]);
+        int64:over = mono_now();
+        List<uint8>:o = raw list_init::<uint8>(4096i64);
+        drop put(@o, `P &{p.width} &{p.height} &{raw bit(p.cut)} &{w.least} &{w.most} &{first} &{e.shaped - shaped - first}`);
+        if (tell == 16i64) {
+            // Fifty widths, one after the other, as when somebody pulls at a window
+            int64:before = e.shaped;
+            int64:lines = 0i64;
+            i = 0i64;
+            while (i < 50i64) decreases (50i64 - i) { drop lay_out(@e, @s, @p, c.n[0i64] + (i * 1280i64)); lines = lines + p.lines.count; i = i + 1i64; }
+            drop answer(mid - began, mono_now() - over, e.shaped - before, lines, o[0i64...o.count]);
+            continue;
+        }
+        if (tell == 8i64) { drop answer(mid - began, over - mid, 0i64, 0i64, o[0i64...o.count]); continue; }
+        drop tell_lines(@e, @p, (tell & 1i64) != 0i64, @o);
+        if (code) { List<SpoofDiag>:t = raw tricks_in(@p); i = 0i64; while (i < t.count) decreases (t.count - i) { drop put(@o, `T &{t[i].byte_off} &{t[i].cp => int64} &{t[i].flag => int64}`); i = i + 1i64; } }
+        if ((tell & 2i64) != 0i64) { drop tell_carets(@e, @p, @o); }
+        if ((tell & 4i64) != 0i64) { drop tell_hits(@e, @p, @o); }
+        i = 0i64;
+        while (i < e.fonts.instances.count) decreases (e.fonts.instances.count - i) {
+            List<uint8>:name = raw list_init::<uint8>(64i64);
+            int64:row = e.fonts.instances[i].row;
+            k = 0i64;
+            while (e.fonts.index.rows[row].facts.names[k] != 10u8) decreases (e.fonts.index.rows[row].facts.names.count - k) { drop list_push(@name, e.fonts.index.rows[row].facts.names[k]); k = k + 1i64; }
+            drop add_all(@o, string_bytes("N "));
+            drop add_all(@o, name[0i64...name.count]);
+            drop list_push(@o, 10u8);
+            i = i + 1i64;
+        }
+        drop answer(0i64, 0i64, 0i64, 0i64, o[0i64...o.count]);
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};
