@@ -44,12 +44,14 @@ class Played(services.Desktop):
         self.enabled, self.reader, self.known, self.events, self.unembedded = reader, False, True, ["object:", "window:"], 0
         self.buses, self.unanswered, self.signals, self.answers = [self.session, self.bus], [], [], []
         self.wants_keys = True                                  # an input method that writes something else for each key
+        self.met = False                                        # the program has said to the bus of assistive technologies that it is there
 
     def serve(self, bus, m) -> bool:
         if m.member == "ProcessKeyEvent" and not self.wants_keys and m.member not in self.hold:
             self.calls.append(m)
             bus.answer(m, "b", False, sender=m.destination)
             return True
+        self.met = self.met or m.member == "Embed"
         return atspi.Room.serve(self, bus, m) or (bus is self.session and super().serve(bus, m))
 
     status = atspi.Room.status
@@ -86,6 +88,7 @@ class Played(services.Desktop):
 
     def ask(self, id, interface: str, member: str, signature: str = "", *values):
         """What the program answers to somebody who can't see, or the name of its error"""
+        self.until(lambda: self.met, "for the program on the bus of assistive technologies")
         path = id if isinstance(id, str) else desktop.path_of(id)
         serial = self.bus.send(dbus.CALL, signature, list(values), sender=atspi.AT, path=path, interface=interface if "." in interface else desktop.A + interface, member=member)
         a, = self.until(lambda: [m for m in self.answers if m.reply_serial == serial], f"for {member} of {path}")
