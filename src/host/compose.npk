@@ -1,0 +1,184 @@
+mod:compose;
+
+// Several keys that write one character: the compose key, and dead keys. The sequences are those of libX11 for en_US.UTF-8, and a file ~/.XCompose may bring others.
+use "../system/hash_index.npk".*;
+use "../system/os_files.npk".{add_all};
+use "./keysym_table.npk".*;
+use "./compose_table.npk".*;
+use "./keymap.npk".{sym_named, NO_SYM};
+
+// Sequences in order; each begins where `starts` says and ends where the next one begins
+pub struct:ComposeTable = { List<uint32>:syms; List<int64>:starts; List<uint8>:text; List<int64>:text_at; };
+#[derive(Copy)]
+pub struct:ComposeState = { int64:low; int64:high; int64:depth; };      // the sequences that begin with what was pressed so far
+#[derive(Copy)]
+pub enum:ComposeEnd = { Nothing; GoesOn; Written; Dropped; };          // Nothing: the key has nothing to do with it. Dropped: what was begun leads nowhere, and this key is gone with it
+pub func:compose_state = ComposeState() pure never fails { pass ComposeState{ low: 0i64, high: -1i64, depth: 0i64 }; };
+pub func:usual_compose = ComposeTable() never fails {
+    ComposeTable:t = ComposeTable{ syms: raw list_init::<uint32>(SEQUENCES.len), starts: raw list_init::<int64>(BEGINS.len), text: raw list_init::<uint8>(WRITTEN.len), text_at: raw list_init::<int64>(WRITTEN_AT.len) };
+    int64:i = 0i64;
+    while (i < SEQUENCES.len) decreases (SEQUENCES.len - i) { drop list_push(@t.syms, SEQUENCES[i]); i = i + 1i64; }
+    i = 0i64;
+    while (i < BEGINS.len) decreases (BEGINS.len - i) { drop list_push(@t.starts, BEGINS[i] => int64); drop list_push(@t.text_at, WRITTEN_AT[i] => int64); i = i + 1i64; }
+    drop add_all(@t.text, WRITTEN[0i64...WRITTEN.len]);
+    pass move(t);
+};
+func:sym_of = int64(ComposeTable->:t, int64:sequence, int64:depth) never fails { int64:at = t.starts[sequence] + depth; pass (is (at < t.starts[sequence + 1i64]) : t.syms[at] => int64 : -1i64); };
+// The first sequence between two whose sym at this depth isn't below `s`
+func:first_with = int64(ComposeTable->:t, int64:low, int64:high, int64:depth, int64:s) never fails {
+    int64:a = low;
+    int64:z = high;
+    while (a < z) decreases (z - a) { int64:mid = (a + z) / 2i64; if ((raw sym_of(t, mid, depth)) < s) { a = mid + 1i64; } else { z = mid; } }
+    pass a;
+};
+// Keys that only change what others mean don't count
+func:only_changes = bool(uint32:s) pure never fails { pass ((s >= 65505u32) && (s <= 65518u32)) || ((s >= 65025u32) && (s <= 65041u32)) || (s == 65406u32) || (s == 65407u32); };
+// The next key. What is written goes into `out`
+pub func:compose_key = ComposeEnd(ComposeTable->:t, ComposeState->:s, uint32:sym, List<uint8>->:out) never fails {
+    if ((sym == NO_SYM) || (raw only_changes(sym))) { pass is (s.depth > 0i64) : ComposeEnd.GoesOn : ComposeEnd.Nothing; }
+    int64:count = t.starts.count - 1i64;
+    int64:low = is (s.depth == 0i64) : 0i64 : s.low;
+    int64:high = is (s.depth == 0i64) : count : s.high;
+    int64:a = raw first_with(t, low, high, s.depth, sym => int64);
+    int64:z = raw first_with(t, a, high, s.depth, (sym => int64) + 1i64);
+    bool:began = s.depth > 0i64;
+    if (a >= z) { s.depth = 0i64; pass is (began) : ComposeEnd.Dropped : ComposeEnd.Nothing; }
+    if (t.starts[a + 1i64] - t.starts[a] == s.depth + 1i64) {
+        int64:i = t.text_at[a];
+        while (i < t.text_at[a + 1i64]) decreases (t.text_at[a + 1i64] - i) { drop list_push(out, t.text[i]); i = i + 1i64; }
+        s.depth = 0i64;
+        pass ComposeEnd.Written;
+    }
+    s.low = a;
+    s.high = z;
+    s.depth = s.depth + 1i64;
+    pass ComposeEnd.GoesOn;
+};
+
+// --- A file of one's own: <Multi_key> <o> <slash> : "ø" oslash, and include "%L" for the usual ones
+struct:OwnSequence = { List<uint32>:syms; List<uint8>:text; };
+fixed int64:MOST_OWN = 20000i64;
+pub func:read_compose = ComposeTable(fixed uint8[]:b, ComposeTable->:usual) never fails {
+    HashIndex:names = raw hash_index();
+    string:words = raw keysym_names();
+    fixed uint8[]:w = string_bytes(words);
+    int64:from = 0i64;
+    int64:i = 0i64;
+    int64:n = 0i64;
+    while (i < w.len) decreases (w.len - i) { if (w[i] == 32u8) { drop remember(@names, raw hash_of(w[from...i], HASH_START), KEYSYMS[n] => int64); from = i + 1i64; n = n + 1i64; } i = i + 1i64; }
+    List<OwnSequence>:own = raw list_init::<OwnSequence>(16i64);
+    bool:includes = false;
+    i = 0i64;
+    while ((i < b.len) && (own.count < MOST_OWN)) decreases (b.len - i) {
+        int64:stop = i;
+        while (stop < b.len) decreases (b.len - stop) { if (b[stop] == 10u8) { break; } stop = stop + 1i64; }
+        int64:at = i;
+        List<uint32>:syms = raw list_init::<uint32>(4i64);
+        List<uint8>:text = raw list_init::<uint8>(4i64);
+        bool:good = true;
+        bool:seen = false;
+        while ((at < stop) && !seen) decreases (stop - at) {
+            uint8:c = b[at];
+            if (c == 35u8) { break; }
+            if (c == 60u8) {
+                int64:k = at + 1i64;
+                while (k < stop) decreases (stop - k) { if (b[k] == 62u8) { break; } k = k + 1i64; }
+                uint32:s = raw sym_named(@names, b[(at + 1i64)...k]);
+                if (s == NO_SYM) { good = false; }
+                drop list_push(@syms, s);
+                at = is (k < stop) : k + 1i64 : stop;
+            }
+            else if (c == 58u8) {
+                // "text", with \ before what is meant as it is, and for numbers
+                at = at + 1i64;
+                while (at < stop) decreases (stop - at) { if (b[at] == 34u8) { break; } at = at + 1i64; }
+                at = raw lower(at + 1i64, stop);
+                while (at < stop) decreases (stop - at) {
+                    if (b[at] == 34u8) { break; }
+                    if ((b[at] == 92u8) && (at + 1i64 < stop)) {
+                        at = at + 1i64;
+                        if ((b[at] >= 48u8) && (b[at] <= 55u8)) { int64:v = 0i64; int64:k = 0i64; while ((k < 3i64) && (at < stop)) decreases (3i64 - k) { if ((b[at] < 48u8) || (b[at] > 55u8)) { break; } v = (v * 8i64) + (b[at] => int64) - 48i64; at = at + 1i64; k = k + 1i64; } if ((v > 0i64) && (v < 256i64)) { drop list_push(@text, v =>! uint8); } continue; }
+                    }
+                    drop list_push(@text, b[at]);
+                    at = at + 1i64;
+                }
+                seen = true;
+            }
+            else if ((syms.count == 0i64) && (c == 105u8)) { includes = true; break; }
+            else { at = at + 1i64; }
+        }
+        if (good && seen && (syms.count > 0i64) && (syms.count <= 16i64) && (text.count > 0i64)) { drop list_push(@own, OwnSequence{ syms: move(syms), text: move(text) }); }
+        i = stop + 1i64;
+    }
+    // Own ones count more than the usual ones, and the last of two that are the same, or of which one begins the other
+    ComposeTable:t = ComposeTable{ syms: raw list_init::<uint32>(1024i64), starts: raw list_init::<int64>(256i64), text: raw list_init::<uint8>(1024i64), text_at: raw list_init::<int64>(256i64) };
+    List<int64>:order = raw list_init::<int64>(own.count + 1i64);
+    i = 0i64;
+    while (i < own.count) decreases (own.count - i) {
+        int64:low = 0i64;
+        int64:high = order.count;
+        int64:same = -1i64;
+        while (low < high) decreases (high - low) { int64:mid = (low + high) / 2i64; int64:d = raw order_of(@own, order[mid], i); if (d == 0i64) { same = mid; low = high; } else if (d < 0i64) { low = mid + 1i64; } else { high = mid; } }
+        if (same >= 0i64) {
+            // All that begin with it, or that it begins with, are gone
+            int64:first = same;
+            while (first > 0i64) decreases first { if ((raw order_of(@own, order[first - 1i64], i)) != 0i64) { break; } first = first - 1i64; }
+            int64:stop = same + 1i64;
+            while (stop < order.count) decreases (order.count - stop) { if ((raw order_of(@own, order[stop], i)) != 0i64) { break; } stop = stop + 1i64; }
+            order[first] = i;
+            int64:k = stop;
+            while (k < order.count) decreases (order.count - k) { order[first + 1i64 + k - stop] = order[k]; k = k + 1i64; }
+            drop list_truncate(@order, order.count - (stop - first - 1i64));
+        }
+        else { drop list_push(@order, i); int64:k = order.count - 1i64; while (k > low) decreases k { order[k] = order[k - 1i64]; k = k - 1i64; } order[low] = i; }
+        i = i + 1i64;
+    }
+    int64:u = 0i64;
+    int64:all = is (includes) : usual.starts.count - 1i64 : 0i64;
+    i = 0i64;
+    while ((i < order.count) || (u < all)) decreases ((order.count - i) + (all - u)) {
+        int64:d = is (i >= order.count) : 1i64 : (is (u >= all) : -1i64 : raw own_or_usual(@own, order[i], usual, u));
+        if (d == 2i64) { u = u + 1i64; continue; }               // one of them begins with the other: the own one counts
+        if (d <= 0i64) { drop put_sequence(@t, @own, order[i]); i = i + 1i64; if (d == 0i64) { u = u + 1i64; } }
+        else {
+            drop list_push(@t.starts, t.syms.count);
+            drop list_push(@t.text_at, t.text.count);
+            int64:k = usual.starts[u];
+            while (k < usual.starts[u + 1i64]) decreases (usual.starts[u + 1i64] - k) { drop list_push(@t.syms, usual.syms[k]); k = k + 1i64; }
+            k = usual.text_at[u];
+            while (k < usual.text_at[u + 1i64]) decreases (usual.text_at[u + 1i64] - k) { drop list_push(@t.text, usual.text[k]); k = k + 1i64; }
+            u = u + 1i64;
+        }
+    }
+    drop list_push(@t.starts, t.syms.count);
+    drop list_push(@t.text_at, t.text.count);
+    pass move(t);
+};
+func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+func:put_sequence = NIL(ComposeTable->:t, List<OwnSequence>->:own, int64:i) never fails {
+    drop list_push(@t.starts, t.syms.count);
+    drop list_push(@t.text_at, t.text.count);
+    int64:k = 0i64;
+    int64:n = (<-own)[i].syms.count;
+    while (k < n) decreases (n - k) { drop list_push(@t.syms, (<-own)[i].syms[k]); k = k + 1i64; }
+    k = 0i64;
+    n = (<-own)[i].text.count;
+    while (k < n) decreases (n - k) { drop list_push(@t.text, (<-own)[i].text[k]); k = k + 1i64; }
+    pass NIL;
+};
+// -1, 0 or 1; 0 also when one begins with the other
+func:order_of = int64(List<OwnSequence>->:l, int64:a, int64:b) never fails {
+    int64:n = (<-l)[a].syms.count;
+    int64:m = (<-l)[b].syms.count;
+    int64:k = 0i64;
+    while ((k < n) && (k < m)) decreases (n - k) { uint32:x = (<-l)[a].syms[k]; uint32:y = (<-l)[b].syms[k]; if (x != y) { pass is (x < y) : -1i64 : 1i64; } k = k + 1i64; }
+    pass 0i64;
+};
+// The same between an own one and a usual one; 2 when one only begins with the other
+func:own_or_usual = int64(List<OwnSequence>->:l, int64:a, ComposeTable->:t, int64:u) never fails {
+    int64:n = (<-l)[a].syms.count;
+    int64:m = t.starts[u + 1i64] - t.starts[u];
+    int64:k = 0i64;
+    while ((k < n) && (k < m)) decreases (n - k) { uint32:x = (<-l)[a].syms[k]; uint32:y = t.syms[t.starts[u] + k]; if (x != y) { pass is (x < y) : -1i64 : 1i64; } k = k + 1i64; }
+    pass is (n == m) : 0i64 : 2i64;
+};

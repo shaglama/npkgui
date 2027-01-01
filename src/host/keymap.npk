@@ -1,0 +1,682 @@
+mod:keymap;
+
+// What the keys of a keyboard mean: a keymap in XKB's text form, as a Wayland compositor sends it, or from the answers of an X server, and then which keysym a key gives with these modifiers and this layout, and what it writes. The text comes from
+// another program: it is bounded in size and depth, and what can't be understood leaves keys without a meaning.
+use "../system/hash_index.npk".*;
+use "./keysym_table.npk".*;
+
+pub fixed uint32:NO_SYM = 0u32;
+fixed int64:MOST_TEXT = 1048576i64;
+fixed int64:MOST_CODE = 4096i64;
+// Bits of a mask of modifiers: the eight real ones, and behind them the virtual ones, which stand for real ones until everything is read
+pub fixed uint32:REAL_SHIFT = 1u32;
+pub fixed uint32:REAL_LOCK = 2u32;
+pub fixed uint32:REAL_CTRL = 4u32;
+#[derive(Copy)]
+struct:TypeEntry = { uint32:mods; uint32:mask; uint32:keeps; int64:level; };            // `mods` as written, `mask` real; `keeps`: those that count further
+#[derive(Copy)]
+pub struct:KeyType = { uint32:mods; uint32:mask; int64:first; int64:count; int64:levels; int64:name; };      // entries of `entries`; the name is a hash
+#[derive(Copy)]
+pub struct:KeyGroup = { int64:kind; int64:first; int64:levels; };       // of `types`, and keysyms of `syms`
+#[derive(Copy)]
+pub struct:KeyRow = { int64:first; int64:groups; uint32:modmap; uint32:vmods; bool:repeats; bool:own; int64:out_of; int64:redirect; };        // groups of `groups`. `own`: nothing is derived from its symbols. out_of: 0 wraps, 1 the last one, 2 `redirect`
+#[derive(Copy)]
+struct:Interpret = { uint32:sym; bool:any_sym; int64:test; uint32:mods; int64:vmod; bool:first_level; bool:repeats; };      // test 0 none of, 1 any or none, 2 any, 3 all, 4 exactly
+pub struct:Keymap = {
+    bool:ok;
+    List<KeyRow>:keys;                          // by keycode, as X counts them: 8 more than evdev
+    List<KeyGroup>:groups; List<uint32>:syms; List<KeyType>:types; List<TypeEntry>:entries;
+    uint32[24]:virtual;                         // the real modifiers of each virtual one
+    uint32:alt; uint32:super; uint32:num; uint32:level3; uint32:level5; uint32:meta;        // real ones
+    int64:layouts;
+};
+pub func:empty_keymap = Keymap() never fails {
+    pass Keymap{ ok: false, keys: raw list_init::<KeyRow>(256i64), groups: raw list_init::<KeyGroup>(256i64), syms: raw list_init::<uint32>(1024i64), types: raw list_init::<KeyType>(32i64), entries: raw list_init::<TypeEntry>(128i64), virtual: [], alt: 0u32, super: 0u32, num: 0u32, level3: 0u32,
+                 level5: 0u32, meta: 0u32, layouts: 1i64 };
+};
+
+// --- Words of the text
+#[derive(Copy)]
+enum:WordKind = { Done; Name; Key; Text; Number; Mark; };
+#[derive(Copy)]
+struct:XkbWord = { WordKind:kind; int64:from; int64:to; int64:n; };     // of Mark `n` is the character
+struct:XkbReader = {
+    int64:at; XkbWord:now; bool:bad;
+    Keymap:k;
+    HashIndex:names; List<uint32>:syms_of;      // keysyms by their names
+    HashIndex:codes; List<int64>:code_of;       // keycodes by theirs
+    List<int64>:vmod_names; uint32:known;       // hashes of the names of virtual modifiers; which of them are said to be something
+    List<Interpret>:interprets; bool:all_first_level; bool:all_repeat;
+};
+func:is_name = bool(uint8:c) pure never fails { pass ((c >= 97u8) && (c <= 122u8)) || ((c >= 65u8) && (c <= 90u8)) || ((c >= 48u8) && (c <= 57u8)) || (c == 95u8); };
+func:hex_of = int64(uint8:c) pure never fails { if ((c >= 48u8) && (c <= 57u8)) { pass (c => int64) - 48i64; } if ((c >= 97u8) && (c <= 102u8)) { pass (c => int64) - 87i64; } if ((c >= 65u8) && (c <= 70u8)) { pass (c => int64) - 55i64; } pass -1i64; };
+func:next_word = NIL(XkbReader->:r, fixed uint8[]:t) never fails {
+    int64:i = r.at;
+    while (i < t.len) decreases (t.len - i) {
+        uint8:c = t[i];
+        bool:comment = c == 35u8;
+        if ((c == 47u8) && (i + 1i64 < t.len)) { if (t[i + 1i64] == 47u8) { comment = true; } }
+        if (comment) { while (i < t.len) decreases (t.len - i) { if (t[i] == 10u8) { break; } i = i + 1i64; } continue; }
+        if ((c > 32u8) && (c < 127u8)) { break; }
+        i = i + 1i64;
+    }
+    if (i >= t.len) { r.at = i; r.now = XkbWord{ kind: WordKind.Done, from: i, to: i, n: 0i64 }; pass NIL; }
+    int64:from = i;
+    uint8:c = t[i];
+    if (c == 60u8) {
+        i = i + 1i64;
+        while (i < t.len) decreases (t.len - i) { if (t[i] == 62u8) { break; } i = i + 1i64; }
+        r.now = XkbWord{ kind: WordKind.Key, from: from + 1i64, to: i, n: 0i64 };
+        r.at = is (i < t.len) : i + 1i64 : i;
+        pass NIL;
+    }
+    if (c == 34u8) {
+        i = i + 1i64;
+        while (i < t.len) decreases (t.len - i) { if (t[i] == 34u8) { break; } if (t[i] == 92u8) { i = i + 1i64; } i = i + 1i64; }
+        if (i > t.len) { i = t.len; }
+        r.now = XkbWord{ kind: WordKind.Text, from: from + 1i64, to: i, n: 0i64 };
+        r.at = is (i < t.len) : i + 1i64 : i;
+        pass NIL;
+    }
+    if (raw is_name(c)) {
+        while (i < t.len) decreases (t.len - i) { if (!(raw is_name(t[i]))) { break; } i = i + 1i64; }
+        r.at = i;
+        int64:v = 0i64;
+        bool:digits = true;
+        int64:k = from;
+        int64:base = 10i64;
+        if ((c == 48u8) && (i - from > 2i64)) { if ((t[from + 1i64] == 120u8) || (t[from + 1i64] == 88u8)) { base = 16i64; k = from + 2i64; } }
+        while (k < i) decreases (i - k) { int64:d = raw hex_of(t[k]); if ((d < 0i64) || (d >= base)) { digits = false; break; } v = (v * base) + d; if (v > 4294967295i64) { v = 4294967295i64; } k = k + 1i64; }
+        r.now = XkbWord{ kind: is (digits) : WordKind.Number : WordKind.Name, from: from, to: i, n: v };
+        pass NIL;
+    }
+    r.at = i + 1i64;
+    r.now = XkbWord{ kind: WordKind.Mark, from: from, to: from + 1i64, n: c => int64 };
+    pass NIL;
+};
+func:is_mark = bool(XkbReader->:r, int64:c) never fails { pass (r.now.kind == WordKind.Mark) && (r.now.n == c); };
+func:eat = bool(XkbReader->:r, fixed uint8[]:t, int64:c) never fails { if (raw is_mark(r, c)) { drop next_word(r, t); pass true; } pass false; };
+func:is_word = bool(XkbReader->:r, fixed uint8[]:t, string:w) never fails {
+    if ((r.now.kind != WordKind.Name) && (r.now.kind != WordKind.Number)) { pass false; }
+    fixed uint8[]:b = string_bytes(w);
+    if (b.len != r.now.to - r.now.from) { pass false; }
+    int64:i = 0i64;
+    while (i < b.len) decreases (b.len - i) { uint8:a = t[r.now.from + i]; uint8:c = b[i]; if (a != c) { if ((a | 32u8) != (c | 32u8)) { pass false; } } i = i + 1i64; }
+    pass true;
+};
+func:word_hash = int64(XkbReader->:r, fixed uint8[]:t) never fails { pass (raw hash_of(t[r.now.from...r.now.to], HASH_START)); };
+// Over everything up to the mark that ends this, whatever is in brackets before it
+func:skip_to = NIL(XkbReader->:r, fixed uint8[]:t, int64:stop) never fails {
+    int64:depth = 0i64;
+    int64:turns = t.len + 1i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        if (r.now.kind == WordKind.Done) { pass NIL; }
+        if (r.now.kind == WordKind.Mark) {
+            int64:c = r.now.n;
+            if ((depth == 0i64) && (c == stop)) { pass NIL; }
+            if ((c == 123i64) || (c == 40i64) || (c == 91i64)) { depth = depth + 1i64; }
+            if ((c == 125i64) || (c == 41i64) || (c == 93i64)) { if (depth == 0i64) { pass NIL; } depth = depth - 1i64; }
+        }
+        drop next_word(r, t);
+    }
+    pass NIL;
+};
+
+// --- Keysyms and modifiers
+func:learn_names = NIL(XkbReader->:r) never fails {
+    string:all = raw keysym_names();
+    fixed uint8[]:b = string_bytes(all);
+    int64:from = 0i64;
+    int64:i = 0i64;
+    int64:n = 0i64;
+    while (i < b.len) decreases (b.len - i) {
+        if (b[i] == 32u8) { drop remember(@r.names, raw hash_of(b[from...i], HASH_START), KEYSYMS[n] => int64); from = i + 1i64; n = n + 1i64; }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+// A keysym as it is written: by its name, as U and digits, or as a number
+pub func:sym_named = uint32(HashIndex->:names, fixed uint8[]:w) never fails {
+    if (w.len == 0i64) { pass NO_SYM; }
+    Found:f = raw find_next(names, raw hash_of(w, HASH_START), -1i64);
+    if (f.value >= 0i64) { pass f.value =>! uint32; }
+    int64:from = 0i64;
+    bool:character = false;
+    if ((w[0i64] == 85u8) && (w.len >= 3i64)) { from = 1i64; character = true; }
+    else if ((w[0i64] == 48u8) && (w.len > 2i64)) { if ((w[1i64] | 32u8) == 120u8) { from = 2i64; } else { pass NO_SYM; } }
+    else { pass NO_SYM; }
+    int64:v = 0i64;
+    int64:i = from;
+    while (i < w.len) decreases (w.len - i) { int64:d = raw hex_of(w[i]); if (d < 0i64) { pass NO_SYM; } v = (v * 16i64) + d; if (v > 536870911i64) { pass NO_SYM; } i = i + 1i64; }
+    if (character) {
+        if ((v < 32i64) || ((v > 126i64) && (v < 160i64)) || (v > 1114111i64)) { pass NO_SYM; }
+        pass (is (v < 256i64) : v : v + 16777216i64) =>! uint32;
+    }
+    pass v =>! uint32;
+};
+func:real_named = uint32(XkbReader->:r, fixed uint8[]:t) never fails {
+    if (raw is_word(r, t, "Shift")) { pass 1u32; }
+    if (raw is_word(r, t, "Lock")) { pass 2u32; }
+    if (raw is_word(r, t, "Control")) { pass 4u32; }
+    if (raw is_word(r, t, "Mod1")) { pass 8u32; }
+    if (raw is_word(r, t, "Mod2")) { pass 16u32; }
+    if (raw is_word(r, t, "Mod3")) { pass 32u32; }
+    if (raw is_word(r, t, "Mod4")) { pass 64u32; }
+    if (raw is_word(r, t, "Mod5")) { pass 128u32; }
+    pass 0u32;
+};
+func:vmod_of = int64(XkbReader->:r, fixed uint8[]:t, bool:add) never fails {
+    int64:h = raw word_hash(r, t);
+    int64:i = 0i64;
+    while (i < r.vmod_names.count) decreases (r.vmod_names.count - i) { if (r.vmod_names[i] == h) { pass i; } i = i + 1i64; }
+    if (!add || (r.vmod_names.count >= 24i64)) { pass -1i64; }
+    drop list_push(@r.vmod_names, h);
+    pass r.vmod_names.count - 1i64;
+};
+// Shift+Lock+LevelThree, none, all, or a number
+func:read_mods = uint32(XkbReader->:r, fixed uint8[]:t) never fails {
+    uint32:mask = 0u32;
+    bool:less = false;
+    int64:turns = 64i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        uint32:one = 0u32;
+        if (r.now.kind == WordKind.Number) { one = r.now.n =>! uint32; }
+        else if (r.now.kind != WordKind.Name) { break; }
+        else if (raw is_word(r, t, "all")) { one = 255u32; }
+        else if (!(raw is_word(r, t, "none"))) { one = raw real_named(r, t); if (one == 0u32) { int64:v = raw vmod_of(r, t, false); if (v >= 0i64) { one = 1u32 << ((8i64 + v) =>! uint32); } } }
+        mask = is (less) : mask & ~one : mask | one;
+        drop next_word(r, t);
+        if (raw eat(r, t, 43i64)) { less = false; } else if (raw eat(r, t, 45i64)) { less = true; } else { break; }
+    }
+    pass mask;
+};
+// virtual_modifiers A, B=0x80;
+func:read_virtual = NIL(XkbReader->:r, fixed uint8[]:t) never fails {
+    int64:turns = 64i64;
+    while ((turns > 0i64) && (r.now.kind == WordKind.Name)) decreases turns {
+        turns = turns - 1i64;
+        int64:v = raw vmod_of(r, t, true);
+        drop next_word(r, t);
+        if (raw eat(r, t, 61i64)) { uint32:m = raw read_mods(r, t); if (v >= 0i64) { r.k.virtual[v] = m; r.known = r.known | (1u32 << (v =>! uint32)); } }
+        if (!(raw eat(r, t, 44i64))) { break; }
+    }
+    drop skip_to(r, t, 59i64);
+    discard(raw eat(r, t, 59i64));
+    pass NIL;
+};
+// "Level3", "Group2", or only the number: from 0 on, and -1 when it is none
+func:read_index = int64(XkbReader->:r, fixed uint8[]:t) never fails {
+    int64:n = -1i64;
+    if (r.now.kind == WordKind.Number) { n = r.now.n - 1i64; }
+    else if (r.now.kind == WordKind.Name) {
+        int64:i = r.now.from;
+        while (i < r.now.to) decreases (r.now.to - i) { if ((t[i] >= 48u8) && (t[i] <= 57u8)) { break; } i = i + 1i64; }
+        int64:v = 0i64;
+        bool:any_yet = false;
+        while (i < r.now.to) decreases (r.now.to - i) { int64:d = raw hex_of(t[i]); if ((d < 0i64) || (d > 9i64)) { break; } v = (v * 10i64) + d; any_yet = true; if (v > 1000i64) { break; } i = i + 1i64; }
+        if (any_yet) { n = v - 1i64; }
+    }
+    drop next_word(r, t);
+    pass n;
+};
+
+// --- Sections
+func:read_keycodes = NIL(XkbReader->:r, fixed uint8[]:t) never fails {
+    int64:turns = t.len;
+    while ((turns > 0i64) && !(raw is_mark(r, 125i64)) && (r.now.kind != WordKind.Done)) decreases turns {
+        turns = turns - 1i64;
+        bool:alias = raw is_word(r, t, "alias");
+        if (alias) { drop next_word(r, t); }
+        if (r.now.kind == WordKind.Key) {
+            int64:h = raw word_hash(r, t);
+            drop next_word(r, t);
+            if (raw eat(r, t, 61i64)) {
+                if (!alias && (r.now.kind == WordKind.Number) && (r.now.n < MOST_CODE)) { drop remember(@r.codes, h, r.now.n); }
+                if (alias && (r.now.kind == WordKind.Key)) { Found:f = raw find_next(@r.codes, raw word_hash(r, t), -1i64); if (f.value >= 0i64) { Found:own = raw find_next(@r.codes, h, -1i64); if (own.value < 0i64) { drop remember(@r.codes, h, f.value); } } }
+            }
+        }
+        drop skip_to(r, t, 59i64);
+        if (!(raw eat(r, t, 59i64)) && !(raw is_mark(r, 125i64))) { drop next_word(r, t); }
+    }
+    pass NIL;
+};
+func:read_types = NIL(XkbReader->:r, fixed uint8[]:t) never fails {
+    int64:turns = t.len;
+    while ((turns > 0i64) && !(raw is_mark(r, 125i64)) && (r.now.kind != WordKind.Done)) decreases turns {
+        turns = turns - 1i64;
+        if (raw is_word(r, t, "virtual_modifiers")) { drop next_word(r, t); drop read_virtual(r, t); continue; }
+        if (raw is_word(r, t, "type")) {
+            drop next_word(r, t);
+            KeyType:y = KeyType{ mods: 0u32, mask: 0u32, first: r.k.entries.count, count: 0i64, levels: 1i64, name: raw word_hash(r, t) };
+            drop next_word(r, t);
+            if (raw eat(r, t, 123i64)) {
+                int64:more = 4096i64;
+                while ((more > 0i64) && !(raw is_mark(r, 125i64)) && (r.now.kind != WordKind.Done)) decreases more {
+                    more = more - 1i64;
+                    bool:map = raw is_word(r, t, "map");
+                    bool:keeps = raw is_word(r, t, "preserve");
+                    bool:names = raw is_word(r, t, "level_name");
+                    if (raw is_word(r, t, "modifiers")) { drop next_word(r, t); if (raw eat(r, t, 61i64)) { y.mods = raw read_mods(r, t); } }
+                    else if (map || keeps || names) {
+                        drop next_word(r, t);
+                        if (raw eat(r, t, 91i64)) {
+                            uint32:m = 0u32;
+                            int64:level = 0i64;
+                            if (names) { level = raw read_index(r, t); } else { m = raw read_mods(r, t); }
+                            discard(raw eat(r, t, 93i64));
+                            if (raw eat(r, t, 61i64)) {
+                                if (names) { if (level + 1i64 > y.levels) { y.levels = level + 1i64; } }
+                                else {
+                                    int64:e = raw entry_for(r, @y, m);
+                                    if (map) { int64:l = raw read_index(r, t); if ((e >= 0i64) && (l >= 0i64)) { r.k.entries[e].level = l; if (l + 1i64 > y.levels) { y.levels = l + 1i64; } } }
+                                    else { uint32:p = raw read_mods(r, t); if (e >= 0i64) { r.k.entries[e].keeps = p; } }
+                                }
+                            }
+                        }
+                    }
+                    drop skip_to(r, t, 59i64);
+                    if (!(raw eat(r, t, 59i64)) && !(raw is_mark(r, 125i64))) { drop next_word(r, t); }
+                }
+                discard(raw eat(r, t, 125i64));
+            }
+            if (r.k.types.count < 4096i64) { drop list_push(@r.k.types, y); }
+        }
+        drop skip_to(r, t, 59i64);
+        if (!(raw eat(r, t, 59i64)) && !(raw is_mark(r, 125i64))) { drop next_word(r, t); }
+    }
+    pass NIL;
+};
+func:entry_for = int64(XkbReader->:r, KeyType->:y, uint32:mods) never fails {
+    int64:i = 0i64;
+    while (i < y.count) decreases (y.count - i) { if (r.k.entries[y.first + i].mods == mods) { pass y.first + i; } i = i + 1i64; }
+    if (r.k.entries.count >= 65536i64) { pass -1i64; }
+    drop list_push(@r.k.entries, TypeEntry{ mods: mods, mask: 0u32, keeps: 0u32, level: 0i64 });
+    y.count = y.count + 1i64;
+    pass r.k.entries.count - 1i64;
+};
+func:read_compat = NIL(XkbReader->:r, fixed uint8[]:t) never fails {
+    int64:turns = t.len;
+    while ((turns > 0i64) && !(raw is_mark(r, 125i64)) && (r.now.kind != WordKind.Done)) decreases turns {
+        turns = turns - 1i64;
+        if (raw is_word(r, t, "virtual_modifiers")) { drop next_word(r, t); drop read_virtual(r, t); continue; }
+        if (raw is_word(r, t, "interpret")) {
+            drop next_word(r, t);
+            if (raw eat(r, t, 46i64)) {
+                // What counts for all that follow
+                bool:level = raw is_word(r, t, "useModMapMods");
+                bool:repeat = raw is_word(r, t, "repeat");
+                drop next_word(r, t);
+                if (raw eat(r, t, 61i64)) { if (level) { r.all_first_level = raw is_level_one(r, t); } if (repeat) { r.all_repeat = raw is_yes(r, t); } }
+            }
+            else {
+                Interpret:p = Interpret{ sym: NO_SYM, any_sym: false, test: 1i64, mods: 255u32, vmod: -1i64, first_level: r.all_first_level, repeats: r.all_repeat };
+                if ((raw is_word(r, t, "Any")) || (raw is_word(r, t, "NoSymbol"))) { p.any_sym = true; } else { p.sym = raw sym_named(@r.names, t[r.now.from...r.now.to]); }
+                bool:good = p.any_sym || (p.sym != NO_SYM);
+                drop next_word(r, t);
+                if (raw eat(r, t, 43i64)) {
+                    if (raw is_word(r, t, "NoneOf")) { p.test = 0i64; } else if (raw is_word(r, t, "AnyOfOrNone")) { p.test = 1i64; } else if (raw is_word(r, t, "AnyOf")) { p.test = 2i64; } else if (raw is_word(r, t, "AllOf")) { p.test = 3i64; } else if (raw is_word(r, t, "Exactly")) { p.test = 4i64; }
+                    else { p.test = 4i64; p.mods = raw real_named(r, t); }
+                    drop next_word(r, t);
+                    if (raw eat(r, t, 40i64)) { p.mods = raw read_mods(r, t); discard(raw eat(r, t, 41i64)); }
+                }
+                if (raw eat(r, t, 123i64)) {
+                    int64:more = 256i64;
+                    while ((more > 0i64) && !(raw is_mark(r, 125i64)) && (r.now.kind != WordKind.Done)) decreases more {
+                        more = more - 1i64;
+                        bool:vmod = (raw is_word(r, t, "virtualModifier")) || (raw is_word(r, t, "virtualMod"));
+                        bool:level = (raw is_word(r, t, "useModMapMods")) || (raw is_word(r, t, "useModMap"));
+                        bool:repeat = raw is_word(r, t, "repeat");
+                        drop next_word(r, t);
+                        if (raw eat(r, t, 61i64)) { if (vmod) { p.vmod = raw vmod_of(r, t, false); } if (level) { p.first_level = raw is_level_one(r, t); } if (repeat) { p.repeats = raw is_yes(r, t); } }
+                        drop skip_to(r, t, 59i64);
+                        if (!(raw eat(r, t, 59i64)) && !(raw is_mark(r, 125i64))) { drop next_word(r, t); }
+                    }
+                    discard(raw eat(r, t, 125i64));
+                }
+                if (good && (r.interprets.count < 4096i64)) { drop list_push(@r.interprets, p); }
+            }
+        }
+        drop skip_to(r, t, 59i64);
+        if (!(raw eat(r, t, 59i64)) && !(raw is_mark(r, 125i64))) { drop next_word(r, t); }
+    }
+    pass NIL;
+};
+func:is_yes = bool(XkbReader->:r, fixed uint8[]:t) never fails { pass (raw is_word(r, t, "true")) || (raw is_word(r, t, "yes")) || (raw is_word(r, t, "on")); };
+func:is_level_one = bool(XkbReader->:r, fixed uint8[]:t) never fails { pass (raw is_word(r, t, "level1")) || (raw is_word(r, t, "levelone")) || (raw is_word(r, t, "1")); };
+// [ a, B, { c, d } ]: of several at one level the first one counts
+func:read_syms = KeyGroup(XkbReader->:r, fixed uint8[]:t, KeyGroup:was) never fails {
+    KeyGroup:g = was;
+    g.first = r.k.syms.count;
+    g.levels = 0i64;
+    int64:turns = 2048i64;
+    while ((turns > 0i64) && !(raw is_mark(r, 93i64)) && (r.now.kind != WordKind.Done)) decreases turns {
+        turns = turns - 1i64;
+        uint32:s = NO_SYM;
+        if (raw eat(r, t, 123i64)) {
+            bool:first = true;
+            int64:more = 64i64;
+            while ((more > 0i64) && !(raw is_mark(r, 125i64)) && (r.now.kind != WordKind.Done)) decreases more { more = more - 1i64; if ((r.now.kind == WordKind.Name) || (r.now.kind == WordKind.Number)) { if (first) { s = raw sym_named(@r.names, t[r.now.from...r.now.to]); first = false; } } drop next_word(r, t); }
+            discard(raw eat(r, t, 125i64));
+        }
+        else if ((r.now.kind == WordKind.Name) || (r.now.kind == WordKind.Number)) { s = raw sym_named(@r.names, t[r.now.from...r.now.to]); drop next_word(r, t); }
+        else if (!(raw is_mark(r, 44i64))) { break; }
+        if ((g.levels < 64i64) && (r.k.syms.count < 262144i64)) { drop list_push(@r.k.syms, s); g.levels = g.levels + 1i64; }
+        if (!(raw eat(r, t, 44i64))) { break; }
+    }
+    drop skip_to(r, t, 93i64);
+    discard(raw eat(r, t, 93i64));
+    // None at the end
+    while (g.levels > 0i64) decreases g.levels { if (r.k.syms[g.first + g.levels - 1i64] != NO_SYM) { break; } g.levels = g.levels - 1i64; }
+    pass g;
+};
+func:read_symbols = NIL(XkbReader->:r, fixed uint8[]:t) never fails {
+    int64:turns = t.len;
+    while ((turns > 0i64) && !(raw is_mark(r, 125i64)) && (r.now.kind != WordKind.Done)) decreases turns {
+        turns = turns - 1i64;
+        if (raw is_word(r, t, "virtual_modifiers")) { drop next_word(r, t); drop read_virtual(r, t); continue; }
+        if (raw is_word(r, t, "name")) { drop next_word(r, t); if (raw eat(r, t, 91i64)) { int64:g = raw read_index(r, t); if ((g >= 0i64) && (g < 32i64) && (g + 1i64 > r.k.layouts)) { r.k.layouts = g + 1i64; } } }
+        else if ((raw is_word(r, t, "modifier_map")) || (raw is_word(r, t, "modmap")) || (raw is_word(r, t, "mod_map"))) {
+            drop next_word(r, t);
+            uint32:m = raw real_named(r, t);
+            drop next_word(r, t);
+            if (raw eat(r, t, 123i64)) {
+                int64:more = 4096i64;
+                while ((more > 0i64) && !(raw is_mark(r, 125i64)) && (r.now.kind != WordKind.Done)) decreases more {
+                    more = more - 1i64;
+                    if (r.now.kind == WordKind.Key) { Found:f = raw find_next(@r.codes, raw word_hash(r, t), -1i64); if (f.value >= 0i64) { drop row_for(r, f.value); r.k.keys[f.value].modmap = r.k.keys[f.value].modmap | m; } }
+                    else if ((r.now.kind == WordKind.Name) || (r.now.kind == WordKind.Number)) { drop map_by_sym(r, raw sym_named(@r.names, t[r.now.from...r.now.to]), m); }
+                    drop next_word(r, t);
+                }
+                discard(raw eat(r, t, 125i64));
+            }
+        }
+        else if (raw is_word(r, t, "key")) { drop next_word(r, t); if (r.now.kind == WordKind.Key) { drop read_key(r, t); } }
+        drop skip_to(r, t, 59i64);
+        if (!(raw eat(r, t, 59i64)) && !(raw is_mark(r, 125i64))) { drop next_word(r, t); }
+    }
+    pass NIL;
+};
+func:map_by_sym = NIL(XkbReader->:r, uint32:s, uint32:m) never fails {
+    int64:i = 0i64;
+    while (i < r.k.keys.count) decreases (r.k.keys.count - i) {
+        KeyRow:q = r.k.keys[i];
+        if (q.groups > 0i64) { KeyGroup:g = r.k.groups[q.first]; if (g.levels > 0i64) { if ((s != NO_SYM) && (r.k.syms[g.first] == s)) { r.k.keys[i].modmap = q.modmap | m; pass NIL; } } }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+fixed KeyRow:NO_ROW = KeyRow{ first: 0i64, groups: 0i64, modmap: 0u32, vmods: 0u32, repeats: false, own: false, out_of: 0i64, redirect: 0i64 };
+func:row_for = NIL(XkbReader->:r, int64:code) never fails { while (r.k.keys.count <= code) decreases (code + 1i64 - r.k.keys.count) { drop list_push(@r.k.keys, NO_ROW); } pass NIL; };
+func:type_named = int64(Keymap->:k, int64:name) never fails { int64:i = 0i64; while (i < k.types.count) decreases (k.types.count - i) { if (k.types[i].name == name) { pass i; } i = i + 1i64; } pass -1i64; };
+func:read_key = NIL(XkbReader->:r, fixed uint8[]:t) never fails {
+    Found:f = raw find_next(@r.codes, raw word_hash(r, t), -1i64);
+    drop next_word(r, t);
+    if ((f.value < 0i64) || !(raw eat(r, t, 123i64))) { pass NIL; }
+    KeyRow:q = NO_ROW;
+    q.repeats = true;
+    drop row_for(r, f.value);
+    q.modmap = r.k.keys[f.value].modmap;
+    List<KeyGroup>:own = raw list_init::<KeyGroup>(4i64);
+    int64:every = -1i64;                        // a type for all groups
+    int64:next = 0i64;
+    bool:repeat_said = false;
+    int64:turns = 1024i64;
+    while ((turns > 0i64) && !(raw is_mark(r, 125i64)) && (r.now.kind != WordKind.Done)) decreases turns {
+        turns = turns - 1i64;
+        if (raw eat(r, t, 91i64)) {
+            // Groups one after the other
+            while (own.count <= next) decreases (next + 1i64 - own.count) { drop list_push(@own, KeyGroup{ kind: -1i64, first: 0i64, levels: 0i64 }); }
+            own[next] = raw read_syms(r, t, own[next]);
+            next = next + 1i64;
+        }
+        else {
+            bool:kind = raw is_word(r, t, "type");
+            bool:syms = raw is_word(r, t, "symbols");
+            bool:actions = raw is_word(r, t, "actions");
+            bool:repeat = (raw is_word(r, t, "repeat")) || (raw is_word(r, t, "repeats")) || (raw is_word(r, t, "repeating"));
+            bool:vmods = (raw is_word(r, t, "virtualMods")) || (raw is_word(r, t, "virtualModifiers")) || (raw is_word(r, t, "vmods"));
+            bool:wraps = (raw is_word(r, t, "groupsWrap")) || (raw is_word(r, t, "groupsClamp"));
+            if (raw is_word(r, t, "groupsClamp")) { q.out_of = 1i64; }
+            bool:redirects = raw is_word(r, t, "groupsRedirect");
+            drop next_word(r, t);
+            int64:g = -1i64;
+            if (raw eat(r, t, 91i64)) { g = raw read_index(r, t); discard(raw eat(r, t, 93i64)); }
+            if (actions) { q.own = true; }
+            if ((raw eat(r, t, 61i64)) && !wraps && (g < 32i64)) {
+                if (kind) {
+                    int64:y = raw type_named(@r.k, raw word_hash(r, t));
+                    if (g < 0i64) { every = y; }
+                    else { while (own.count <= g) decreases (g + 1i64 - own.count) { drop list_push(@own, KeyGroup{ kind: -1i64, first: 0i64, levels: 0i64 }); } own[g].kind = y; }
+                    drop next_word(r, t);
+                }
+                else if (syms && (g >= 0i64) && (raw eat(r, t, 91i64))) { while (own.count <= g) decreases (g + 1i64 - own.count) { drop list_push(@own, KeyGroup{ kind: -1i64, first: 0i64, levels: 0i64 }); } own[g] = raw read_syms(r, t, own[g]); }
+                else if (repeat) { q.repeats = !((raw is_word(r, t, "no")) || (raw is_word(r, t, "false")) || (raw is_word(r, t, "off"))); repeat_said = true; drop next_word(r, t); }
+                else if (vmods) { q.vmods = (raw read_mods(r, t)) >> 8u32; }
+                else if (redirects) { q.out_of = 2i64; q.redirect = raw higher(raw read_index(r, t), 0i64); }
+            }
+        }
+        drop skip_to(r, t, 44i64);
+        if (!(raw eat(r, t, 44i64))) { break; }
+    }
+    drop skip_to(r, t, 125i64);
+    discard(raw eat(r, t, 125i64));
+    if (repeat_said) { q.redirect = q.redirect | (1i64 << 40i64); }          // nothing else may change that
+    q.first = r.k.groups.count;
+    // Empty groups at the end are none
+    int64:n = own.count;
+    while (n > 0i64) decreases n { if (own[n - 1i64].levels > 0i64) { break; } n = n - 1i64; }
+    q.groups = n;
+    int64:i = 0i64;
+    while (i < n) decreases (n - i) { KeyGroup:g = own[i]; if (g.kind < 0i64) { g.kind = is (every >= 0i64) : every : raw usual_type(r, @g); } drop list_push(@r.k.groups, g); i = i + 1i64; }
+    if (n > r.k.layouts) { r.k.layouts = n; }
+    r.k.keys[f.value] = q;
+    pass NIL;
+};
+func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
+func:is_pad = bool(uint32:s) pure never fails { pass ((s >= 65408u32) && (s <= 65469u32)) || ((s >= 285212672u32) && (s <= 285278207u32)); };
+func:sym_in = uint32(Keymap->:k, KeyGroup->:g, int64:level) never fails { pass (is ((level >= 0i64) && (level < g.levels)) : k.syms[g.first + level] : NO_SYM); };
+// The type of a group that says nothing about it: from what is in it, as xkbcommon finds it
+func:usual_type = int64(XkbReader->:r, KeyGroup->:g) never fails {
+    uint32:a = raw sym_in(@r.k, g, 0i64);
+    uint32:b = raw sym_in(@r.k, g, 1i64);
+    string:n = "FOUR_LEVEL";
+    if (g.levels <= 1i64) { n = "ONE_LEVEL"; }
+    else if (g.levels == 2i64) { n = is ((raw is_small(a)) && (raw is_capital(b))) : "ALPHABETIC" : (is ((raw is_pad(a)) || (raw is_pad(b))) : "KEYPAD" : "TWO_LEVEL"); }
+    else if (g.levels <= 4i64) {
+        if ((raw is_small(a)) && (raw is_capital(b))) { n = is ((raw is_small(raw sym_in(@r.k, g, 2i64))) && (raw is_capital(raw sym_in(@r.k, g, 3i64)))) : "FOUR_LEVEL_ALPHABETIC" : "FOUR_LEVEL_SEMIALPHABETIC"; }
+        else if ((raw is_pad(a)) || (raw is_pad(b))) { n = "FOUR_LEVEL_KEYPAD"; }
+    }
+    int64:y = raw type_named(@r.k, raw hash_of(string_bytes(n), HASH_START));
+    if (y < 0i64) { y = raw type_named(@r.k, raw hash_of(string_bytes("ONE_LEVEL"), HASH_START)); }
+    pass y;
+};
+
+// --- All of it
+// Real modifiers for virtual ones
+func:resolved_mods = uint32(Keymap->:k, uint32:mods) never fails {
+    uint32:m = mods & 255u32;
+    uint32:i = 0u32;
+    while (i < 24u32) decreases ((24u32 - i) => int64) { if (((mods >> (8u32 + i)) & 1u32) != 0u32) { m = m | k.virtual[i => int64]; } i = i + 1u32; }
+    pass m;
+};
+func:work_out = NIL(XkbReader->:r) never fails {
+    int64:i = 0i64;
+    while (i < r.k.keys.count) decreases (r.k.keys.count - i) {
+        KeyRow:q = r.k.keys[i];
+        bool:said = (q.redirect >> 40i64) != 0i64;
+        q.redirect = q.redirect & 1023i64;
+        if (!q.own) {
+            int64:g = 0i64;
+            // The lowest level says whether it repeats, and one without a symbol there doesn't
+            if ((q.groups > 0i64) && !said) { KeyGroup:o = r.k.groups[q.first]; if ((raw sym_in(@r.k, @o, 0i64)) == NO_SYM) { q.repeats = false; } }
+            while (g < q.groups) decreases (q.groups - g) {
+                KeyGroup:o = r.k.groups[q.first + g];
+                int64:l = 0i64;
+                while (l < o.levels) decreases (o.levels - l) {
+                    int64:n = raw interpret_for(r, r.k.syms[o.first + l], l, q.modmap);
+                    if (n >= 0i64) {
+                        Interpret:p = r.interprets[n];
+                        if ((g == 0i64) && (l == 0i64) && !said && !p.repeats) { q.repeats = false; }
+                        if ((p.vmod >= 0i64) && (!p.first_level || ((l == 0i64) && (g == 0i64))) && ((q.vmods >> 24u32) == 0u32)) { q.vmods = q.vmods | (1u32 << (p.vmod =>! uint32)); }
+                    }
+                    l = l + 1i64;
+                }
+                g = g + 1i64;
+            }
+        }
+        uint32:v = 0u32;
+        while (v < 24u32) decreases ((24u32 - v) => int64) { if ((((q.vmods >> v) & 1u32) != 0u32) && (((r.known >> v) & 1u32) == 0u32)) { r.k.virtual[v => int64] = r.k.virtual[v => int64] | q.modmap; } v = v + 1u32; }
+        r.k.keys[i] = q;
+        i = i + 1i64;
+    }
+    i = 0i64;
+    while (i < r.k.types.count) decreases (r.k.types.count - i) { uint32:m = raw resolved_mods(@r.k, r.k.types[i].mods); r.k.types[i].mask = m; i = i + 1i64; }
+    i = 0i64;
+    while (i < r.k.entries.count) decreases (r.k.entries.count - i) { TypeEntry:e = r.k.entries[i]; e.mask = raw resolved_mods(@r.k, e.mods); e.keeps = raw resolved_mods(@r.k, e.keeps); r.k.entries[i] = e; i = i + 1i64; }
+    pass NIL;
+};
+func:interpret_for = int64(XkbReader->:r, uint32:s, int64:level, uint32:modmap) never fails {
+    if (s == NO_SYM) { pass -1i64; }
+    int64:i = 0i64;
+    while (i < r.interprets.count) decreases (r.interprets.count - i) {
+        Interpret:p = r.interprets[i];
+        if (p.any_sym || (p.sym == s)) {
+            uint32:m = is (p.first_level && (level != 0i64)) : 0u32 : modmap;
+            bool:fits = false;
+            if (p.test == 0i64) { fits = (p.mods & m) == 0u32; } else if (p.test == 1i64) { fits = (m == 0u32) || ((p.mods & m) != 0u32); } else if (p.test == 2i64) { fits = (p.mods & m) != 0u32; } else if (p.test == 3i64) { fits = (p.mods & m) == p.mods; } else { fits = p.mods == m; }
+            if (fits) { pass i; }
+        }
+        i = i + 1i64;
+    }
+    pass -1i64;
+};
+func:virtual_named = uint32(XkbReader->:r, string:name) never fails {
+    int64:h = raw hash_of(string_bytes(name), HASH_START);
+    int64:i = 0i64;
+    while (i < r.vmod_names.count) decreases (r.vmod_names.count - i) { if (r.vmod_names[i] == h) { pass r.k.virtual[i]; } i = i + 1i64; }
+    pass 0u32;
+};
+pub func:read_keymap = Keymap(fixed uint8[]:t) never fails {
+    XkbReader:r = XkbReader{ at: 0i64, now: XkbWord{ kind: WordKind.Done, from: 0i64, to: 0i64, n: 0i64 }, bad: false, k: raw empty_keymap(), names: raw hash_index(), syms_of: raw list_init::<uint32>(1i64), codes: raw hash_index(), code_of: raw list_init::<int64>(1i64),
+                             vmod_names: raw list_init::<int64>(24i64), known: 0u32, interprets: raw list_init::<Interpret>(64i64), all_first_level: false, all_repeat: false };
+    if (t.len > MOST_TEXT) { pass move(r.k); }
+    drop learn_names(@r);
+    drop next_word(@r, t);
+    int64:turns = 64i64;
+    while ((turns > 0i64) && (r.now.kind != WordKind.Done)) decreases turns {
+        turns = turns - 1i64;
+        // Words like "default" may stand before a section
+        int64:section = 0i64;
+        if ((raw is_word(@r, t, "xkb_keycodes")) || (raw is_word(@r, t, "xkb_keycode"))) { section = 1i64; } else if (raw is_word(@r, t, "xkb_types")) { section = 2i64; }
+        else if ((raw is_word(@r, t, "xkb_compatibility")) || (raw is_word(@r, t, "xkb_compat")) || (raw is_word(@r, t, "xkb_compatibility_map")) || (raw is_word(@r, t, "xkb_compat_map"))) { section = 3i64; } else if (raw is_word(@r, t, "xkb_symbols")) { section = 4i64; }
+        if (section == 0i64) { drop next_word(@r, t); if (r.now.kind == WordKind.Mark) { discard(raw eat(@r, t, 123i64)); } continue; }
+        drop next_word(@r, t);
+        if (r.now.kind == WordKind.Text) { drop next_word(@r, t); }
+        if (!(raw eat(@r, t, 123i64))) { continue; }
+        if (section == 1i64) { drop read_keycodes(@r, t); } else if (section == 2i64) { drop read_types(@r, t); } else if (section == 3i64) { drop read_compat(@r, t); } else { drop read_symbols(@r, t); r.k.ok = true; }
+        discard(raw eat(@r, t, 125i64));
+        discard(raw eat(@r, t, 59i64));
+    }
+    drop work_out(@r);
+    r.k.alt = raw virtual_named(@r, "Alt");
+    r.k.super = raw virtual_named(@r, "Super");
+    r.k.num = raw virtual_named(@r, "NumLock");
+    r.k.level3 = raw virtual_named(@r, "LevelThree");
+    r.k.level5 = raw virtual_named(@r, "LevelFive");
+    r.k.meta = raw virtual_named(@r, "Meta");
+    if (r.k.alt == 0u32) { r.k.alt = 8u32; }
+    if (r.k.super == 0u32) { r.k.super = 64u32; }
+    pass move(r.k);
+};
+
+// --- What a key gives
+#[derive(Copy)]
+pub struct:KeyFound = { uint32:sym; uint32:consumed; };          // `consumed`: modifiers that were needed to get there, and mean nothing more
+pub func:group_of_key = int64(KeyRow->:q, int64:group) never fails {
+    if (q.groups <= 0i64) { pass -1i64; }
+    if ((group >= 0i64) && (group < q.groups)) { pass group; }
+    if (q.out_of == 1i64) { pass (is (group < 0i64) : 0i64 : q.groups - 1i64); }
+    if (q.out_of == 2i64) { pass (is (q.redirect < q.groups) : q.redirect : 0i64); }
+    int64:g = group % q.groups;
+    pass (is (g < 0i64) : g + q.groups : g);
+};
+pub func:key_sym = KeyFound(Keymap->:k, int64:code, uint32:mods, int64:group) never fails {
+    KeyFound:none = KeyFound{ sym: NO_SYM, consumed: 0u32 };
+    if ((code < 0i64) || (code >= k.keys.count)) { pass none; }
+    KeyRow:q = k.keys[code];
+    int64:n = raw group_of_key(@q, group);
+    if (n < 0i64) { pass none; }
+    KeyGroup:g = k.groups[q.first + n];
+    if ((g.kind < 0i64) || (g.kind >= k.types.count)) { pass KeyFound{ sym: raw sym_in(k, @g, 0i64), consumed: 0u32 }; }
+    KeyType:y = k.types[g.kind];
+    uint32:own = mods & y.mask;
+    int64:level = 0i64;
+    uint32:keeps = 0u32;
+    int64:i = 0i64;
+    while (i < y.count) decreases (y.count - i) {
+        TypeEntry:e = k.entries[y.first + i];
+        // One whose modifiers are nothing on this keyboard never counts
+        if ((e.mask == own) && ((e.mods == 0u32) || (e.mask != 0u32))) { level = e.level; keeps = e.keeps; break; }
+        i = i + 1i64;
+    }
+    uint32:sym = raw sym_in(k, @g, level);
+    uint32:consumed = y.mask & ~keeps;
+    // Caps Lock counts for letters whose type doesn't know it
+    if (((mods & REAL_LOCK) != 0u32) && ((consumed & REAL_LOCK) == 0u32)) { sym = raw capital_of(sym); }
+    pass KeyFound{ sym: sym, consumed: consumed };
+};
+func:looked_up = int64(fixed uint32[]:from, uint32:s) never fails {
+    int64:low = 0i64;
+    int64:high = from.len;
+    while (low < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if (from[mid] < s) { low = mid + 1i64; } else { high = mid; } }
+    if (low < from.len) { if (from[low] == s) { pass low; } }
+    pass -1i64;
+};
+pub func:capital_of = uint32(uint32:s) never fails { int64:i = raw looked_up(CAPITAL_FROM[0i64...CAPITAL_FROM.len], s); pass (is (i < 0i64) : s : CAPITAL_TO[i]); };
+pub func:small_of = uint32(uint32:s) never fails { int64:i = raw looked_up(SMALL_FROM[0i64...SMALL_FROM.len], s); pass (is (i < 0i64) : s : SMALL_TO[i]); };
+func:is_small = bool(uint32:s) never fails { pass ((raw capital_of(s)) != s) || ((raw looked_up(ONLY_SMALL[0i64...ONLY_SMALL.len], s)) >= 0i64); };
+func:is_capital = bool(uint32:s) never fails { pass ((raw small_of(s)) != s) || ((raw looked_up(ONLY_CAPITAL[0i64...ONLY_CAPITAL.len], s)) >= 0i64); };
+// The character that a keysym writes, or 0
+pub func:written_by = uint32(uint32:s) never fails {
+    if (((s >= 32u32) && (s <= 126u32)) || ((s >= 160u32) && (s <= 255u32))) { pass s; }
+    if ((s >= 16777472u32) && (s <= 17891327u32)) { uint32:c = s - 16777216u32; pass (is ((c >= 55296u32) && (c <= 57343u32)) : 0u32 : c); }
+    int64:i = raw looked_up(WRITES_FROM[0i64...WRITES_FROM.len], s);
+    pass (is (i < 0i64) : 0u32 : WRITES_TO[i]);
+};
+pub func:key_repeats = bool(Keymap->:k, int64:code) never fails { if ((code < 0i64) || (code >= k.keys.count)) { pass false; } pass k.keys[code].repeats; };
+// What a key is called in a shortcut: what it gives without modifiers, in Latin letters. From another layout when this one has none, and from where it is on the keyboard when none of them has
+pub func:shortcut_sym = uint32(Keymap->:k, int64:code, int64:group) never fails {
+    if ((code < 0i64) || (code >= k.keys.count)) { pass NO_SYM; }
+    KeyRow:q = k.keys[code];
+    int64:n = raw group_of_key(@q, group);
+    uint32:own = NO_SYM;
+    if (n >= 0i64) { KeyGroup:g = k.groups[q.first + n]; own = raw sym_in(k, @g, 0i64); }
+    if (((own > 0u32) && (own < 256u32)) || ((own >= 65280u32) && (own < 65536u32))) { pass own; }
+    int64:i = 0i64;
+    while (i < q.groups) decreases (q.groups - i) { KeyGroup:g = k.groups[q.first + i]; uint32:s = raw sym_in(k, @g, 0i64); if ((s > 32u32) && (s < 127u32)) { pass s; } i = i + 1i64; }
+    // Where the letters of an American keyboard are
+    fixed uint8[]:us = string_bytes("1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./");
+    if ((code >= 10i64) && (code - 10i64 < us.len)) { uint8:c = us[code - 10i64]; if (c != 32u8) { pass c => uint32; } }
+    pass own;
+};
+
+// --- Modifiers as keys are pressed, for a screen without a window system: others are told by their server
+#[derive(Copy)]
+pub struct:KeyMods = { uint32:pressed; uint32:latched; uint32:locked; int64:group; uint32:other_group; };
+pub func:mods_now = uint32(KeyMods:m) pure never fails { pass m.pressed | m.latched | m.locked; };
+// A key goes down or up
+pub func:mods_after = KeyMods(Keymap->:k, KeyMods:was, int64:code, bool:down) never fails {
+    KeyMods:m = was;
+    uint32:sym = (raw key_sym(k, code, raw mods_now(was), was.group)).sym;
+    uint32:own = is ((code >= 0i64) && (code < k.keys.count)) : k.keys[code].modmap : 0u32;
+    bool:locks = (sym == 65509u32) || (sym == 65407u32) || (sym == 65510u32) || (sym == 65300u32);           // Caps, Num, Shift and Scroll Lock
+    bool:third = (sym == 65027u32) || (sym == 65406u32);
+    if (third) { own = own | k.level3; }
+    if (locks) { if (down) { m.locked = m.locked ^ (is (sym == 65407u32) : k.num : (is (sym == 65300u32) : 0u32 : REAL_LOCK)); } pass m; }
+    if ((sym == 65032u32) && down) { m.group = (was.group + 1i64) % raw higher(k.layouts, 1i64); pass m; }      // ISO_Next_Group
+    if (own != 0u32) { m.pressed = is (down) : was.pressed | own : was.pressed & ~own; }
+    else if (down) { m.latched = 0u32; }
+    pass m;
+};

@@ -53,6 +53,7 @@ step "WP-TK-08..10, 12 boxes next to two browsers (AT-TK-10..12)" python3 -B tes
 step "WP-TK-23, 24 the code editor next to a model, and a million rows (AT-TK-13, 22, 23, 32, 33)" python3 -B tests/tk23_editor.py
 step "WP-TK-22 a text of any size (AT-TK-22)" python3 -B tests/tk22_rope.py
 step "WP-TK-41 typing next to a model (AT-TK-32)" python3 -B tests/tk41_typing.py
+step "WP-TK-37 keymaps and compose keys next to libxkbcommon (AT-TK-27)" python3 -B tests/tk37_keymap.py
 step "WP-TK-17, 33 colours and motion (AT-TK-19)" python3 -B tests/tk17_theme.py
 step "WP-TK-11 rows (AT-TK-13)" python3 -B tests/tk11_rows.py
 step "WP-29 pictures of text (AT-GUI-05, 19, 26)" python3 -B tests/wp29_paint.py

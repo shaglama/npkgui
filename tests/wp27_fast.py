@@ -29,8 +29,10 @@ def both_ways(seed: int) -> int:
         c = case(model.Paragraph(text, rng.choice([10000, rng.uniform(40, 700)]), own, sorted(spans.items()), rng.choice([model.AUTO, model.LTR]), tab=rng.choice([4, 8])), tell=1)
         cases += [with_way(c, 1), with_way(c, 0), with_way(c, 0)]
     answers = [data for *_, data in program.batch([], cases, both=seed % 8 == 0)]
-    strip = lambda data: b"\n".join(line for line in data.split(b"\n") if line[:2] != b"P ") + b"%d %d %d" % tuple(read(data)["whole"][:3])
+    # One way may have opened a font for an empty part that no glyph is from: names are only compared as far as both have them
+    strip = lambda data: b"\n".join(line for line in data.split(b"\n") if line[:2] not in (b"P ", b"N ")) + b"%d %d %d" % tuple(read(data)["whole"][:3])
     for i in range(0, len(answers), 3):
+        assert all(len(set(names)) == 1 for names in zip(*(read(a)["names"] for a in answers[i:i + 3]))), cases[i]
         assert strip(answers[i]) == strip(answers[i + 1]) == strip(answers[i + 2]), (cases[i], read(answers[i]), read(answers[i + 1]))
     return len(answers) // 3
 
