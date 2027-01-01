@@ -848,17 +848,17 @@ Round 10 (these can run side by side):
 - [x] `WP-TK-31` `tests/test_occlusion_zero_spin.npk` — `AT-TK-05`
 
 Round 11 (these can run side by side):
-- [ ] `WP-TK-29` `tests/test_anvil_ide_dogfood.npk`, `scripts/run_ide_headless_suite.sh` — `AT-TK-24..26`
-- [ ] `WP-TK-32` `tests/test_relayout_boundary_perf.npk` — `AT-TK-10`
+- [x] `WP-TK-29` `tests/test_anvil_ide_dogfood.npk`, `scripts/run_ide_headless_suite.sh` — `AT-TK-24..26`
+- [x] `WP-TK-32` `tests/test_relayout_boundary_perf.npk` — `AT-TK-10`
 
 Round 12:
-- [ ] `WP-TK-34` `scripts/build_all.sh` — `AT-TK-01`, `AT-TK-26`
+- [x] `WP-TK-34` `scripts/build_all.sh` — `AT-TK-01`, `AT-TK-26`
 
 Round 13:
-- [ ] `WP-TK-35` `roadmap/MILESTONES.md` — `AT-TK-01..33`
+- [x] `WP-TK-35` `roadmap/MILESTONES.md` — `AT-TK-01..33`
 
 Round 14:
-- [ ] `WP-TK-36` `README.md` — `AT-TK-26`
+- [x] `WP-TK-36` `README.md` — `AT-TK-26`
 
 
 First thing on a real screen: a window with text needs `npktext-bidi`, `npktext-shape` to `WP-27`, `npkrender-fb` to `WP-FB-17`, `npkrender-scene`'s framebuffer path with its glyph work packages (`WP-RGUI-01..07`, `11..13`, `17`, `29..34`, `36`), Phase 1 above, and from this table the contracts, the reactor, one host (Wayland is the best specified) and one widget that shows text. Aim agents at that path before widening; it exercises almost every port between the repositories while little has been built on top of them.
@@ -868,42 +868,42 @@ First thing on a real screen: a window with text needs `npktext-bidi`, `npktext-
 Needs `npkbus`, `npksvg`, `npkshader` and the toolkit's hooks (`PORT-TK-15`, `WP-TK-39`).
 
 Round 1:
-- [ ] `WP-F1I-01` `integration_f1/workspace_f1.toml`, `scripts/build_f1_stack.sh` — `AT-F1I-01`, `AT-F1I-02`
+- [x] `WP-F1I-01` `integration_f1/workspace_f1.toml`, `scripts/build_f1_stack.sh` — `AT-F1I-01`, `AT-F1I-02`
 
 Round 2 (these can run side by side):
-- [ ] `WP-F1I-02` `integration_f1/contracts/f1_bridge_types.npk` — `AT-F1I-03`
-- [ ] `WP-F1I-03` `integration_f1/shaders/builtin_ui.npksl`, `scripts/gen_builtin_shaders.sh` — `AT-F1I-04`, `AT-F1I-05`
+- [x] `WP-F1I-02` `integration_f1/contracts/f1_bridge_types.npk` — `AT-F1I-03`
+- [x] `WP-F1I-03` `integration_f1/shaders/builtin_ui.npksl`, `scripts/gen_builtin_shaders.sh` — `AT-F1I-04`, `AT-F1I-05`
 
 Round 3 (these can run side by side):
-- [ ] `WP-F1I-04` `integration_f1/bridges/custom_shader_widget_mux.npk` — `AT-F1I-06`, `AT-F1I-07`
-- [ ] `WP-F1I-06` `integration_f1/bridges/svg_asset_icon_widget.npk` — `AT-F1I-08`, `AT-F1I-09`
-- [ ] `WP-F1I-09` `integration_f1/bridges/epoll_bus_a11y_adapter.npk` — `AT-F1I-12`, `AT-F1I-13`
-- [ ] `WP-F1I-12` `integration_f1/bridges/logind_kms_evdev_boot.npk` — `AT-F1I-16`
+- [x] `WP-F1I-04` `integration_f1/bridges/custom_shader_widget_mux.npk` — `AT-F1I-06`, `AT-F1I-07`
+- [x] `WP-F1I-06` `integration_f1/bridges/svg_asset_icon_widget.npk` — `AT-F1I-08`, `AT-F1I-09`
+- [x] `WP-F1I-09` `integration_f1/bridges/epoll_bus_a11y_adapter.npk` — `AT-F1I-12`, `AT-F1I-13`
+- [x] `WP-F1I-12` `integration_f1/bridges/logind_kms_evdev_boot.npk` — `AT-F1I-16`
 
 Round 4 (these can run side by side):
-- [ ] `WP-F1I-05` `integration_f1/tests/test_custom_shader_failover.npk` — `AT-F1I-06`, `AT-F1I-07`
-- [ ] `WP-F1I-07` `integration_f1/assets/build_anvil_icons.sh` — `AT-F1I-10`
-- [ ] `WP-F1I-10` `integration_f1/bridges/portal_theme_dialog_adapter.npk` — `AT-F1I-14`, `AT-F1I-15`
-- [ ] `WP-F1I-13` `integration_f1/tests/test_logind_vt_switch_e2e.npk` — `AT-F1I-16`
+- [x] `WP-F1I-05` `integration_f1/tests/test_custom_shader_failover.npk` — `AT-F1I-06`, `AT-F1I-07`
+- [x] `WP-F1I-07` `integration_f1/assets/build_anvil_icons.sh` — `AT-F1I-10`
+- [x] `WP-F1I-10` `integration_f1/bridges/portal_theme_dialog_adapter.npk` — `AT-F1I-14`, `AT-F1I-15`
+- [x] `WP-F1I-13` `integration_f1/tests/test_logind_vt_switch_e2e.npk` — `AT-F1I-16`
 
 Round 5 (these can run side by side):
-- [ ] `WP-F1I-08` `integration_f1/tests/test_svg_zoom_theme_hit.npk` — `AT-F1I-09..11`
-- [ ] `WP-F1I-11` `integration_f1/tests/test_portal_a11y_e2e.npk` — `AT-F1I-12..15`
+- [x] `WP-F1I-08` `integration_f1/tests/test_svg_zoom_theme_hit.npk` — `AT-F1I-09..11`
+- [x] `WP-F1I-11` `integration_f1/tests/test_portal_a11y_e2e.npk` — `AT-F1I-12..15`
 
 Round 6:
-- [ ] `WP-F1I-14` `integration_f1/tests/test_f1_anvil_chaos.npk` — `AT-F1I-17`, `AT-F1I-18`
+- [x] `WP-F1I-14` `integration_f1/tests/test_f1_anvil_chaos.npk` — `AT-F1I-17`, `AT-F1I-18`
 
 Round 7:
-- [ ] `WP-F1I-15` `scripts/verify_f1_nikos.sh` — `AT-F1I-02`
+- [x] `WP-F1I-15` `scripts/verify_f1_nikos.sh` — `AT-F1I-02`
 
 Round 8:
-- [ ] `WP-F1I-16` `scripts/run_f1_m1_to_m4_ci.sh` — `AT-F1I-01..18`
+- [x] `WP-F1I-16` `scripts/run_f1_m1_to_m4_ci.sh` — `AT-F1I-01..18`
 
 Round 9:
-- [ ] `WP-F1I-17` `roadmap/WAVE-F1-LEDGER.md` — `AT-F1I-01..18`
+- [x] `WP-F1I-17` `roadmap/WAVE-F1-LEDGER.md` — `AT-F1I-01..18`
 
 Round 10:
-- [ ] `WP-F1I-18` `README-WAVE-F1.md` — `AT-F1I-18`
+- [x] `WP-F1I-18` `README-WAVE-F1.md` — `AT-F1I-18`
 
 
 Checkpoints:
