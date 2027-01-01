@@ -50,7 +50,7 @@ later = {"src/seed/npkgui_seed.npk", "src/seed/npkf1_integration_seed.npk", "src
 # The toolkit's blueprint still has the files that were planned. It is written anew when all of it is there
 toolkit = (ROOT / "research/NPKGUI-MASTER-ARCHITECTURE-AND-FUTURE-ROADMAP.md").read_text()
 known |= set(re.findall(r"^\d+\. \*\*`(AT-TK-\d\d)`", toolkit, re.M))
-later |= {f for f in files if re.match(r"src/(ui|app|host)/|tests/(tk|ui_player|typing_player|rope_player|layout_trees|boxes|golden_ui)", f)}
+later |= {f for f in files if re.match(r"src/(ui|app|host)/|tests/(tk|ui_player|typing_player|rope_player|editor_player|layout_trees|boxes|golden_ui)", f)}
 assert set(owner) == files - later, sorted(set(owner) ^ (files - later))
 used = "".join(p.read_text() for p in [ROOT / "scripts/ci.sh", *(ROOT / "tests").glob("*.py")])
 spoken = {f"{family}-{int(n):02}" for family, group in re.findall(r"(AT-(?:GUI|TK))-((?:\d\d(?:, )?)+)", used) for n in group.strip(", ").split(", ")}
@@ -69,6 +69,7 @@ for repo in STACK:
         for name in re.findall(r"\b(?:List|list_init::)<(\w+)>", text):
             held[name].add(repo)
         if repo == "npkgui":
+            text = re.sub(r'"[^"]*"', '""', text)
             assert not re.search(r"\b(flt32|flt64|simd)\b", text), f"{path} works with floating point"
             # Windows share the engine for text, which stays where it is as long as they live; the borrow checker can't be told
             assert path.parent.name == "ui" and path.stem in ("ui", "ui_paint", "text_edit") or not re.search(r"\bwild\b|#wild", text), f"{path} has raw pointers"

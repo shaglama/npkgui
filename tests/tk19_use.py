@@ -195,12 +195,43 @@ def frame() -> None:
     print("WP-TK-38 what divides the window, its dialogs and its list of commands")
 
 
+def code() -> None:
+    (a, b, c), _ = play("""
+        click "Code"
+        click 700 200
+        key Ctrl+H
+        type used
+        key Tab
+        key Tab
+        key Tab
+        key Tab
+        type taken_ones
+        click "Replace all"
+        tree
+        key Escape
+        click "Close"
+        click 700 200
+        key Ctrl+Z
+        tree
+        key Ctrl+A
+        key Ctrl+D
+        key Ctrl+Home
+        key Ctrl+Alt+Down
+        key Ctrl+Alt+Down
+        type x
+        tree""")
+    assert any(r["name"] == "4 replaced" for r in a.rows) and a.has("label", "Changed"), [r["name"] for r in a.rows if r["role"] == "label"]
+    assert b.has("label", "As it was") and c.has("label", "3 carets") and c.has("label", "Changed")
+    print("WP-TK-23 finding, replacing and many carets in the gallery")
+
+
 def pictures() -> None:
-    """Six pages at two scales, byte for byte as they were looked at"""
+    """Seven pages at two scales, byte for byte as they were looked at"""
     wanted = json.loads(GOLDEN.read_text())
     found = {}
     for name, theme, scale, script in [("gallery dark", "dark", 120, ""), ("gallery light", "light", 180, "click \"Name\"\nkey Ctrl+A\n"), ("gallery contrast", "contrast", 120, "key Tab\nkey Tab\nkey Tab\nkey Tab\nkey Tab\nkey Tab\nkey Tab\n"),
-                                       ("gallery menu", "dark", 180, "click \"File\"\nkey Down\nkey Down\nkey Down\nkey Right\n"), ("gallery table", "light", 120, "click \"Lists\"\nclick \"A table\"\n"), ("gallery dialog", "dark", 120, "key F1\n")]:
+                                       ("gallery menu", "dark", 180, "click \"File\"\nkey Down\nkey Down\nkey Down\nkey Right\n"), ("gallery table", "light", 120, "click \"Lists\"\nclick \"A table\"\n"), ("gallery dialog", "dark", 120, "key F1\n"),
+                                       ("gallery code", "dark", 180, "click \"Code\"\nclick 700 250\nmove 240 90\nclick 242 288\nkey Ctrl+F\ntype gram\n")]:
         for level in "O0", "O2":
             _, (png,) = play(f"theme {theme}\n{script}wait 400\nshot", level, scale)
             digest = hashlib.sha256(png).hexdigest()[:16]
@@ -251,6 +282,7 @@ if __name__ == "__main__":
     menus()
     lists()
     frame()
+    code()
     pictures()
     people = suite.count(120)
     rows = suite.spread(one, list(range(people)))

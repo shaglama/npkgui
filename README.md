@@ -29,8 +29,8 @@ What it's meant to be good at:
 | [npkaudio](https://github.com/shaglama/npkaudio) | Sound: a mixer with PipeWire and ALSA, WAV, FLAC and Opus, and the clock for video | Done, but for AAC |
 | [npkvideo](https://github.com/shaglama/npkvideo) | Video | Planned |
 | **npkgui** | Fonts and text layout | Done |
-| | Layout, widgets, input, themes | Done |
-| | Windows, the code editor, screen readers | Next |
+| | Layout, widgets, input, themes, a code editor | Done |
+| | Windows, screen readers | Next |
 | [npkterm](https://github.com/shaglama/npkterm), [npkdocview](https://github.com/shaglama/npkdocview), [npktest-ui](https://github.com/shaglama/npktest-ui), [npkforge](https://github.com/shaglama/npkforge) | Terminal, documents, UI tests, IDE parts | Planned |
 
 ## The plan
@@ -95,7 +95,8 @@ func:heading = int64(TextEngine->:text, SceneRenderer->:r, Scene->:s, PointQ6:at
 | Pictures | Twelve, to the last bit, at `-O0` and `-O2` |
 | Boxes | 3,000 random trees of rows, columns and grids, where Chrome and Firefox have them |
 | Typing | 98,000 events in 3,000 fields next to a model in Python, and everything taken back again |
-| Use | A gallery of all controls with the pointer and with the keyboard alone, six pictures, and 30,000 random presses anywhere |
+| Code | 82,000 keys in 3,000 texts, at up to 19 carets at once, next to an editor in Python; a file with a million rows, where a key takes under 2 ms |
+| Use | A gallery of all controls with the pointer and with the keyboard alone, seven pictures, and 30,000 random presses anywhere |
 | Proofs | NIKOS: what reads font files and text of strangers reads nothing outside of them |
 
 ```sh

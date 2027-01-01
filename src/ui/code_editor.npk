@@ -1,0 +1,1461 @@
+mod:code_editor;
+
+// Source code: a text of any size of which only the rows are laid out that can be seen. It knows no language: colours, marks, folds and hints come from a CodeSource that the program brings. Nothing in a token moves another one, whatever its
+// direction, and characters that turn text round are shown.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6};
+use "../../../npktext-bidi/src/contracts/bidi_types.npk".{SyntaxSpan, SyntaxKind};
+use "../system/hash_index.npk".*;
+use "../system/os_files.npk".{add_all};
+use "../text/paragraph.npk".*;
+use "../text/text_lines.npk".*;
+use "../text/text_styles.npk".{SpanStyle, plain_style, TextLineKind};
+use "./box_style.npk".*;
+use "./theme.npk".*;
+use "./motion.npk".*;
+use "./events.npk".*;
+use "./rope.npk".*;
+use "./row_heights.npk".*;
+use "./code_buffer.npk".*;
+use "./ui.npk".*;
+use "./controls.npk".*;
+use "./text_edit.npk".{word_around, TextPair, lay_out_kept, moved_in, caret_in, place_in, boxes_kept};
+
+// --- What a program says about its code
+// From a byte of a row on, until the next one begins
+#[derive(Copy)]
+pub struct:StyleRun = { int64:from; int64:ink; bool:bold; bool:slanted; };        // one of INK_..., or -1 for plain text
+#[derive(Copy)]
+pub enum:UnderKind = { Wrong; Warning; Hint; Link; };
+#[derive(Copy)]
+pub struct:UnderRun = { int64:from; int64:to; UnderKind:kind; };
+// Text that isn't in the file and stands in a row all the same, in front of a byte of it
+#[derive(Copy)]
+pub struct:Inlay = { int64:at; int64:text_from; int64:text_to; };
+#[derive(Copy)]
+pub struct:RowMark = { int64:lane; uint32:color; int64:shape; };      // lane 0: a dot beside the number, 1: a bar at the text. shape 0 dot, 1 bar, 2 the corner of something that went
+pub trait:CodeSource = {
+    func:styles_of = NIL(Self->:self, CodeBuffer->:b, int64:row, fixed uint8[]:text, List<StyleRun>->:out) never fails;
+    func:unders_of = NIL(Self->:self, CodeBuffer->:b, int64:row, fixed uint8[]:text, List<UnderRun>->:out) never fails;
+    func:inlays_of = NIL(Self->:self, CodeBuffer->:b, int64:row, List<Inlay>->:out, List<uint8>->:words) never fails;
+    func:marks_of = NIL(Self->:self, CodeBuffer->:b, int64:row, List<RowMark>->:out) never fails;
+    // The last row that goes away when this one is folded, or -1
+    func:fold_of = int64(Self->:self, CodeBuffer->:b, int64:row) never fails;
+    // The rows that say what this one is in: functions, loops. From the outermost on
+    func:scopes_of = NIL(Self->:self, CodeBuffer->:b, int64:row, List<int64>->:out) never fails;
+};
+// For a text that has none of these
+pub struct:PlainSource = { bool:nothing; };
+impl:PlainSource:CodeSource = {
+    func:styles_of = NIL(PlainSource->:_~self, CodeBuffer->:_~b, int64:_~row, fixed uint8[]:_~text, List<StyleRun>->:_~out) never fails { pass NIL; };
+    func:unders_of = NIL(PlainSource->:_~self, CodeBuffer->:_~b, int64:_~row, fixed uint8[]:_~text, List<UnderRun>->:_~out) never fails { pass NIL; };
+    func:inlays_of = NIL(PlainSource->:_~self, CodeBuffer->:_~b, int64:_~row, List<Inlay>->:_~out, List<uint8>->:_~words) never fails { pass NIL; };
+    func:marks_of = NIL(PlainSource->:_~self, CodeBuffer->:_~b, int64:_~row, List<RowMark>->:_~out) never fails { pass NIL; };
+    func:fold_of = int64(PlainSource->:_~self, CodeBuffer->:_~b, int64:_~row) never fails { pass -1i64; };
+    func:scopes_of = NIL(PlainSource->:_~self, CodeBuffer->:_~b, int64:_~row, List<int64>->:_~out) never fails { pass NIL; };
+};
+
+// --- What belongs to one view of a text
+#[derive(Copy)]
+pub struct:Fold = { int64:row; int64:last; };   // the rows behind `row` up to `last` aren't shown
+// Room above or below a row for something of the program, which puts it there itself: editor_place says where it is
+#[derive(Copy)]
+pub struct:RowGap = { int64:row; bool:below; int64:height; int64:id; };
+// A row, or a part of a very long one, as it is on the screen
+#[derive(Copy)]
+struct:SeenRow = { int64:row; int64:part; int64:y; int64:height; int64:text_y; int64:text; int64:from; int64:to; int64:first_inlay; int64:inlays; int64:working; };      // y from the beginning of all rows; bytes of the text; `working`: bytes of an input method at the caret
+#[derive(Copy)]
+struct:InlayAt = { int64:at; int64:size; };     // in the text that is shown, each behind the ones before it
+pub struct:CodeView = {
+    RowHeights:heights; int64:next_delta; int64:rows; int64:row_h; int64:letter_w; int64:measured;       // for which style and scale the last two were measured
+    bool:wrap; bool:numbers; bool:minimap; bool:scopes; bool:guides;
+    int64:wrapped_at; int64:widest;
+    List<Fold>:folds; List<RowGap>:gaps;
+    List<SeenRow>:seen; List<InlayAt>:inlay_places;
+    bool:bare;                                  // rows are laid out without hints just now: words are those of the text
+    bool:reveal; bool:centred;                  // the caret has to be seen; in the middle, when it is far away
+    List<uint8>:find; bool:find_case;           // what is marked wherever it is
+    int64:key; int64:first_row; int64:last_row; // what was seen last
+    int64:press_row; int64:press_at; int64:by;  // how choosing with the pointer began: 1 characters, 2 words, 3 rows, 4 a rectangle
+    int64:press_from; int64:press_to; int64:press_x;
+    List<uint8>:shown; List<StyleRun>:runs; List<StyleSpan>:spans; List<Inlay>:inlays; List<uint8>:inlay_words; List<UnderRun>:unders; List<RowMark>:marks; List<TextBox>:boxes;         // room to work in
+    List<int64>:styles; int64:styles_for;       // the number of each style of code, and for which theme
+    List<Drawn>:mini; int64:mini_version; int64:mini_first; int64:mini_rows;
+};
+pub func:code_view = CodeView() never fails {
+    pass CodeView{ heights: raw row_heights(1i64, 1280i64), next_delta: -1i64, rows: 1i64, row_h: 1280i64, letter_w: 500i64, measured: 0i64, wrap: false, numbers: true, minimap: true, scopes: true, guides: true, wrapped_at: 0i64, widest: 0i64, folds: raw list_init::<Fold>(4i64),
+        gaps: raw list_init::<RowGap>(2i64), seen: raw list_init::<SeenRow>(64i64), inlay_places: raw list_init::<InlayAt>(8i64), bare: false, reveal: false, centred: false, find: raw list_init::<uint8>(16i64), find_case: false, key: 0i64, first_row: 0i64, last_row: 0i64, press_row: 0i64,
+        press_at: 0i64, by: 0i64, press_from: 0i64, press_to: 0i64, press_x: 0i64, shown: raw list_init::<uint8>(256i64), runs: raw list_init::<StyleRun>(32i64), spans: raw list_init::<StyleSpan>(32i64), inlays: raw list_init::<Inlay>(4i64),
+        inlay_words: raw list_init::<uint8>(64i64), unders: raw list_init::<UnderRun>(8i64), marks: raw list_init::<RowMark>(4i64), boxes: raw list_init::<TextBox>(8i64), styles: raw list_init::<int64>(52i64), styles_for: 0i64, mini: raw list_init::<Drawn>(256i64), mini_version: 0i64, mini_first: -1i64, mini_rows: 0i64 };
+};
+func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
+func:held = int64(int64:v, int64:low, int64:high) pure never fails { pass (is (v < low) : low : (is (v > high) : high : v)); };
+
+fixed int64:LONG_ROW = 65536i64;                // bytes: a longer one is laid out in parts, without colours
+fixed int64:PART = 16384i64;
+fixed int64:FAR_ROWS = 2i64;                    // that stay between the caret and the edge
+fixed int64:MINI_W = 5760i64;                   // 90 pixels
+
+// --- Rows
+func:is_folded = bool(CodeView->:v, int64:row) never fails { int64:i = 0i64; while (i < v.folds.count) decreases (v.folds.count - i) { if ((row > v.folds[i].row) && (row <= v.folds[i].last)) { pass true; } i = i + 1i64; } pass false; };
+func:folded_here = int64(CodeView->:v, int64:row) never fails { int64:i = 0i64; while (i < v.folds.count) decreases (v.folds.count - i) { if (v.folds[i].row == row) { pass i; } i = i + 1i64; } pass -1i64; };
+// The next row that is shown, upwards or downwards, or -1
+func:shown_row = int64(CodeView->:v, int64:row, bool:down) never fails {
+    int64:i = is (down) : row + 1i64 : row - 1i64;
+    int64:turns = v.folds.count + 1i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        int64:jump = i;
+        int64:k = 0i64;
+        while (k < v.folds.count) decreases (v.folds.count - k) { Fold:f = v.folds[k]; if ((jump > f.row) && (jump <= f.last)) { jump = is (down) : f.last + 1i64 : f.row; } k = k + 1i64; }
+        if (jump == i) { break; }
+        i = jump;
+    }
+    pass (is ((i < 0i64) || (i >= v.rows)) : -1i64 : i);
+};
+pub func:fold_row = NIL(CodeView->:v, int64:row, int64:last) never fails {
+    if ((last <= row) || ((raw folded_here(v, row)) >= 0i64)) { pass NIL; }
+    drop list_push(@v.folds, Fold{ row: row, last: last });
+    int64:i = row + 1i64;
+    while (i <= raw lower(last, v.rows - 1i64)) decreases (last + 1i64 - i) { drop set_height(@v.heights, i, 0i64); i = i + 1i64; }
+    pass NIL;
+};
+pub func:unfold = NIL(CodeView->:v, int64:i) never fails {
+    Fold:f = v.folds[i];
+    v.folds[i] = v.folds[v.folds.count - 1i64];
+    drop list_truncate(@v.folds, v.folds.count - 1i64);
+    int64:k = f.row + 1i64;
+    while (k <= raw lower(f.last, v.rows - 1i64)) decreases (f.last + 1i64 - k) { if (!(raw is_folded(v, k))) { drop set_height(@v.heights, k, v.row_h + (raw gap_at(v, k, true)) + (raw gap_at(v, k, false))); } k = k + 1i64; }
+    pass NIL;
+};
+func:show_rows_of = NIL(CodeView->:v, int64:row) never fails { int64:i = v.folds.count; while (i > 0i64) decreases i { i = i - 1i64; if ((row > v.folds[i].row) && (row <= v.folds[i].last)) { drop unfold(v, i); } } pass NIL; };
+func:gap_at = int64(CodeView->:v, int64:row, bool:below) never fails { int64:sum = 0i64; int64:i = 0i64; while (i < v.gaps.count) decreases (v.gaps.count - i) { if ((v.gaps[i].row == row) && (v.gaps[i].below == below)) { sum = sum + v.gaps[i].height; } i = i + 1i64; } pass sum; };
+// Brings what is known of rows up to the text as it is now
+func:follow = NIL(CodeView->:v, CodeBuffer->:b) never fails {
+    int64:all = b.forgotten + b.deltas.count;
+    if ((v.next_delta < b.forgotten) || (v.next_delta > all)) {
+        v.rows = raw rope_rows(@b.rope);
+        drop set_rows(@v.heights, v.rows, v.row_h);
+        drop list_clear(@v.folds);
+        v.next_delta = all;
+        pass NIL;
+    }
+    while (v.next_delta < all) decreases (all - v.next_delta) {
+        EditDelta:d = b.deltas[v.next_delta - b.forgotten];
+        v.next_delta = v.next_delta + 1i64;
+        int64:by = d.inserted_rows - d.removed_rows;
+        if ((d.removed_rows == 0i64) && (d.inserted_rows == 0i64)) { continue; }
+        int64:i = v.folds.count;
+        while (i > 0i64) decreases i {
+            i = i - 1i64;
+            Fold:f = v.folds[i];
+            // Something changes in what is hidden or at its head: it is opened
+            if ((d.row <= f.last) && (d.row + d.removed_rows >= f.row)) { drop unfold(v, i); }
+            else if (d.row < f.row) { v.folds[i] = Fold{ row: f.row + by, last: f.last + by }; }
+        }
+        drop change_rows(@v.heights, d.row + 1i64, d.removed_rows, d.inserted_rows);
+        v.rows = v.rows + by;
+        i = 0i64;
+        while (i < v.gaps.count) decreases (v.gaps.count - i) { if (v.gaps[i].row > d.row) { v.gaps[i].row = raw higher(v.gaps[i].row + by, d.row); } i = i + 1i64; }
+    }
+    pass NIL;
+};
+func:part_start = int64(CodeBuffer->:b, int64:from, int64:to, int64:part) never fails {
+    int64:at = raw lower(from + (part * PART), to);
+    int64:k = 0i64;
+    while ((k < 3i64) && !(raw is_edge(@b.rope, at))) decreases (3i64 - k) { at = at - 1i64; k = k + 1i64; }
+    pass at;
+};
+func:part_of_byte = int64(CodeBuffer->:b, int64:from, int64:to, int64:at) never fails {
+    if (to - from <= LONG_ROW) { pass 0i64; }
+    int64:p = (at - from) / PART;
+    if (((raw part_start(b, from, to, p + 1i64)) <= at) && (from + ((p + 1i64) * PART) < to)) { p = p + 1i64; }
+    pass p;
+};
+func:parts_in = int64(int64:size) pure never fails { pass (is (size <= LONG_ROW) : 1i64 : (size + PART - 1i64) / PART); };
+// The style of a piece of code
+func:ink_style = int64(Ui->:ui, int64:ink, bool:bold, bool:slanted) never fails {
+    TextEngine->:e = raw engine_of(ui);
+    uint32:color = is ((ink >= 0i64) && (ink < 12i64)) : ui.theme.code[ink] : ui.theme.text;
+    SpanStyle:s = raw plain_style(raw font_families_in(e, "monospace"), ui.theme.code_size << 6i64, color);
+    if (bold) { s.weight = 700i64; }
+    if (slanted) { s.slope = 100i64; }
+    pass (raw text_style(e, s));
+};
+// The same out of a table, which is made anew for another theme: there are thirteen colours, upright and slanted, bold or not
+func:style_for = int64(Ui->:ui, CodeView->:v, int64:ink, bool:bold, bool:slanted) never fails {
+    int64:own = is ((ink >= 0i64) && (ink < 12i64)) : ink + 1i64 : 0i64;
+    pass v.styles[(own * 4i64) + (is (bold) : 2i64 : 0i64) + (is (slanted) : 1i64 : 0i64)];
+};
+func:make_styles = NIL(Ui->:ui, CodeView->:v) never fails {
+    int64:h = raw mixed(raw mixed(ui.theme.text => int64, ui.theme.code_size), ui.theme.sunken => int64);
+    int64:i = 0i64;
+    while (i < 12i64) decreases (12i64 - i) { h = raw mixed(h, ui.theme.code[i] => int64); i = i + 1i64; }
+    if ((v.styles_for == h) && (v.styles.count == 52i64)) { pass NIL; }
+    v.styles_for = h;
+    drop list_clear(@v.styles);
+    i = 0i64;
+    while (i < 52i64) decreases (52i64 - i) { drop list_push(@v.styles, raw ink_style(ui, (i / 4i64) - 1i64, (i & 2i64) != 0i64, (i & 1i64) != 0i64)); i = i + 1i64; }
+    pass NIL;
+};
+// Lays out a row, or a part of a long one. `v.seen` isn't changed
+func:lay_row<S: CodeSource> = SeenRow(Ui->:ui, CodeView->:v, CodeBuffer->:b, S->:source, int64:row, int64:part) never fails {
+    RowBytes:whole = raw row_bytes(@b.rope, row);
+    int64:from = whole.from;
+    int64:to = whole.to;
+    bool:long = to - from > LONG_ROW;
+    int64:a = is (long) : raw part_start(b, from, to, part) : from;
+    int64:z = is (long) : raw part_start(b, from, to, part + 1i64) : to;
+    SeenRow:s = SeenRow{ row: row, part: part, y: 0i64, height: 0i64, text_y: 0i64, text: -1i64, from: a, to: z, first_inlay: v.inlay_places.count, inlays: 0i64, working: 0i64 };
+    List<uint8>:bytes = raw list_init::<uint8>(z - a + 1i64);
+    drop rope_copy(@b.rope, a, z, @bytes);
+    fixed uint8[]:line = bytes[0i64...bytes.count];
+    drop list_clear(@v.runs);
+    drop list_clear(@v.inlays);
+    drop list_clear(@v.inlay_words);
+    if (!long) { drop source.styles_of(b, row, line, @v.runs); if (!v.bare) { drop source.inlays_of(b, row, @v.inlays, @v.inlay_words); } }
+    // What is shown: the row with its hints, and what an input method is working on
+    Selection:m = raw main_selection(b);
+    int64:working = is ((ui.focus == v.key) && (m.at >= a) && (m.at <= z) && ((m.at < z) || !long || (part == (raw parts_in(to - from)) - 1i64))) : ui.preedit.count : 0i64;
+    drop list_clear(@v.shown);
+    drop list_clear(@v.spans);
+    int64:at = 0i64;
+    int64:k = 0i64;
+    int64:n = 0i64;
+    int64:plain = raw style_for(ui, v, -1i64, false, false);
+    int64:hint_style = raw style_for(ui, v, INK_COMMENT, false, true);
+    int64:now = plain;
+    while (at <= line.len) decreases (line.len + 1i64 - at) {
+        while (k < v.inlays.count) decreases (v.inlays.count - k) {
+            Inlay:q = v.inlays[k];
+            if ((raw higher(q.at, 0i64)) > at) { break; }
+            drop list_push(@v.inlay_places, InlayAt{ at: v.shown.count, size: q.text_to - q.text_from });
+            s.inlays = s.inlays + 1i64;
+            drop list_push(@v.spans, StyleSpan{ from: v.shown.count, style: hint_style });
+            drop add_all(@v.shown, v.inlay_words[q.text_from...q.text_to]);
+            drop list_push(@v.spans, StyleSpan{ from: v.shown.count, style: now });
+            k = k + 1i64;
+        }
+        if ((working > 0i64) && (a + at == m.at)) { drop add_all(@v.shown, ui.preedit[0i64...working]); }
+        while (n < v.runs.count) decreases (v.runs.count - n) { StyleRun:q = v.runs[n]; if (q.from > at) { break; } now = raw style_for(ui, v, q.ink, q.bold, q.slanted); drop list_push(@v.spans, StyleSpan{ from: v.shown.count, style: now }); n = n + 1i64; }
+        // On to where something begins
+        int64:next = line.len + 1i64;
+        if (k < v.inlays.count) { next = raw lower(next, raw higher(v.inlays[k].at, at + 1i64)); }
+        if (n < v.runs.count) { next = raw lower(next, raw higher(v.runs[n].from, at + 1i64)); }
+        if ((working > 0i64) && (m.at > a + at)) { next = raw lower(next, m.at - a); }
+        drop add_all(@v.shown, line[at...(raw lower(next, line.len))]);
+        at = next;
+    }
+    s.working = working;
+    if (v.spans.count == 0i64) { drop list_push(@v.spans, StyleSpan{ from: 0i64, style: plain }); }
+    else if (v.spans[0i64].from > 0i64) { drop list_push(@v.spans, StyleSpan{ from: 0i64, style: plain }); int64:i = v.spans.count - 1i64; while (i > 0i64) decreases i { v.spans[i] = v.spans[i - 1i64]; i = i - 1i64; } v.spans[0i64] = StyleSpan{ from: 0i64, style: plain }; }
+    // The same row in the same colours is there already, wherever it was
+    int64:h = raw hash_of(v.shown[0i64...v.shown.count], HASH_START);
+    int64:i = 0i64;
+    while (i < v.spans.count) decreases (v.spans.count - i) { h = raw mixed(h, (v.spans[i].from * 4096i64) + v.spans[i].style); i = i + 1i64; }
+    h = raw mixed(h, (ui.scale_120 * 64i64) + b.tab) | 1i64;
+    s.text = raw text_box_of(ui, h);
+    if (ui.texts[s.text].hash != h) {
+        ParagraphStyle:ps = raw paragraph_style();
+        ps.direction = TextDirection.LeftToRight;
+        ps.code = true;
+        ps.tab = b.tab;
+        ps.scale_120 = ui.scale_120;
+        ps.line_factor = 98304i64;
+        ps.indent = is (v.wrap) : 2i64 * v.letter_w : 0i64;
+        drop set_text(@ui.texts[s.text].p, v.shown[0i64...v.shown.count], v.spans[0i64...v.spans.count], ps);
+        // Each run is a token of its own for the directions of text
+        i = 0i64;
+        while (i < v.spans.count) decreases (v.spans.count - i) {
+            int64:stop = is (i + 1i64 < v.spans.count) : v.spans[i + 1i64].from : v.shown.count;
+            if (stop > v.spans[i].from) { drop add_token(@ui.texts[s.text].p, SyntaxSpan{ byte_lo: v.spans[i].from, byte_hi: stop, kind: SyntaxKind.Other }); }
+            i = i + 1i64;
+        }
+        ui.texts[s.text].hash = h;
+    }
+    drop lay_out_kept(raw engine_of(ui), raw session_of(ui), @ui.texts, s.text, is (v.wrap && !long) : v.wrapped_at : ANY_WIDTH);
+    s.text_y = is (part == 0i64) : raw gap_at(v, row, false) : 0i64;
+    s.height = raw higher(ui.texts[s.text].p.height, v.row_h) + s.text_y + (is (part + 1i64 >= raw parts_in(to - from)) : raw gap_at(v, row, true) : 0i64);
+    if (ui.texts[s.text].p.width > v.widest) { v.widest = ui.texts[s.text].p.width; }
+    pass s;
+};
+// Places of the text, and of what is shown
+func:to_shown = int64(CodeView->:v, SeenRow->:s, int64:at, int64:caret) never fails {
+    int64:p = at - s.from;
+    int64:i = 0i64;
+    int64:own = 0i64;
+    while (i < s.inlays) decreases (s.inlays - i) { InlayAt:q = v.inlay_places[s.first_inlay + i]; if (q.at - own > at - s.from) { break; } if (q.at - own == at - s.from) { p = p + q.size; own = own + q.size; i = i + 1i64; continue; } p = p + q.size; own = own + q.size; i = i + 1i64; }
+    if ((s.working > 0i64) && (at > caret)) { p = p + s.working; }
+    pass p;
+};
+func:to_own = int64(CodeView->:v, SeenRow->:s, int64:p, int64:caret) never fails {
+    int64:at = p;
+    int64:own = 0i64;
+    int64:i = 0i64;
+    while (i < s.inlays) decreases (s.inlays - i) { InlayAt:q = v.inlay_places[s.first_inlay + i]; if (p <= q.at) { break; } own = own + raw lower(q.size, p - q.at); i = i + 1i64; }
+    at = s.from + p - own;
+    if ((s.working > 0i64) && (at > caret)) { at = raw higher(at - s.working, caret); }
+    pass (raw held(at, s.from, s.to));
+};
+
+// --- Moving
+#[derive(Copy)]
+struct:RowPlace = { int64:at; bool:upstream; int64:keep_x; };
+func:lay_row_of<S: CodeSource> = SeenRow(Ui->:ui, CodeView->:v, CodeBuffer->:b, S->:source, int64:at) never fails {
+    int64:row = raw row_of(@b.rope, at);
+    int64:from = raw row_start(@b.rope, row);
+    int64:to = raw row_end(@b.rope, row);
+    pass (raw lay_row(ui, v, b, source, row, raw part_of_byte(b, from, to, raw lower(at, to))));
+};
+func:move_one<S: CodeSource> = RowPlace(Ui->:ui, CodeView->:v, CodeBuffer->:b, S->:source, Selection:c, TextMove:m) never fails {
+    int64:mark = v.inlay_places.count;
+    v.bare = (m == TextMove.WordLeft) || (m == TextMove.WordRight) || (m == TextMove.WordNext) || (m == TextMove.WordBefore);
+    SeenRow:s = raw lay_row_of(ui, v, b, source, c.at);
+    v.bare = false;
+    int64:size = raw rope_length(@b.rope);
+    TextPlace:q = TextPlace{ at: raw to_shown(v, @s, raw lower(c.at, s.to), c.at), upstream: c.upstream };
+    RowPlace:r = RowPlace{ at: c.at, upstream: c.upstream, keep_x: -1i64 };
+    bool:level = (m == TextMove.Up) || (m == TextMove.Down);
+    if (m == TextMove.Start) { r.at = 0i64; r.upstream = false; drop list_truncate(@v.inlay_places, mark); pass r; }
+    if (m == TextMove.End) { r.at = size; r.upstream = true; drop list_truncate(@v.inlay_places, mark); pass r; }
+    if (level) { r.keep_x = is (c.keep_x >= 0i64) : c.keep_x : (raw caret_in(raw engine_of(ui), @ui.texts, s.text, q)).x; }
+    Moved:d = raw moved_in(raw engine_of(ui), @ui.texts, s.text, q, m, raw higher(r.keep_x, 0i64));
+    // A hint is passed in one step
+    int64:turns = 64i64;
+    while (!d.left && !level && ((raw to_own(v, @s, d.place.at, c.at)) == c.at) && (turns > 0i64) && (d.place.at != q.at)) decreases turns { turns = turns - 1i64; q = d.place; d = raw moved_in(raw engine_of(ui), @ui.texts, s.text, q, m, 0i64); }
+    if (!d.left) {
+        r.at = raw to_own(v, @s, d.place.at, c.at);
+        r.upstream = d.place.upstream;
+        if (m == TextMove.LineStart) {
+            // To the first letter at first, and from there to the edge
+            int64:i = s.from;
+            while (i < s.to) decreases (s.to - i) { uint8:x = raw byte_at(@b.rope, i); if ((x != 32u8) && (x != 9u8)) { break; } i = i + 1i64; }
+            if ((r.at == s.from) && (c.at != i)) { r.at = i; }
+        }
+        drop list_truncate(@v.inlay_places, mark);
+        pass r;
+    }
+    // Over the edge of the row
+    bool:back = (m == TextMove.Left) || (m == TextMove.WordLeft) || (m == TextMove.Before) || (m == TextMove.WordBefore) || (m == TextMove.Up);
+    int64:first = raw row_start(@b.rope, s.row);
+    int64:stop = raw row_end(@b.rope, s.row);
+    if (back && (s.from > first)) {
+        SeenRow:o = raw lay_row(ui, v, b, source, s.row, s.part - 1i64);
+        r.at = is (level) : raw to_own(v, @o, (raw place_in(raw engine_of(ui), @ui.texts, o.text, r.keep_x, 1073741824i64)).at, c.at) : o.to;
+        drop list_truncate(@v.inlay_places, mark);
+        pass r;
+    }
+    if (!back && (s.to < stop)) {
+        SeenRow:o = raw lay_row(ui, v, b, source, s.row, s.part + 1i64);
+        r.at = is (level) : raw to_own(v, @o, (raw place_in(raw engine_of(ui), @ui.texts, o.text, r.keep_x, 0i64)).at, c.at) : o.from;
+        drop list_truncate(@v.inlay_places, mark);
+        pass r;
+    }
+    int64:next = raw shown_row(v, s.row, !back);
+    if (next < 0i64) { if (level) { r.at = is (back) : 0i64 : size; r.keep_x = -1i64; } drop list_truncate(@v.inlay_places, mark); pass r; }
+    if (!level) { r.at = is (back) : raw row_end(@b.rope, next) : raw row_start(@b.rope, next); r.upstream = back; drop list_truncate(@v.inlay_places, mark); pass r; }
+    int64:parts = raw parts_in((raw row_end(@b.rope, next)) - (raw row_start(@b.rope, next)));
+    SeenRow:o = raw lay_row(ui, v, b, source, next, is (back) : parts - 1i64 : 0i64);
+    TextPlace:p = raw place_in(raw engine_of(ui), @ui.texts, o.text, r.keep_x, is (back) : 1073741824i64 : 0i64);
+    r.at = raw to_own(v, @o, p.at, c.at);
+    r.upstream = p.upstream;
+    drop list_truncate(@v.inlay_places, mark);
+    pass r;
+};
+func:move_all<S: CodeSource> = NIL(Ui->:ui, CodeView->:v, CodeBuffer->:b, S->:source, TextMove:m, bool:choose) never fails {
+    int64:i = 0i64;
+    while (i < b.selections.count) decreases (b.selections.count - i) {
+        Selection:s = b.selections[i];
+        int64:from = raw lower(s.at, s.anchor);
+        int64:to = raw higher(s.at, s.anchor);
+        if (!choose && (from < to) && ((m == TextMove.Left) || (m == TextMove.Right))) { s.at = is (m == TextMove.Left) : from : to; s.anchor = s.at; s.keep_x = -1i64; }
+        else {
+            RowPlace:r = raw move_one(ui, v, b, source, s, m);
+            s.at = r.at;
+            s.upstream = r.upstream;
+            s.keep_x = r.keep_x;
+            if (!choose) { s.anchor = s.at; }
+        }
+        b.selections[i] = s;
+        i = i + 1i64;
+    }
+    drop tidy_selections(b);
+    v.reveal = true;
+    pass NIL;
+};
+
+// --- Commands
+#[derive(Copy)]
+pub enum:CodeCommand = { Undo; Redo; SelectAll; SelectRow; DeleteRows; MoveRowsUp; MoveRowsDown; CopyRowsUp; CopyRowsDown; RowBelow; RowAbove; Comment; Indent; Outdent; CaretAbove; CaretBelow; NextSame; AllSame; OneCaret; ToBracket; JoinRows; };
+#[derive(Copy)]
+struct:RowSpan = { int64:first; int64:last; };
+// The rows that a selection touches. One that ends where a row begins doesn't touch that
+func:rows_of_selection = RowSpan(CodeBuffer->:b, int64:i) never fails {
+    Selection:s = b.selections[i];
+    int64:from = raw lower(s.at, s.anchor);
+    int64:to = raw higher(s.at, s.anchor);
+    int64:first = raw row_of(@b.rope, from);
+    int64:last = raw row_of(@b.rope, to);
+    if ((last > first) && ((raw row_start(@b.rope, last)) == to)) { last = last - 1i64; }
+    pass RowSpan{ first: first, last: last };
+};
+// The same for all, where those that meet are one
+func:touched_rows = List<RowSpan>(CodeBuffer->:b) never fails {
+    List<RowSpan>:out = raw list_init::<RowSpan>(b.selections.count);
+    int64:i = 0i64;
+    while (i < b.selections.count) decreases (b.selections.count - i) {
+        RowSpan:r = raw rows_of_selection(b, i);
+        int64:n = out.count;
+        bool:meets = false;
+        if (n > 0i64) { meets = out[n - 1i64].last >= r.first - 1i64; }
+        if (meets) { if (r.last > out[n - 1i64].last) { out[n - 1i64].last = r.last; } } else { drop list_push(@out, r); }
+        i = i + 1i64;
+    }
+    pass move(out);
+};
+func:put_step = NIL(CodeBuffer->:b, List<uint8>->:o) never fails { if (b.tabs) { drop list_push(o, 9u8); pass NIL; } int64:i = 0i64; while (i < b.indent) decreases (b.indent - i) { drop list_push(o, 32u8); i = i + 1i64; } pass NIL; };
+func:step_rows = bool(CodeBuffer->:b, bool:in_further, int64:now) never fails {
+    List<RowSpan>:rows = raw touched_rows(b);
+    List<Edit>:edits = raw list_init::<Edit>(16i64);
+    List<uint8>:words = raw list_init::<uint8>(16i64);
+    drop put_step(b, @words);
+    int64:i = 0i64;
+    while (i < rows.count) decreases (rows.count - i) {
+        int64:r = rows[i].first;
+        while (r <= rows[i].last) decreases (rows[i].last + 1i64 - r) {
+            int64:at = raw row_start(@b.rope, r);
+            int64:stop = raw row_end(@b.rope, r);
+            if (in_further) { if (at < stop) { drop list_push(@edits, Edit{ from: at, to: at, text_from: 0i64, text_to: words.count }); } }
+            else {
+                int64:n = 0i64;
+                while ((at + n < stop) && (n < b.indent)) decreases (b.indent - n) { uint8:c = raw byte_at(@b.rope, at + n); if (c == 9u8) { n = n + 1i64; break; } if (c != 32u8) { break; } n = n + 1i64; }
+                if (n > 0i64) { drop list_push(@edits, Edit{ from: at, to: at + n, text_from: 0i64, text_to: 0i64 }); }
+            }
+            r = r + 1i64;
+        }
+        i = i + 1i64;
+    }
+    pass (raw apply_edits(b, edits[0i64...edits.count], words[0i64...words.count], GROUP_ALONE, now));
+};
+// Takes the rows one further up or down, or puts them there a second time
+func:carry_rows = bool(CodeBuffer->:b, bool:down, bool:twice, int64:now) never fails {
+    List<RowSpan>:rows = raw touched_rows(b);
+    if ((rows.count == 0i64) || (!twice && (is (down) : rows[rows.count - 1i64].last >= (raw rope_rows(@b.rope)) - 1i64 : rows[0i64].first == 0i64))) { pass false; }
+    List<Edit>:edits = raw list_init::<Edit>(rows.count * 2i64);
+    List<uint8>:words = raw list_init::<uint8>(256i64);
+    List<Selection>:places = raw list_init::<Selection>(b.selections.count);
+    int64:i = 0i64;
+    while (i < b.selections.count) decreases (b.selections.count - i) { drop list_push(@places, b.selections[i]); i = i + 1i64; }
+    i = 0i64;
+    while (i < rows.count) decreases (rows.count - i) {
+        int64:from = raw row_start(@b.rope, rows[i].first);
+        int64:to = raw row_end(@b.rope, rows[i].last);
+        int64:at = words.count;
+        int64:shift = 0i64;
+        if (twice) {
+            drop rope_copy(@b.rope, from, to, @words);
+            drop list_push(@words, 10u8);
+            drop list_push(@edits, Edit{ from: from, to: from, text_from: at, text_to: words.count });
+            shift = is (down) : words.count - at : 0i64;
+        }
+        else if (down) {
+            // What is below goes above
+            int64:next = raw row_start(@b.rope, rows[i].last + 1i64);
+            int64:stop = raw row_end(@b.rope, rows[i].last + 1i64);
+            drop rope_copy(@b.rope, next, stop, @words);
+            drop rope_copy(@b.rope, to, next, @words);
+            drop list_push(@edits, Edit{ from: from, to: from, text_from: at, text_to: words.count });
+            drop list_push(@edits, Edit{ from: to, to: stop, text_from: 0i64, text_to: 0i64 });
+            shift = words.count - at;
+        }
+        else {
+            int64:first = raw row_start(@b.rope, rows[i].first - 1i64);
+            int64:stop = raw row_end(@b.rope, rows[i].first - 1i64);
+            drop rope_copy(@b.rope, stop, from, @words);
+            drop rope_copy(@b.rope, first, stop, @words);
+            drop list_push(@edits, Edit{ from: first, to: from, text_from: 0i64, text_to: 0i64 });
+            drop list_push(@edits, Edit{ from: to, to: to, text_from: at, text_to: words.count });
+            shift = first - from;
+        }
+        int64:k = 0i64;
+        while (k < places.count) decreases (places.count - k) {
+            Selection:s = b.selections[k];
+            if (((raw lower(s.at, s.anchor)) >= from) && ((raw lower(s.at, s.anchor)) <= to)) { places[k].at = s.at + shift; places[k].anchor = s.anchor + shift; }
+            k = k + 1i64;
+        }
+        i = i + 1i64;
+    }
+    if (!(raw apply_edits(b, edits[0i64...edits.count], words[0i64...words.count], GROUP_ALONE, now))) { pass false; }
+    if (!twice || (rows.count == 1i64)) {
+        int64:size = raw rope_length(@b.rope);
+        drop list_clear(@b.selections);
+        i = 0i64;
+        while (i < places.count) decreases (places.count - i) { Selection:s = places[i]; s.at = raw lower(s.at, size); s.anchor = raw lower(s.anchor, size); drop list_push(@b.selections, s); i = i + 1i64; }
+        drop tidy_selections(b);
+    }
+    pass true;
+};
+// `mark` before the first letter of each row that is touched, or away again when all of them have it
+func:toggle_comment = bool(CodeBuffer->:b, fixed uint8[]:mark, int64:now) never fails {
+    if (mark.len == 0i64) { pass false; }
+    List<RowSpan>:rows = raw touched_rows(b);
+    List<Edit>:edits = raw list_init::<Edit>(16i64);
+    List<uint8>:words = raw list_init::<uint8>(16i64);
+    drop add_all(@words, mark);
+    drop list_push(@words, 32u8);
+    bool:all = true;
+    bool:any_yet = false;
+    int64:column = 1073741824i64;
+    int64:turn = 0i64;
+    while (turn < 2i64) decreases (2i64 - turn) {
+        int64:i = 0i64;
+        while (i < rows.count) decreases (rows.count - i) {
+            int64:r = rows[i].first;
+            while (r <= rows[i].last) decreases (rows[i].last + 1i64 - r) {
+                int64:at = raw row_start(@b.rope, r);
+                int64:stop = raw row_end(@b.rope, r);
+                int64:k = at;
+                while (k < stop) decreases (stop - k) { uint8:c = raw byte_at(@b.rope, k); if ((c != 32u8) && (c != 9u8)) { break; } k = k + 1i64; }
+                if (k < stop) {
+                    bool:has = k + mark.len <= stop;
+                    int64:n = 0i64;
+                    while (has && (n < mark.len)) decreases (mark.len - n) { if ((raw byte_at(@b.rope, k + n)) != mark[n]) { has = false; } n = n + 1i64; }
+                    if (turn == 0i64) { any_yet = true; if (!has) { all = false; } column = raw lower(column, k - at); }
+                    else if (all) { int64:more = is (k + mark.len < stop) : (is ((raw byte_at(@b.rope, k + mark.len)) == 32u8) : 1i64 : 0i64) : 0i64; drop list_push(@edits, Edit{ from: k, to: k + mark.len + more, text_from: 0i64, text_to: 0i64 }); }
+                    else { drop list_push(@edits, Edit{ from: at + column, to: at + column, text_from: 0i64, text_to: words.count }); }
+                }
+                r = r + 1i64;
+            }
+            i = i + 1i64;
+        }
+        turn = turn + 1i64;
+    }
+    if (!any_yet) { pass false; }
+    pass (raw apply_edits(b, edits[0i64...edits.count], words[0i64...words.count], GROUP_ALONE, now));
+};
+// The word at a caret, by the rules of Unicode, with underscores in it
+func:word_at_byte = TextPair(CodeBuffer->:b, int64:at) never fails {
+    int64:row = raw row_of(@b.rope, at);
+    int64:first = raw row_start(@b.rope, row);
+    int64:stop = raw row_end(@b.rope, row);
+    int64:from = at;
+    int64:to = at;
+    while (from > first) decreases from { if (!(raw in_word(raw byte_at(@b.rope, from - 1i64)))) { break; } from = from - 1i64; }
+    while (to < stop) decreases (stop - to) { if (!(raw in_word(raw byte_at(@b.rope, to)))) { break; } to = to + 1i64; }
+    pass TextPair{ from: from, to: to };
+};
+func:in_word = bool(uint8:c) pure never fails { pass ((c >= 48u8) && (c <= 57u8)) || ((c >= 65u8) && (c <= 90u8)) || ((c >= 97u8) && (c <= 122u8)) || (c == 95u8) || (c >= 128u8); };
+func:select_same = NIL(CodeView->:v, CodeBuffer->:b, bool:all) never fails {
+    Selection:m = raw main_selection(b);
+    if (m.at == m.anchor) {
+        // The word at each caret first
+        int64:i = 0i64;
+        while (i < b.selections.count) decreases (b.selections.count - i) { Selection:s = b.selections[i]; if (s.at == s.anchor) { TextPair:w = raw word_at_byte(b, s.at); s.anchor = w.from; s.at = w.to; s.keep_x = -1i64; b.selections[i] = s; } i = i + 1i64; }
+        drop tidy_selections(b);
+        if (!all) { pass NIL; }
+        m = raw main_selection(b);
+        if (m.at == m.anchor) { pass NIL; }
+    }
+    List<uint8>:what = raw list_init::<uint8>(64i64);
+    drop rope_copy(@b.rope, raw lower(m.at, m.anchor), raw higher(m.at, m.anchor), @what);
+    if (what.count == 0i64) { pass NIL; }
+    int64:from = is (all) : 0i64 : raw higher(m.at, m.anchor);
+    int64:most = 10000i64;
+    bool:turned = false;
+    if (all) { drop list_clear(@b.selections); }
+    while (most > 0i64) decreases most {
+        most = most - 1i64;
+        int64:at = raw rope_find(@b.rope, what[0i64...what.count], from, false);
+        if (at < 0i64) { if (all || turned) { break; } turned = true; from = 0i64; continue; }
+        from = at + what.count;
+        bool:known = false;
+        int64:i = 0i64;
+        while (!all && (i < b.selections.count)) decreases (b.selections.count - i) { if ((raw lower(b.selections[i].at, b.selections[i].anchor)) == at) { known = true; } i = i + 1i64; }
+        if (known) { if (turned && (at >= raw lower(m.at, m.anchor))) { break; } continue; }
+        Selection:s = raw caret(at + what.count);
+        s.anchor = at;
+        drop list_push(@b.selections, s);
+        b.main = b.selections.count - 1i64;
+        if (!all) { break; }
+    }
+    drop tidy_selections(b);
+    v.reveal = !all;
+    pass NIL;
+};
+// The bracket that belongs to the one beside the caret, or -1. Not farther than 100,000 bytes away
+#[derive(Copy)]
+pub struct:BracketPair = { int64:here; int64:there; };
+pub func:bracket_pair = BracketPair(CodeBuffer->:b, int64:at) never fails {
+    int64:size = raw rope_length(@b.rope);
+    int64:turn = 0i64;
+    while (turn < 2i64) decreases (2i64 - turn) {
+        int64:p = at - turn;
+        turn = turn + 1i64;
+        if ((p < 0i64) || (p >= size)) { continue; }
+        uint8:c = raw byte_at(@b.rope, p);
+        uint8:other = is (c == 40u8) : 41u8 : (is (c == 91u8) : 93u8 : (is (c == 123u8) : 125u8 : (is (c == 41u8) : 40u8 : (is (c == 93u8) : 91u8 : (is (c == 125u8) : 123u8 : 0u8)))));
+        if (other == 0u8) { continue; }
+        bool:forward = other > c;
+        int64:depth = 0i64;
+        List<uint8>:part = raw list_init::<uint8>(1024i64);
+        int64:seen = 0i64;
+        int64:from = p;
+        while (seen < 100000i64) decreases (100000i64 - seen) {
+            int64:low = is (forward) : from : raw higher(from + 1i64 - 1024i64, 0i64);
+            int64:high = is (forward) : raw lower(from + 1024i64, size) : from + 1i64;
+            if (low >= high) { break; }
+            drop list_clear(@part);
+            drop rope_copy(@b.rope, low, high, @part);
+            int64:i = 0i64;
+            while (i < part.count) decreases (part.count - i) {
+                int64:k = is (forward) : i : part.count - 1i64 - i;
+                if (part[k] == c) { depth = depth + 1i64; } else if (part[k] == other) { depth = depth - 1i64; if (depth == 0i64) { pass BracketPair{ here: p, there: low + k }; } }
+                i = i + 1i64;
+            }
+            seen = seen + part.count;
+            from = is (forward) : high : low - 1i64;
+            if (from < 0i64) { break; }
+        }
+    }
+    pass BracketPair{ here: -1i64, there: -1i64 };
+};
+func:new_rows = bool(CodeBuffer->:b, int64:where_it_goes, int64:now) never fails {
+    // Each new row begins as far in as the one that it comes from. 0 at the caret, 1 below its row, 2 above it
+    List<Edit>:edits = raw list_init::<Edit>(b.selections.count);
+    List<uint8>:words = raw list_init::<uint8>(32i64);
+    int64:i = 0i64;
+    while (i < b.selections.count) decreases (b.selections.count - i) {
+        Selection:s = b.selections[i];
+        int64:from = raw lower(s.at, s.anchor);
+        int64:to = raw higher(s.at, s.anchor);
+        int64:row = raw row_of(@b.rope, from);
+        int64:first = raw row_start(@b.rope, row);
+        int64:stop = raw row_end(@b.rope, row);
+        int64:at = words.count;
+        if (where_it_goes != 2i64) { drop list_push(@words, 10u8); }
+        int64:k = first;
+        int64:most = is (where_it_goes == 0i64) : from : stop;
+        while (k < most) decreases (most - k) { uint8:c = raw byte_at(@b.rope, k); if ((c != 32u8) && (c != 9u8)) { break; } drop list_push(@words, c); k = k + 1i64; }
+        // Further in behind what opens a block
+        if (where_it_goes < 2i64) { int64:edge = is (where_it_goes == 0i64) : from : stop; if (edge > first) { uint8:c = raw byte_at(@b.rope, edge - 1i64); if ((c == 123u8) || (c == 40u8) || (c == 91u8) || (c == 58u8)) { drop put_step(b, @words); } } }
+        if (where_it_goes == 2i64) { drop list_push(@words, 10u8); }
+        drop list_push(@edits, is (where_it_goes == 0i64) : Edit{ from: from, to: to, text_from: at, text_to: words.count } : (is (where_it_goes == 1i64) : Edit{ from: stop, to: stop, text_from: at, text_to: words.count } : Edit{ from: first, to: first, text_from: at, text_to: words.count }));
+        i = i + 1i64;
+    }
+    if (where_it_goes != 0i64) {
+        // Carets go to the new rows, one for each
+        i = 0i64;
+        while (i < b.selections.count) decreases (b.selections.count - i) { b.selections[i] = raw caret(edits[i].from); i = i + 1i64; }
+    }
+    bool:good = raw apply_edits(b, edits[0i64...edits.count], words[0i64...words.count], GROUP_ALONE, now);
+    if (good) { drop collapse(b); if (where_it_goes == 2i64) { i = 0i64; while (i < b.selections.count) decreases (b.selections.count - i) { b.selections[i] = raw caret(b.selections[i].at - 1i64); i = i + 1i64; } } }
+    pass good;
+};
+pub func:run_command<S: CodeSource> = bool(Ui->:ui, CodeView->:v, CodeBuffer->:b, S->:source, CodeCommand:c, fixed uint8[]:comment) never fails {
+    bool:good = false;
+    bool:writes = !b.read_only;
+    pick (c) {
+        (CodeCommand.Undo) { good = writes && (raw undo(b)); },
+        (CodeCommand.Redo) { good = writes && (raw redo(b)); },
+        (CodeCommand.SelectAll) { drop select_only(b, 0i64, raw rope_length(@b.rope)); pass true; },
+        (CodeCommand.SelectRow) {
+            int64:i = 0i64;
+            while (i < b.selections.count) decreases (b.selections.count - i) { RowSpan:r = raw rows_of_selection(b, i); Selection:s = raw caret(raw row_start(@b.rope, r.last + 1i64)); s.anchor = raw row_start(@b.rope, r.first); b.selections[i] = s; i = i + 1i64; }
+            drop tidy_selections(b);
+            good = true;
+        },
+        (CodeCommand.DeleteRows) {
+            if (writes) {
+                List<RowSpan>:rows = raw touched_rows(b);
+                List<Edit>:edits = raw list_init::<Edit>(rows.count);
+                int64:i = 0i64;
+                int64:size = raw rope_length(@b.rope);
+                while (i < rows.count) decreases (rows.count - i) { int64:from = raw row_start(@b.rope, rows[i].first); int64:to = raw row_start(@b.rope, rows[i].last + 1i64); if ((to == size) && (from > 0i64) && (rows[i].last == (raw rope_rows(@b.rope)) - 1i64)) { from = from - 1i64; } drop list_push(@edits, Edit{ from: from, to: to, text_from: 0i64, text_to: 0i64 }); i = i + 1i64; }
+                good = raw apply_edits(b, edits[0i64...edits.count], string_bytes(""), GROUP_ALONE, ui.now);
+                drop collapse(b);
+            }
+        },
+        (CodeCommand.MoveRowsUp) { good = writes && (raw carry_rows(b, false, false, ui.now)); },
+        (CodeCommand.MoveRowsDown) { good = writes && (raw carry_rows(b, true, false, ui.now)); },
+        (CodeCommand.CopyRowsUp) { good = writes && (raw carry_rows(b, false, true, ui.now)); },
+        (CodeCommand.CopyRowsDown) { good = writes && (raw carry_rows(b, true, true, ui.now)); },
+        (CodeCommand.RowBelow) { good = writes && (raw new_rows(b, 1i64, ui.now)); },
+        (CodeCommand.RowAbove) { good = writes && (raw new_rows(b, 2i64, ui.now)); },
+        (CodeCommand.Comment) { good = writes && (raw toggle_comment(b, comment, ui.now)); },
+        (CodeCommand.Indent) { good = writes && (raw step_rows(b, true, ui.now)); },
+        (CodeCommand.Outdent) { good = writes && (raw step_rows(b, false, ui.now)); },
+        (CodeCommand.CaretAbove) { drop more_carets(ui, v, b, source, TextMove.Up); good = true; },
+        (CodeCommand.CaretBelow) { drop more_carets(ui, v, b, source, TextMove.Down); good = true; },
+        (CodeCommand.NextSame) { drop select_same(v, b, false); pass true; },
+        (CodeCommand.AllSame) { drop select_same(v, b, true); pass true; },
+        (CodeCommand.OneCaret) { Selection:m = raw main_selection(b); if (b.selections.count > 1i64) { drop select_only(b, m.anchor, m.at); } else { drop select_only(b, m.at, m.at); } good = true; },
+        (CodeCommand.ToBracket) { Selection:m = raw main_selection(b); BracketPair:p = raw bracket_pair(b, m.at); if (p.there >= 0i64) { drop select_only(b, p.there, p.there); good = true; } },
+        (CodeCommand.JoinRows) {
+            Selection:m = raw main_selection(b);
+            int64:row = raw row_of(@b.rope, m.at);
+            if (writes && (row + 1i64 < raw rope_rows(@b.rope))) {
+                int64:from = raw row_end(@b.rope, row);
+                int64:to = raw row_start(@b.rope, row + 1i64);
+                int64:stop = raw row_end(@b.rope, row + 1i64);
+                while (to < stop) decreases (stop - to) { uint8:x = raw byte_at(@b.rope, to); if ((x != 32u8) && (x != 9u8)) { break; } to = to + 1i64; }
+                Edit[1]:e = [Edit{ from: from, to: to, text_from: 0i64, text_to: 1i64 }];
+                good = raw apply_edits(b, e[0i64...1i64], string_bytes(" "), GROUP_ALONE, ui.now);
+            }
+        }
+    }
+    if (good) { v.reveal = true; }
+    pass good;
+};
+func:more_carets<S: CodeSource> = NIL(Ui->:ui, CodeView->:v, CodeBuffer->:b, S->:source, TextMove:m) never fails {
+    Selection:s = b.selections[is (m == TextMove.Up) : 0i64 : b.selections.count - 1i64];
+    RowPlace:r = raw move_one(ui, v, b, source, s, m);
+    if ((raw row_of(@b.rope, r.at)) == (raw row_of(@b.rope, s.at))) { pass NIL; }
+    Selection:n = raw caret(r.at);
+    n.keep_x = r.keep_x;
+    drop list_push(@b.selections, n);
+    b.main = b.selections.count - 1i64;
+    drop tidy_selections(b);
+    pass NIL;
+};
+func:nothing_chosen = bool(CodeBuffer->:b) never fails { int64:i = 0i64; while (i < b.selections.count) decreases (b.selections.count - i) { if (b.selections[i].at != b.selections[i].anchor) { pass false; } i = i + 1i64; } pass true; };
+// What is chosen, each part on rows of its own; without anything the rows of the carets
+func:copy_chosen = List<uint8>(CodeBuffer->:b) never fails {
+    List<uint8>:o = raw list_init::<uint8>(256i64);
+    bool:any_yet = false;
+    int64:i = 0i64;
+    while (i < b.selections.count) decreases (b.selections.count - i) { Selection:s = b.selections[i]; if (s.at != s.anchor) { if (any_yet) { drop list_push(@o, 10u8); } drop rope_copy(@b.rope, raw lower(s.at, s.anchor), raw higher(s.at, s.anchor), @o); any_yet = true; } i = i + 1i64; }
+    if (!any_yet) { List<RowSpan>:rows = raw touched_rows(b); i = 0i64; while (i < rows.count) decreases (rows.count - i) { drop rope_copy(@b.rope, raw row_start(@b.rope, rows[i].first), raw row_end(@b.rope, rows[i].last), @o); drop list_push(@o, 10u8); i = i + 1i64; } }
+    pass move(o);
+};
+func:paste_text = bool(CodeBuffer->:b, fixed uint8[]:text, int64:now) never fails {
+    // As many rows as there are carets: one for each
+    List<int64>:starts = raw list_init::<int64>(8i64);
+    List<uint8>:clean = raw list_init::<uint8>(text.len + 1i64);
+    drop list_push(@starts, 0i64);
+    int64:i = 0i64;
+    while (i < text.len) decreases (text.len - i) {
+        uint8:c = text[i];
+        if (c == 13u8) { bool:pair = false; if (i + 1i64 < text.len) { pair = text[i + 1i64] == 10u8; } if (!pair) { c = 10u8; } }
+        if (c != 13u8) { if (c != 0u8) { drop list_push(@clean, c); } if (c == 10u8) { drop list_push(@starts, clean.count); } }
+        i = i + 1i64;
+    }
+    int64:lines = starts.count;
+    if ((lines > 1i64) && (starts[lines - 1i64] == clean.count)) { lines = lines - 1i64; }
+    if ((lines == b.selections.count) && (lines > 1i64)) {
+        List<Edit>:edits = raw list_init::<Edit>(lines);
+        i = 0i64;
+        while (i < lines) decreases (lines - i) { Selection:s = b.selections[i]; int64:stop = is (i + 1i64 < starts.count) : starts[i + 1i64] - 1i64 : clean.count; drop list_push(@edits, Edit{ from: raw lower(s.at, s.anchor), to: raw higher(s.at, s.anchor), text_from: starts[i], text_to: raw higher(stop, starts[i]) }); i = i + 1i64; }
+        bool:good = raw apply_edits(b, edits[0i64...edits.count], clean[0i64...clean.count], GROUP_ALONE, now);
+        drop collapse(b);
+        pass good;
+    }
+    pass (raw type_text(b, clean[0i64...clean.count], GROUP_ALONE, now));
+};
+func:erase_all<S: CodeSource> = bool(Ui->:ui, CodeView->:v, CodeBuffer->:b, S->:source, TextMove:m) never fails {
+    List<Edit>:edits = raw list_init::<Edit>(b.selections.count);
+    int64:i = 0i64;
+    int64:before = 0i64;
+    bool:back = (m == TextMove.Before) || (m == TextMove.WordBefore);
+    while (i < b.selections.count) decreases (b.selections.count - i) {
+        Selection:s = b.selections[i];
+        int64:from = raw lower(s.at, s.anchor);
+        int64:to = raw higher(s.at, s.anchor);
+        if (from == to) {
+            RowPlace:r = raw move_one(ui, v, b, source, s, m);
+            from = raw lower(s.at, r.at);
+            to = raw higher(s.at, r.at);
+            if ((m == TextMove.Before) && !b.tabs) {
+                // In what a row is set in by: a whole step
+                int64:first = raw row_start(@b.rope, raw row_of(@b.rope, s.at));
+                int64:k = first;
+                while (k < s.at) decreases (s.at - k) { if ((raw byte_at(@b.rope, k)) != 32u8) { break; } k = k + 1i64; }
+                if ((k == s.at) && (s.at > first)) { int64:n = (s.at - first) % b.indent; from = s.at - (is (n == 0i64) : b.indent : n); }
+            }
+        }
+        from = raw higher(from, before);
+        to = raw higher(to, from);
+        before = to;
+        drop list_push(@edits, Edit{ from: from, to: to, text_from: 0i64, text_to: 0i64 });
+        i = i + 1i64;
+    }
+    bool:good = raw apply_edits(b, edits[0i64...edits.count], string_bytes(""), is (back) : GROUP_GONE : GROUP_ALONE, ui.now);
+    drop collapse(b);
+    pass good;
+};
+// The keys of the editor. Says whether one was for it
+func:code_key<S: CodeSource> = bool(Ui->:ui, CodeView->:v, CodeBuffer->:b, S->:source, fixed uint8[]:comment, int64:page) never fails {
+    UiEvent:e = ui.event;
+    int64:k = raw plain_key(e.key);
+    int64:mods = e.mods & MOD_ALL;
+    bool:shift = (mods & MOD_SHIFT) != 0i64;
+    bool:ctrl = (mods & MOD_CTRL) != 0i64;
+    bool:alt = (mods & MOD_ALT) != 0i64;
+    if ((mods & MOD_SUPER) != 0i64) { pass false; }
+    int64:l = raw plain_key(e.base_key);
+    if ((l >= 65i64) && (l <= 90i64)) { l = l + 32i64; }
+    bool:writes = !b.read_only;
+    if ((k == KEY_UP) || (k == KEY_DOWN)) {
+        bool:up = k == KEY_UP;
+        if (ctrl && alt && !shift) { pass (raw run_command(ui, v, b, source, is (up) : CodeCommand.CaretAbove : CodeCommand.CaretBelow, comment)); }
+        if (alt && !ctrl) { discard(raw run_command(ui, v, b, source, is (shift) : (is (up) : CodeCommand.CopyRowsUp : CodeCommand.CopyRowsDown) : (is (up) : CodeCommand.MoveRowsUp : CodeCommand.MoveRowsDown), comment)); pass true; }
+        if (ctrl && !shift) { int64:m = raw memo_of(ui, v.key); drop scroll_to(ui, v.key, false, ui.memos[m].scroll_y.to + (is (up) : -v.row_h : v.row_h), 0i64); pass true; }
+        if (!ctrl && !alt) { drop move_all(ui, v, b, source, is (up) : TextMove.Up : TextMove.Down, shift); pass true; }
+        pass false;
+    }
+    if (alt) { pass false; }
+    if (k == KEY_LEFT) { drop move_all(ui, v, b, source, is (ctrl) : TextMove.WordLeft : TextMove.Left, shift); pass true; }
+    if (k == KEY_RIGHT) { drop move_all(ui, v, b, source, is (ctrl) : TextMove.WordRight : TextMove.Right, shift); pass true; }
+    if (k == KEY_HOME) { drop move_all(ui, v, b, source, is (ctrl) : TextMove.Start : TextMove.LineStart, shift); pass true; }
+    if (k == KEY_END) { drop move_all(ui, v, b, source, is (ctrl) : TextMove.End : TextMove.LineEnd, shift); pass true; }
+    if ((k == KEY_PAGE_UP) || (k == KEY_PAGE_DOWN)) { int64:n = page; while (n > 0i64) decreases n { drop move_all(ui, v, b, source, is (k == KEY_PAGE_UP) : TextMove.Up : TextMove.Down, shift); n = n - 1i64; } pass true; }
+    if (k == KEY_BACKSPACE) { if (writes) { v.reveal = true; discard(raw erase_all(ui, v, b, source, is (ctrl) : TextMove.WordBefore : TextMove.Before)); } pass true; }
+    if ((k == KEY_DELETE) && !shift) { if (writes) { v.reveal = true; discard(raw erase_all(ui, v, b, source, is (ctrl) : TextMove.WordNext : TextMove.Next)); } pass true; }
+    if (k == KEY_ENTER) { if (writes) { v.reveal = true; if (ctrl) { discard(raw new_rows(b, is (shift) : 2i64 : 1i64, ui.now)); } else { discard(raw new_rows(b, 0i64, ui.now)); } } pass true; }
+    if ((k == KEY_TAB) && !ctrl) {
+        if (!writes) { pass true; }
+        bool:many = false;
+        int64:i = 0i64;
+        while (i < b.selections.count) decreases (b.selections.count - i) { RowSpan:r = raw rows_of_selection(b, i); if (r.last > r.first) { many = true; } i = i + 1i64; }
+        if (shift) { discard(raw run_command(ui, v, b, source, CodeCommand.Outdent, comment)); }
+        else if (many) { discard(raw run_command(ui, v, b, source, CodeCommand.Indent, comment)); }
+        else { drop step_at_carets(b, ui.now); v.reveal = true; }
+        pass true;
+    }
+    if ((k == KEY_ESCAPE) && (mods == 0i64)) { Selection:m = raw main_selection(b); if ((b.selections.count > 1i64) || (m.at != m.anchor)) { pass (raw run_command(ui, v, b, source, CodeCommand.OneCaret, comment)); } pass false; }
+    if (ctrl) {
+        bool:copies = !shift && ((l == 99i64) || (k == KEY_INSERT));
+        bool:cuts = !shift && (l == 120i64);
+        if (copies || cuts) {
+            List<uint8>:o = raw copy_chosen(b);
+            drop wish(ui, WishKind.Copy, o[0i64...o.count], 0i64);
+            if (cuts && writes) { if (raw nothing_chosen(b)) { discard(raw run_command(ui, v, b, source, CodeCommand.DeleteRows, comment)); } else { discard(raw type_text(b, string_bytes(""), GROUP_ALONE, ui.now)); v.reveal = true; } }
+            pass true;
+        }
+        if (!shift) {
+            if (l == 118i64) { if (writes) { drop wish(ui, WishKind.Paste, string_bytes(""), 0i64); } pass true; }
+            if (l == 97i64) { pass (raw run_command(ui, v, b, source, CodeCommand.SelectAll, comment)); }
+            if (l == 122i64) { discard(raw run_command(ui, v, b, source, CodeCommand.Undo, comment)); pass true; }
+            if (l == 121i64) { discard(raw run_command(ui, v, b, source, CodeCommand.Redo, comment)); pass true; }
+            if (l == 100i64) { pass (raw run_command(ui, v, b, source, CodeCommand.NextSame, comment)); }
+            if (l == 108i64) { pass (raw run_command(ui, v, b, source, CodeCommand.SelectRow, comment)); }
+            if (l == 47i64) { discard(raw run_command(ui, v, b, source, CodeCommand.Comment, comment)); pass true; }
+            if (l == 93i64) { discard(raw run_command(ui, v, b, source, CodeCommand.Indent, comment)); pass true; }
+            if (l == 91i64) { discard(raw run_command(ui, v, b, source, CodeCommand.Outdent, comment)); pass true; }
+        }
+        else {
+            if (l == 122i64) { discard(raw run_command(ui, v, b, source, CodeCommand.Redo, comment)); pass true; }
+            if (l == 107i64) { discard(raw run_command(ui, v, b, source, CodeCommand.DeleteRows, comment)); pass true; }
+            if (l == 108i64) { pass (raw run_command(ui, v, b, source, CodeCommand.AllSame, comment)); }
+            if ((l == 92i64) || (l == 124i64)) { discard(raw run_command(ui, v, b, source, CodeCommand.ToBracket, comment)); pass true; }
+        }
+        pass false;
+    }
+    if (shift && (k == KEY_INSERT)) { if (writes) { drop wish(ui, WishKind.Paste, string_bytes(""), 0i64); } pass true; }
+    if (writes && (ui.event_text.count > 0i64)) {
+        if ((ui.event_text[0i64] >= 32u8) && (ui.event_text[0i64] != 127u8)) {
+            List<uint8>:w = raw list_init::<uint8>(8i64);
+            drop add_all(@w, ui.event_text[0i64...ui.event_text.count]);
+            discard(raw type_text(b, w[0i64...w.count], GROUP_TYPED, ui.now));
+            v.reveal = true;
+            pass true;
+        }
+    }
+    pass false;
+};
+// How many letters are before a place in its row, where a tab goes on to the next of its stops
+func:column_of = int64(CodeBuffer->:b, int64:at) never fails {
+    int64:i = raw row_start(@b.rope, raw row_of(@b.rope, at));
+    int64:n = 0i64;
+    while (i < at) decreases (at - i) { uint8:c = raw byte_at(@b.rope, i); if (c == 9u8) { n = n + b.tab - (n % (raw higher(b.tab, 1i64))); } else if ((c & 192u8) != 128u8) { n = n + 1i64; } i = i + 1i64; }
+    pass n;
+};
+// Tab without a selection of several rows: up to the next step
+func:step_at_carets = NIL(CodeBuffer->:b, int64:now) never fails {
+    List<Edit>:edits = raw list_init::<Edit>(b.selections.count);
+    List<uint8>:words = raw list_init::<uint8>(16i64);
+    int64:i = 0i64;
+    while (i < b.selections.count) decreases (b.selections.count - i) {
+        Selection:s = b.selections[i];
+        int64:from = raw lower(s.at, s.anchor);
+        int64:at = words.count;
+        if (b.tabs) { drop list_push(@words, 9u8); }
+        else { int64:n = b.indent - ((raw column_of(b, from)) % b.indent); while (n > 0i64) decreases n { drop list_push(@words, 32u8); n = n - 1i64; } }
+        drop list_push(@edits, Edit{ from: from, to: raw higher(s.at, s.anchor), text_from: at, text_to: words.count });
+        i = i + 1i64;
+    }
+    if (raw apply_edits(b, edits[0i64...edits.count], words[0i64...words.count], GROUP_TYPED, now)) { drop collapse(b); }
+    pass NIL;
+};
+
+// --- The widget
+#[derive(Copy)]
+pub struct:EditorUsed = {
+    bool:changed; bool:moved; bool:focused; int64:key;
+    int64:marked_row;                           // the row whose number was clicked, or -1
+    int64:hovered;                              // the byte that the pointer rests on, or -1
+};
+func:measure_code = NIL(Ui->:ui, CodeView->:v) never fails {
+    int64:style = raw style_for(ui, v, -1i64, false, false);
+    int64:what = (style * 4096i64) + ui.scale_120;
+    if (v.measured == what) { pass NIL; }
+    int64:t = raw text_box_of(ui, raw mixed(961748941i64, what));
+    ParagraphStyle:ps = raw paragraph_style();
+    ps.line_factor = 98304i64;
+    ps.scale_120 = ui.scale_120;
+    StyleSpan[1]:spans = [StyleSpan{ from: 0i64, style: style }];
+    drop set_text(@ui.texts[t].p, string_bytes("0000000000"), spans[0i64...1i64], ps);
+    drop lay_out_kept(raw engine_of(ui), raw session_of(ui), @ui.texts, t, ANY_WIDTH);
+    v.letter_w = raw higher(ui.texts[t].p.width / 10i64, 64i64);
+    int64:h = raw higher(ui.texts[t].p.height, 64i64);
+    if (v.measured != 0i64) { v.next_delta = -1i64; }
+    v.row_h = h;
+    v.heights.guess = h;
+    v.measured = what;
+    v.widest = 0i64;
+    v.mini_first = -1i64;
+    pass NIL;
+};
+func:gutter_width = int64(CodeView->:v) never fails {
+    if (!v.numbers) { pass 1024i64; }
+    int64:digits = 2i64;
+    int64:n = v.rows;
+    while (n >= 100i64) decreases n { digits = digits + 1i64; n = n / 10i64; }
+    pass 1024i64 + (digits * v.letter_w) + 1664i64;
+};
+// The row, part and place under a point of the content
+func:hit_row = int64(CodeView->:v, int64:y) never fails {
+    int64:i = 0i64;
+    while (i < v.seen.count) decreases (v.seen.count - i) { SeenRow:s = v.seen[i]; if (y < s.y + s.height) { pass i; } i = i + 1i64; }
+    pass v.seen.count - 1i64;
+};
+func:byte_under = TextPlace(Ui->:ui, CodeView->:v, CodeBuffer->:b, int64:x, int64:y) never fails {
+    int64:i = raw hit_row(v, y);
+    if (i < 0i64) { pass TextPlace{ at: 0i64, upstream: false }; }
+    SeenRow:s = v.seen[i];
+    // The row may have changed since it was seen
+    if ((s.text < 0i64) || (s.to > raw rope_length(@b.rope))) { pass TextPlace{ at: raw row_start(@b.rope, raw lower(s.row, v.rows - 1i64)), upstream: false }; }
+    TextPlace:p = raw place_in(raw engine_of(ui), @ui.texts, s.text, x, y - s.y - s.text_y);
+    Selection:m = raw main_selection(b);
+    pass TextPlace{ at: raw to_own(v, @s, p.at, m.at), upstream: p.upstream };
+};
+func:code_piece = TextPair(CodeBuffer->:b, int64:at, int64:by) never fails {
+    if (by == 2i64) {
+        TextPair:w = raw word_at_byte(b, at);
+        if (w.from == w.to) { int64:stop = raw row_end(@b.rope, raw row_of(@b.rope, at)); int64:to = raw lower(at + 1i64, stop); while ((to < stop) && !(raw is_edge(@b.rope, to))) decreases (stop - to) { to = to + 1i64; } pass TextPair{ from: at, to: to }; }
+        pass w;
+    }
+    if (by == 3i64) { int64:row = raw row_of(@b.rope, at); pass TextPair{ from: raw row_start(@b.rope, row), to: raw row_start(@b.rope, row + 1i64) }; }
+    pass TextPair{ from: at, to: at };
+};
+// A rectangle: one selection in each row between two
+func:choose_rectangle<S: CodeSource> = NIL(Ui->:ui, CodeView->:v, CodeBuffer->:b, S->:source, int64:row_a, int64:x_a, int64:row_b, int64:x_b) never fails {
+    int64:first = raw lower(row_a, row_b);
+    int64:last = raw lower(raw higher(row_a, row_b), first + 5000i64);
+    drop list_clear(@b.selections);
+    int64:row = first;
+    while (row <= last) decreases (last + 1i64 - row) {
+        if (!(raw is_folded(v, row))) {
+            int64:mark = v.inlay_places.count;
+            SeenRow:s = raw lay_row(ui, v, b, source, row, 0i64);
+            TextPlace:p = raw place_in(raw engine_of(ui), @ui.texts, s.text, x_a, 0i64);
+            TextPlace:q = raw place_in(raw engine_of(ui), @ui.texts, s.text, x_b, 0i64);
+            Selection:o = raw caret(raw to_own(v, @s, q.at, -1i64));
+            o.anchor = raw to_own(v, @s, p.at, -1i64);
+            drop list_push(@b.selections, o);
+            drop list_truncate(@v.inlay_places, mark);
+        }
+        row = row + 1i64;
+    }
+    if (b.selections.count == 0i64) { drop list_push(@b.selections, raw caret(0i64)); }
+    b.main = is (row_b >= row_a) : b.selections.count - 1i64 : 0i64;
+    drop tidy_selections(b);
+    pass NIL;
+};
+func:quad = NIL(Ui->:ui, int64:n, int64:x0, int64:y0, int64:x1, int64:y1, uint32:color, int64:radius) never fails { if ((x1 > x0) && (y1 > y0)) { drop draw_in(ui, n, raw drawn_quad(BoxQ6{ x0: x0, y0: y0, x1: x1, y1: y1 }, color, radius)); } pass NIL; };
+// What lies behind a part of a row, from one byte to another
+func:back_of = NIL(Ui->:ui, CodeView->:v, CodeBuffer->:b, int64:n, SeenRow->:s, int64:x, int64:from, int64:to, uint32:color, uint32:line, bool:end_too) never fails {
+    int64:m = (raw main_selection(b)).at;
+    int64:a = raw to_shown(v, s, raw held(from, s.from, s.to), m);
+    int64:z = raw to_shown(v, s, raw held(to, s.from, s.to), m);
+    drop list_clear(@v.boxes);
+    if (a < z) { drop boxes_kept(raw engine_of(ui), @ui.texts, s.text, a, z, @v.boxes); }
+    int64:i = 0i64;
+    while (i < v.boxes.count) decreases (v.boxes.count - i) {
+        TextBox:q = v.boxes[i];
+        Drawn:d = raw drawn_quad(BoxQ6{ x0: x + q.x0, y0: s.y + s.text_y + q.top, x1: x + q.x1, y1: s.y + s.text_y + q.top + q.height }, color, 2i64);
+        d.line = line;
+        drop draw_in(ui, n, d);
+        i = i + 1i64;
+    }
+    if (end_too) {
+        // The end of the row is chosen as well
+        Caret:c = raw caret_in(raw engine_of(ui), @ui.texts, s.text, TextPlace{ at: raw to_shown(v, s, s.to, m), upstream: true });
+        drop quad(ui, n, x + c.x, s.y + s.text_y + c.top, x + c.x + (v.letter_w / 2i64), s.y + s.text_y + c.top + c.height, color, 2i64);
+    }
+    pass NIL;
+};
+func:draw_number = NIL(Ui->:ui, CodeView->:v, int64:n, int64:number, int64:right, int64:y, uint32:color) never fails {
+    int64:style = raw style_for(ui, v, -1i64, false, false);
+    int64:h = raw mixed(raw mixed(982451653i64, number), (style * 4096i64) + ui.scale_120) | 1i64;
+    int64:t = raw text_box_of(ui, h);
+    if (ui.texts[t].hash != h) {
+        ParagraphStyle:ps = raw paragraph_style();
+        ps.line_factor = 98304i64;
+        ps.scale_120 = ui.scale_120;
+        StyleSpan[1]:spans = [StyleSpan{ from: 0i64, style: style }];
+        string:s = `&{number}`;
+        drop set_text(@ui.texts[t].p, string_bytes(s), spans[0i64...1i64], ps);
+        ui.texts[t].hash = h;
+    }
+    drop lay_out_kept(raw engine_of(ui), raw session_of(ui), @ui.texts, t, ANY_WIDTH);
+    int64:x = right - ui.texts[t].p.width;
+    Drawn:d = raw drawn_quad(BoxQ6{ x0: x, y0: y, x1: right, y1: y + v.row_h }, color, 0i64);
+    d.kind = DrawnKind.Text;
+    d.text = t;
+    drop draw_in(ui, n, d);
+    pass NIL;
+};
+// The whole text as it would be from far away, one pixel for each letter and two for each row
+func:draw_mini = NIL(Ui->:ui, CodeView->:v, CodeBuffer->:b, int64:n, int64:x, int64:top, int64:room_h, int64:scroll_y, int64:total) never fails {
+    int64:most = raw higher(room_h / 128i64, 1i64);
+    int64:seen_rows = raw higher(room_h / v.row_h, 1i64);
+    int64:first = is ((v.rows > most) && (total > room_h)) : ((v.rows - most) * (raw held(scroll_y, 0i64, total - room_h))) / (total - room_h) : 0i64;
+    if ((v.mini_version != b.version) || (v.mini_first != first) || (v.mini_rows != most)) {
+        drop list_clear(@v.mini);
+        v.mini_version = b.version;
+        v.mini_first = first;
+        v.mini_rows = most;
+        uint32:color = raw see_through(ui.theme.soft, 110i64);
+        int64:r = first;
+        List<uint8>:line = raw list_init::<uint8>(128i64);
+        while (r < raw lower(first + most, v.rows)) decreases (v.rows - r) {
+            RowBytes:whole = raw row_bytes(@b.rope, r);
+            int64:from = whole.from;
+            int64:to = raw lower(whole.to, from + 100i64);
+            drop list_clear(@line);
+            drop rope_copy(@b.rope, from, to, @line);
+            int64:i = 0i64;
+            int64:column = 0i64;
+            int64:begun = -1i64;
+            while ((i <= line.count) && (column <= 86i64)) decreases (line.count + 1i64 - i) {
+                uint8:c = is (i < line.count) : line[i] : 32u8;
+                bool:blank = (c == 32u8) || (c == 9u8);
+                if (!blank && (begun < 0i64)) { begun = column; }
+                if (blank && (begun >= 0i64)) { drop list_push(@v.mini, raw drawn_quad(BoxQ6{ x0: begun << 6i64, y0: (r - first) * 128i64, x1: column << 6i64, y1: ((r - first) * 128i64) + 64i64 }, color, 0i64)); begun = -1i64; }
+                if ((c & 192u8) != 128u8) { column = column + (is (c == 9u8) : b.tab : 1i64); }
+                i = i + 1i64;
+            }
+            if (begun >= 0i64) { drop list_push(@v.mini, raw drawn_quad(BoxQ6{ x0: begun << 6i64, y0: (r - first) * 128i64, x1: column << 6i64, y1: ((r - first) * 128i64) + 64i64 }, color, 0i64)); }
+            r = r + 1i64;
+        }
+    }
+    drop quad(ui, n, x, top, x + MINI_W, top + room_h, ui.theme.sunken, 0i64);
+    int64:at = top + (((raw row_at(@v.heights, scroll_y)) - first) * 128i64);
+    drop quad(ui, n, x, at, x + MINI_W, at + (seen_rows * 128i64), raw see_through(ui.theme.line_strong, is ((raw is_held(ui, v.key)) && (v.by == 9i64)) : 110i64 : 60i64), 0i64);
+    int64:i = 0i64;
+    while (i < v.mini.count) decreases (v.mini.count - i) { Drawn:d = v.mini[i]; d.box = BoxQ6{ x0: x + 128i64 + d.box.x0, y0: top + d.box.y0, x1: x + 128i64 + d.box.x1, y1: top + d.box.y1 }; drop draw_in(ui, n, d); i = i + 1i64; }
+    pass NIL;
+};
+func:under_line = NIL(Ui->:ui, CodeView->:v, CodeBuffer->:b, int64:n, SeenRow->:s, int64:x, UnderRun:u) never fails {
+    int64:m = (raw main_selection(b)).at;
+    int64:a = raw to_shown(v, s, raw held(s.from + u.from, s.from, s.to), m);
+    int64:z = raw to_shown(v, s, raw held(s.from + u.to, s.from, s.to), m);
+    drop list_clear(@v.boxes);
+    if (a < z) { drop boxes_kept(raw engine_of(ui), @ui.texts, s.text, a, z, @v.boxes); }
+    uint32:color = is (u.kind == UnderKind.Wrong) : ui.theme.bad : (is (u.kind == UnderKind.Warning) : ui.theme.warn : ui.theme.accent_text);
+    int64:i = 0i64;
+    while (i < v.boxes.count) decreases (v.boxes.count - i) {
+        TextBox:q = v.boxes[i];
+        int64:y = s.y + s.text_y + q.top + ((q.height * 13i64) / 16i64);
+        Drawn:d = raw drawn_quad(BoxQ6{ x0: x + q.x0, y0: y, x1: x + q.x1, y1: y + 64i64 }, color, 0i64);
+        d.kind = DrawnKind.Underline;
+        d.from = is ((u.kind == UnderKind.Wrong) || (u.kind == UnderKind.Warning)) : 1i64 : (is (u.kind == UnderKind.Hint) : 2i64 : 0i64);
+        drop draw_in(ui, n, d);
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+// The editor, in all the room that is left. `comment` is what begins a comment up to the end of its row
+pub func:code_editor<S: CodeSource> = EditorUsed(Ui->:ui, string:name, CodeView->:v, CodeBuffer->:b, S->:source, fixed uint8[]:comment) never fails {
+    drop known_as(ui, name);
+    int64:key = raw coming_key(ui);
+    v.key = key;
+    Theme:th = ui.theme;
+    EditorUsed:used = EditorUsed{ changed: false, moved: false, focused: ui.focus == key, key: key, marked_row: -1i64, hovered: -1i64 };
+    drop make_styles(ui, v);
+    drop measure_code(ui, v);
+    drop follow(v, b);
+    Placed:p = raw place_of(ui, key);
+    int64:room_w = is (p.room_w > 0i64) : p.room_w : ui.width;
+    int64:room_h = is (p.room_h > 0i64) : p.room_h : ui.height;
+    int64:gutter = raw gutter_width(v);
+    bool:mini = v.minimap && (room_w > 32000i64);
+    int64:mini_w = is (mini) : MINI_W : 0i64;
+    int64:wraps = raw higher(room_w - gutter - mini_w - 1280i64, 4i64 * v.letter_w);
+    if (v.wrap && (v.wrapped_at != wraps)) { v.wrapped_at = wraps; v.next_delta = -1i64; drop follow(v, b); }
+    if (!v.wrap && (v.wrapped_at != 0i64)) { v.wrapped_at = 0i64; v.next_delta = -1i64; drop follow(v, b); }
+    int64:version = b.version;
+    Selection:was = raw main_selection(b);
+    int64:carets = b.selections.count;
+
+    // The pointer, in the content
+    int64:px = ui.pointer_x - p.x + p.scroll_x;
+    int64:py = ui.pointer_y - p.y + p.scroll_y;
+    int64:sx = ui.pointer_x - p.x;
+    bool:down = raw went_down_on(ui, key);
+    bool:pulls = (raw is_held(ui, key)) && (ui.event.kind == UiEventKind.PointerMove) && (v.by > 0i64);
+    if (down && (v.seen.count > 0i64)) {
+        v.by = 0i64;
+        int64:total = raw top_of(@v.heights, v.rows);
+        if (mini && (sx >= room_w - mini_w) && (ui.press_button == BUTTON_LEFT)) {
+            v.by = 9i64;
+            int64:row = v.mini_first + ((ui.pointer_y - p.y) / 128i64);
+            drop scroll_to(ui, key, false, (raw top_of(@v.heights, row)) - (room_h / 2i64), 0i64);
+            v.press_at = ui.pointer_y;
+            v.press_from = raw held((raw top_of(@v.heights, row)) - (room_h / 2i64), 0i64, raw higher(total - room_h, 0i64));
+        }
+        else if (sx < gutter) {
+            int64:i = raw hit_row(v, py);
+            int64:row = raw lower(v.seen[i].row, v.rows - 1i64);
+            if (sx >= gutter - 1216i64) {
+                int64:f = raw folded_here(v, row);
+                if (f >= 0i64) { drop unfold(v, f); } else { int64:last = raw source.fold_of(b, row); if (last > row) { drop fold_row(v, row, last); } }
+            }
+            else { used.marked_row = row; }
+        }
+        else if (ui.press_button == BUTTON_LEFT) {
+            TextPlace:q = raw byte_under(ui, v, b, px - gutter, py);
+            bool:more = (ui.press_mods & MOD_SHIFT) != 0i64;
+            bool:alt = (ui.press_mods & MOD_ALT) != 0i64;
+            int64:by = ((ui.presses - 1i64) % 3i64) + 1i64;
+            int64:i = raw hit_row(v, py);
+            v.press_row = v.seen[i].row;
+            v.press_x = px - gutter;
+            if (alt && more) { v.by = 4i64; v.press_row = raw row_of(@b.rope, was.anchor); Caret:c = raw caret_of(ui, v, b, source, was.anchor); v.press_x = c.x; drop choose_rectangle(ui, v, b, source, v.press_row, v.press_x, v.seen[i].row, px - gutter); }
+            else {
+                TextPair:w = raw code_piece(b, q.at, by);
+                v.by = by;
+                v.press_from = is (more) : was.anchor : w.from;
+                v.press_to = is (more) : was.anchor : w.to;
+                Selection:s = raw caret(is (by == 1i64) : q.at : w.to);
+                s.upstream = q.upstream;
+                s.anchor = is (more) : was.anchor : w.from;
+                if (alt) { drop list_push(@b.selections, s); b.main = b.selections.count - 1i64; drop tidy_selections(b); }
+                else { drop list_clear(@b.selections); drop list_push(@b.selections, s); b.main = 0i64; }
+            }
+        }
+        else if (ui.press_button == BUTTON_MIDDLE) { TextPlace:q = raw byte_under(ui, v, b, px - gutter, py); drop select_only(b, q.at, q.at); if (!b.read_only) { drop wish(ui, WishKind.PasteChosen, string_bytes(""), 0i64); } }
+        else if (ui.press_button == BUTTON_RIGHT) { TextPlace:q = raw byte_under(ui, v, b, px - gutter, py); if (!(raw is_chosen(b, q.at))) { drop select_only(b, q.at, q.at); } }
+    }
+    else if (pulls && (v.seen.count > 0i64)) {
+        if (v.by == 9i64) { int64:total = raw top_of(@v.heights, v.rows); int64:span = raw higher(raw lower((room_h / 128i64), v.rows) - (room_h / v.row_h), 1i64); drop scroll_to(ui, key, false, v.press_from + (((ui.pointer_y - v.press_at) / 128i64) * (raw higher(total - room_h, 0i64) / span)), 0i64); }
+        else if (v.by == 4i64) { int64:i = raw hit_row(v, py); drop choose_rectangle(ui, v, b, source, v.press_row, v.press_x, v.seen[i].row, px - gutter); }
+        else {
+            TextPlace:q = raw byte_under(ui, v, b, px - gutter, py);
+            TextPair:w = raw code_piece(b, q.at, v.by);
+            bool:back = w.from < v.press_from;
+            Selection:s = raw caret(is (back) : w.from : raw higher(w.to, v.press_from));
+            s.upstream = q.upstream;
+            s.anchor = is (back) : v.press_to : v.press_from;
+            int64:k = raw lower(raw higher(b.main, 0i64), b.selections.count - 1i64);
+            b.selections[k] = s;
+            drop tidy_selections(b);
+            // Beyond the edge it goes on
+            if (ui.pointer_y < p.y) { drop scroll_to(ui, key, false, p.scroll_y - v.row_h, 0i64); drop wake_by(ui, ui.now); }
+            if (ui.pointer_y > p.y + room_h) { drop scroll_to(ui, key, false, p.scroll_y + v.row_h, 0i64); drop wake_by(ui, ui.now); }
+        }
+    }
+    if (ui.clicked == key) { v.by = 0i64; Selection:m = raw main_selection(b); if (m.at != m.anchor) { List<uint8>:o = raw copy_chosen(b); drop wish(ui, WishKind.CopyChosen, o[0i64...o.count], 0i64); } }
+
+    // The keyboard
+    if (used.focused) {
+        if (ui.key_there && (ui.preedit.count == 0i64)) { if (raw code_key(ui, v, b, source, comment, raw higher((room_h / v.row_h) - 2i64, 1i64))) { ui.key_there = false; ui.again = true; } }
+        if (!b.read_only) {
+            if (ui.event.kind == UiEventKind.Text) { List<uint8>:w = raw list_init::<uint8>(8i64); drop add_all(@w, ui.event_text[0i64...ui.event_text.count]); discard(raw type_text(b, w[0i64...w.count], GROUP_TYPED, ui.now)); ui.event.kind = UiEventKind.None; v.reveal = true; ui.again = true; }
+            if ((ui.event.kind == UiEventKind.Paste) || (ui.event.kind == UiEventKind.Dropped)) { List<uint8>:w = raw list_init::<uint8>(64i64); drop add_all(@w, ui.event_text[0i64...ui.event_text.count]); discard(raw paste_text(b, w[0i64...w.count], ui.now)); ui.event.kind = UiEventKind.None; v.reveal = true; ui.again = true; }
+            if (ui.event.kind == UiEventKind.DeleteAround) {
+                Selection:m = raw main_selection(b);
+                Edit[1]:e = [Edit{ from: raw higher(m.at - ui.event.from, 0i64), to: raw lower(m.at + ui.event.to, raw rope_length(@b.rope)), text_from: 0i64, text_to: 0i64 }];
+                discard(raw apply_edits(b, e[0i64...1i64], string_bytes(""), GROUP_ALONE, ui.now));
+                ui.event.kind = UiEventKind.None;
+                ui.again = true;
+            }
+        }
+    }
+    drop follow(v, b);
+    Selection:main = raw main_selection(b);
+    used.changed = b.version != version;
+    used.moved = (main.at != was.at) || (main.anchor != was.anchor) || (b.selections.count != carets);
+    if (used.changed || used.moved) { ui.again = true; drop keep(ui, key, 0i64, ui.now); }
+    if (v.reveal) { drop show_rows_of(v, raw row_of(@b.rope, main.at)); }
+
+    // Where the caret is, so that it can be seen
+    int64:scroll_y = p.scroll_y;
+    int64:scroll_x = p.scroll_x;
+    if (v.reveal && (p.room_h > 0i64)) {
+        int64:row = raw row_of(@b.rope, main.at);
+        Caret:c = raw caret_of(ui, v, b, source, main.at);
+        int64:y = (raw top_of(@v.heights, row)) + (raw gap_at(v, row, false)) + c.top;
+        int64:edge = raw lower(FAR_ROWS * v.row_h, room_h / 4i64);
+        int64:to = scroll_y;
+        if (v.centred && ((y < scroll_y) || (y + c.height > scroll_y + room_h))) { to = y - (room_h / 2i64); }
+        else if (y - edge < scroll_y) { to = y - edge; }
+        else if (y + c.height + edge > scroll_y + room_h) { to = y + c.height + edge - room_h; }
+        int64:total = (raw top_of(@v.heights, v.rows)) + (room_h / 2i64);
+        to = raw held(to, 0i64, raw higher(total - room_h, 0i64));
+        // The box knows its new size only after it was laid out: it is moved by hand
+        int64:m = raw memo_of(ui, key);
+        if (to != scroll_y) { ui.memos[m].scroll_y = raw at_rest(to); ui.memos[m].inner_h = raw higher(total, ui.memos[m].inner_h); scroll_y = to; }
+        int64:wide = room_w - gutter - mini_w - (4i64 * v.letter_w);
+        int64:x_to = scroll_x;
+        if (c.x < scroll_x) { x_to = raw higher(c.x - (4i64 * v.letter_w), 0i64); } else if (c.x > scroll_x + wide) { x_to = c.x - wide; }
+        if (x_to != scroll_x) { ui.memos[m].scroll_x = raw at_rest(x_to); scroll_x = x_to; }
+        v.reveal = false;
+        v.centred = false;
+    }
+
+    // The rows that can be seen, from the first on. What is found out about their heights moves those below
+    drop list_clear(@v.seen);
+    drop list_clear(@v.inlay_places);
+    int64:row = raw higher(raw row_at(@v.heights, scroll_y), 0i64);
+    int64:y = raw top_of(@v.heights, row);
+    v.first_row = row;
+    while ((row >= 0i64) && (row < v.rows) && (y < scroll_y + room_h)) decreases (v.rows - row) {
+        if (raw is_folded(v, row)) { row = row + 1i64; continue; }
+        RowBytes:whole = raw row_bytes(@b.rope, row);
+        int64:parts = raw parts_in(whole.to - whole.from);
+        int64:h = 0i64;
+        if (parts == 1i64) { SeenRow:s = raw lay_row(ui, v, b, source, row, 0i64); s.y = y; h = s.height; drop list_push(@v.seen, s); }
+        else {
+            h = parts * v.row_h;
+            int64:k = raw held((scroll_y - y) / v.row_h, 0i64, parts - 1i64);
+            while ((k < parts) && (y + (k * v.row_h) < scroll_y + room_h)) decreases (parts - k) { SeenRow:s = raw lay_row(ui, v, b, source, row, k); s.y = y + (k * v.row_h); s.height = v.row_h; s.text_y = 0i64; drop list_push(@v.seen, s); k = k + 1i64; }
+        }
+        if (h != raw height_of(@v.heights, row)) { drop set_height(@v.heights, row, h); }
+        y = y + h;
+        v.last_row = row;
+        row = row + 1i64;
+    }
+    int64:total = raw top_of(@v.heights, v.rows);
+
+    // The box that scrolls, and the one in it that is as large as the text
+    Look:l = raw look(raw fill_style(raw column_style(0i64)));
+    l.flags = CLICKS | DRAGS | FOCUSES | SCROLLS | BLOCKS | TAKES_TEXT | TAKES_TAB | TAKES_ENTER | WATCHES_SIZE;
+    l.back = th.sunken;
+    l.role = Role.Code;
+    l.state = is (b.read_only) : STATE_READ_ONLY : 0i64;
+    l.pointer = is ((sx < gutter) || (mini && (sx >= room_w - mini_w))) : Pointer.Arrow : Pointer.Text;
+    discard(raw open_box(ui, l));
+    int64:outer = raw open_node(ui);
+    drop name_node(ui, outer, string_bytes(name));
+    ui.nodes[outer].number = main.at;
+    ui.nodes[outer].least = main.anchor;
+    Look:c = raw look(raw box_style());
+    c.box.shrink = 0i64;
+    c.box.own = Place.Start;
+    int64:content_w = is (v.wrap) : 64i64 : gutter + v.widest + mini_w + (8i64 * v.letter_w);
+    int64:n = raw put_fixed(ui, c, content_w, total + (room_h / 2i64));
+    drop close_box(ui);
+
+    // What lies behind the text
+    int64:tx = gutter;
+    BracketPair:pair = is (used.focused) : raw bracket_pair(b, main.at) : BracketPair{ here: -1i64, there: -1i64 };
+    int64:main_row = raw row_of(@b.rope, main.at);
+    int64:i = 0i64;
+    while (i < v.seen.count) decreases (v.seen.count - i) {
+        SeenRow:s = v.seen[i];
+        if ((s.row == main_row) && used.focused && (main.at == main.anchor)) { drop quad(ui, n, scroll_x + gutter - 256i64, s.y + s.text_y, scroll_x + room_w, s.y + s.text_y + ui.texts[s.text].p.height, raw mix(th.sunken, th.hover, 150i64), 0i64); }
+        if (v.guides && (s.part == 0i64)) {
+            // How far the row is set in
+            int64:column = 0i64;
+            int64:k = s.from;
+            while ((k < s.to) && (column < 200i64)) decreases (s.to - k) { uint8:x = raw byte_at(@b.rope, k); if (x == 9u8) { column = column + b.tab; } else if (x == 32u8) { column = column + 1i64; } else { break; } k = k + 1i64; }
+            int64:step = b.indent;
+            while ((step > 0i64) && (step < column + (is (k == s.to) : 1i64 : 0i64)) && (step < 200i64)) decreases (200i64 - step) { int64:x = tx + (step * v.letter_w); drop quad(ui, n, x, s.y, x + 64i64, s.y + s.height, th.line, 0i64); step = step + (raw higher(b.indent, 1i64)); }
+        }
+        if (v.find.count > 0i64) {
+            int64:at = raw rope_find(@b.rope, v.find[0i64...v.find.count], s.from, !v.find_case);
+            int64:turns = 200i64;
+            while ((at >= 0i64) && (at < s.to) && (turns > 0i64)) decreases turns { drop back_of(ui, v, b, n, @s, tx, at, at + v.find.count, raw see_through(th.warn, 70i64), raw see_through(th.warn, 160i64), false); at = raw rope_find(@b.rope, v.find[0i64...v.find.count], at + v.find.count, !v.find_case); turns = turns - 1i64; }
+        }
+        int64:k = raw first_selection(b, s.from);
+        while (k < b.selections.count) decreases (b.selections.count - k) {
+            Selection:q = b.selections[k];
+            int64:from = raw lower(q.at, q.anchor);
+            int64:to = raw higher(q.at, q.anchor);
+            if (from > s.to) { break; }
+            if (from < to) { drop back_of(ui, v, b, n, @s, tx, from, to, is (used.focused && ui.active) : th.mark : th.press, 0u32, (to > s.to) && (from <= s.to)); }
+            k = k + 1i64;
+        }
+        if ((pair.here >= s.from) && (pair.here < s.to)) { drop back_of(ui, v, b, n, @s, tx, pair.here, pair.here + 1i64, raw see_through(th.line_strong, 60i64), th.line_strong, false); }
+        if ((pair.there >= s.from) && (pair.there < s.to)) { drop back_of(ui, v, b, n, @s, tx, pair.there, pair.there + 1i64, raw see_through(th.line_strong, 60i64), th.line_strong, false); }
+        i = i + 1i64;
+    }
+    // The text
+    i = 0i64;
+    while (i < v.seen.count) decreases (v.seen.count - i) {
+        SeenRow:s = v.seen[i];
+        Drawn:d = raw drawn_quad(BoxQ6{ x0: tx, y0: s.y + s.text_y, x1: tx, y1: s.y + s.text_y }, 0u32, 0i64);
+        d.kind = DrawnKind.Text;
+        d.text = s.text;
+        drop draw_in(ui, n, d);
+        if (s.to - s.from <= LONG_ROW) {
+            drop list_clear(@v.unders);
+            List<uint8>:bytes = raw list_init::<uint8>(s.to - s.from + 1i64);
+            drop rope_copy(@b.rope, s.from, s.to, @bytes);
+            drop source.unders_of(b, s.row, bytes[0i64...bytes.count], @v.unders);
+            int64:k = 0i64;
+            while (k < v.unders.count) decreases (v.unders.count - k) { UnderRun:u = v.unders[k]; drop under_line(ui, v, b, n, @s, tx, u); k = k + 1i64; }
+            // Characters that turn text round don't stay unseen
+            if ((raw count_text(bytes[0i64...bytes.count])).controls > 0i64) { drop quad(ui, n, scroll_x + gutter - 256i64, s.y + s.text_y, scroll_x + gutter - 64i64, s.y + s.text_y + v.row_h, th.bad, 0i64); drop under_line(ui, v, b, n, @s, tx, UnderRun{ from: 0i64, to: s.to - s.from, kind: UnderKind.Wrong }); }
+        }
+        if ((raw folded_here(v, s.row)) >= 0i64) {
+            Caret:e = raw caret_in(raw engine_of(ui), @ui.texts, s.text, TextPlace{ at: ui.texts[s.text].p.text.count, upstream: true });
+            Drawn:q = raw drawn_quad(BoxQ6{ x0: tx + e.x + 256i64, y0: s.y + s.text_y + 256i64, x1: tx + e.x + 1536i64, y1: s.y + s.text_y + v.row_h - 192i64 }, th.hover, 3i64);
+            q.line = th.line;
+            drop draw_in(ui, n, q);
+            int64:dot = 0i64;
+            while (dot < 3i64) decreases (3i64 - dot) { int64:x = tx + e.x + 640i64 + (dot * 224i64); int64:my = s.y + s.text_y + (v.row_h / 2i64); drop quad(ui, n, x, my, x + 128i64, my + 128i64, th.soft, 1i64); dot = dot + 1i64; }
+        }
+        if (s.working > 0i64) { int64:a = raw to_shown(v, @s, main.at, main.at); drop list_clear(@v.boxes); drop boxes_kept(raw engine_of(ui), @ui.texts, s.text, a, a + s.working, @v.boxes); int64:k = 0i64; while (k < v.boxes.count) decreases (v.boxes.count - k) { TextBox:q = v.boxes[k]; drop quad(ui, n, tx + q.x0, s.y + s.text_y + q.top + q.height - 128i64, tx + q.x1, s.y + s.text_y + q.top + q.height - 64i64, th.text, 0i64); k = k + 1i64; } }
+        // Carets
+        int64:k = raw first_selection(b, s.from);
+        while ((k < b.selections.count) && used.focused) decreases (b.selections.count - k) {
+            Selection:q = b.selections[k];
+            if ((raw lower(q.at, q.anchor)) > s.to) { break; }
+            bool:last_part = s.to == (raw row_bytes(@b.rope, s.row)).to;
+            if ((q.at >= s.from) && ((q.at < s.to) || ((q.at == s.to) && last_part))) {
+                int64:at = (raw to_shown(v, @s, q.at, main.at)) + (is ((s.working > 0i64) && (q.at == main.at)) : (is (ui.preedit_to >= 0i64) : raw lower(ui.preedit_to, s.working) : s.working) : 0i64);
+                Caret:e = raw caret_in(raw engine_of(ui), @ui.texts, s.text, TextPlace{ at: at, upstream: q.upstream && (s.working == 0i64) });
+                Drawn:o = raw drawn_quad(BoxQ6{ x0: tx + e.x - 32i64, y0: s.y + s.text_y + e.top, x1: tx + e.x + 96i64, y1: s.y + s.text_y + e.top + e.height }, is (k == b.main) : th.text : th.accent_text, 0i64);
+                o.kind = DrawnKind.Caret;
+                drop draw_in(ui, n, o);
+                if (e.split) { drop quad(ui, n, tx + e.other_x - 32i64, s.y + s.text_y + e.top, tx + e.other_x + 32i64, s.y + s.text_y + e.top + (e.height / 2i64), th.soft, 0i64); }
+            }
+            k = k + 1i64;
+        }
+        i = i + 1i64;
+    }
+    // The edge with the numbers stays where it is while the text goes to the side
+    drop quad(ui, n, scroll_x, scroll_y, scroll_x + gutter - 256i64, scroll_y + room_h, th.sunken, 0i64);
+    bool:near_edge = (raw is_hovered(ui, key)) && (sx < gutter);
+    i = 0i64;
+    while (i < v.seen.count) decreases (v.seen.count - i) {
+        SeenRow:s = v.seen[i];
+        int64:ty = s.y + s.text_y;
+        if (v.numbers && (s.part == 0i64)) { drop draw_number(ui, v, n, s.row + 1i64, scroll_x + gutter - 1472i64, ty, is ((s.row == main_row) && used.focused) : th.text : th.faint); }
+        drop list_clear(@v.marks);
+        if (s.part == 0i64) { drop source.marks_of(b, s.row, @v.marks); }
+        int64:k = 0i64;
+        while (k < v.marks.count) decreases (v.marks.count - k) {
+            RowMark:q = v.marks[k];
+            if (q.lane == 0i64) { int64:r = 288i64; int64:mx = scroll_x + 512i64; int64:my = ty + (v.row_h / 2i64); drop quad(ui, n, mx - r, my - r, mx + r, my + r, q.color, is (q.shape == 0i64) : 5i64 : 1i64); }
+            else { drop quad(ui, n, scroll_x + gutter - 384i64, is (q.shape == 2i64) : ty - 128i64 : ty, scroll_x + gutter - 192i64, is (q.shape == 2i64) : ty + 128i64 : ty + s.height - s.text_y, q.color, 1i64); }
+            k = k + 1i64;
+        }
+        bool:is_shut = (raw folded_here(v, s.row)) >= 0i64;
+        if ((s.part == 0i64) && (is_shut || near_edge)) {
+            if (is_shut || ((raw source.fold_of(b, s.row)) > s.row)) {
+                int64:picture = raw icon_number(ui, is (is_shut) : "chevron-right" : "chevron-down");
+                int64:size = 896i64;
+                int64:ix = scroll_x + gutter - 1344i64;
+                int64:iy = ty + ((v.row_h - size) / 2i64);
+                Drawn:d = raw drawn_quad(BoxQ6{ x0: ix, y0: iy, x1: ix + size, y1: iy + size }, th.soft, 0i64);
+                d.kind = DrawnKind.Picture;
+                d.picture = picture;
+                drop draw_in(ui, n, d);
+            }
+        }
+        i = i + 1i64;
+    }
+    // What the first row is in, when that has gone out of sight
+    if (v.scopes && (v.seen.count > 0i64) && (scroll_y > 0i64)) {
+        List<int64>:rows = raw list_init::<int64>(8i64);
+        drop source.scopes_of(b, v.seen[0i64].row, @rows);
+        int64:at = scroll_y;
+        int64:k = 0i64;
+        while ((k < rows.count) && (k < 4i64)) decreases (rows.count - k) {
+            if ((rows[k] >= v.rows) || ((raw top_of(@v.heights, rows[k])) >= at)) { break; }
+            SeenRow:s = raw lay_row(ui, v, b, source, rows[k], 0i64);
+            drop quad(ui, n, scroll_x, at, scroll_x + room_w - mini_w, at + v.row_h, th.panel, 0i64);
+            drop draw_number(ui, v, n, rows[k] + 1i64, scroll_x + gutter - 1472i64, at, th.faint);
+            Drawn:d = raw drawn_quad(BoxQ6{ x0: scroll_x + gutter, y0: at, x1: scroll_x + gutter, y1: at }, 0u32, 0i64);
+            d.kind = DrawnKind.Text;
+            d.text = s.text;
+            drop draw_in(ui, n, d);
+            at = at + v.row_h;
+            k = k + 1i64;
+        }
+        if (at > scroll_y) { drop quad(ui, n, scroll_x, at, scroll_x + room_w - mini_w, at + 64i64, th.line, 0i64); }
+    }
+    if (mini) { drop draw_mini(ui, v, b, n, scroll_x + room_w - mini_w, scroll_y, room_h, scroll_y, total); }
+    if (used.focused && !b.read_only) { ui.typing = true; }
+    if (used.focused && ui.active) { ui.caret_since = raw kept(ui, key, 0i64); }
+    if ((raw is_hovered(ui, key)) && (sx >= gutter) && (sx < room_w - mini_w) && (ui.now >= ui.hover_since + 450000000i64) && (v.seen.count > 0i64)) { TextPlace:q = raw byte_under(ui, v, b, px - gutter, py); used.hovered = q.at; }
+    else if (raw is_hovered(ui, key)) { drop wake_by(ui, ui.hover_since + 450000000i64); }
+    pass used;
+};
+func:is_chosen = bool(CodeBuffer->:b, int64:at) never fails { int64:i = 0i64; while (i < b.selections.count) decreases (b.selections.count - i) { Selection:s = b.selections[i]; if ((at >= raw lower(s.at, s.anchor)) && (at < raw higher(s.at, s.anchor))) { pass true; } i = i + 1i64; } pass false; };
+// The first selection that doesn't end before a byte
+func:first_selection = int64(CodeBuffer->:b, int64:at) never fails {
+    int64:low = 0i64;
+    int64:high = b.selections.count;
+    while (low < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if (raw ends_before(b, mid, at)) { low = mid + 1i64; } else { high = mid; } }
+    pass low;
+};
+func:ends_before = bool(CodeBuffer->:b, int64:i, int64:at) never fails { Selection:s = b.selections[i]; pass (raw higher(s.at, s.anchor)) < at; };
+func:caret_of<S: CodeSource> = Caret(Ui->:ui, CodeView->:v, CodeBuffer->:b, S->:source, int64:at) never fails {
+    int64:mark = v.inlay_places.count;
+    SeenRow:s = raw lay_row_of(ui, v, b, source, at);
+    int64:p = raw to_shown(v, @s, raw lower(at, s.to), at);
+    drop list_truncate(@v.inlay_places, mark);
+    Caret:c = raw caret_in(raw engine_of(ui), @ui.texts, s.text, TextPlace{ at: p, upstream: true });
+    c.top = c.top + (s.part * v.row_h);
+    pass c;
+};
+// Where a byte is on the screen, as the editor was drawn last: for what opens beside it. An empty box when it can't be seen
+pub func:editor_place = BoxQ6(Ui->:ui, CodeView->:v, CodeBuffer->:b, int64:at) never fails {
+    Placed:p = raw place_of(ui, v.key);
+    int64:i = 0i64;
+    while (i < v.seen.count) decreases (v.seen.count - i) {
+        SeenRow:s = v.seen[i];
+        if ((at >= s.from) && (at <= s.to) && (s.text >= 0i64)) {
+            Caret:c = raw caret_in(raw engine_of(ui), @ui.texts, s.text, TextPlace{ at: raw to_shown(v, @s, at, -1i64), upstream: false });
+            int64:x = p.x + (raw gutter_width(v)) - p.scroll_x + c.x;
+            int64:y = p.y - p.scroll_y + s.y + s.text_y + c.top;
+            pass BoxQ6{ x0: x, y0: y, x1: x, y1: y + c.height };
+        }
+        i = i + 1i64;
+    }
+    pass BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 };
+};
+// Goes to a place in the text: a row that somebody has asked for, an error, a definition
+pub func:go_to = NIL(CodeView->:v, CodeBuffer->:b, int64:from, int64:to) never fails { int64:size = raw rope_length(@b.rope); drop select_only(b, raw held(from, 0i64, size), raw held(to, 0i64, size)); v.reveal = true; v.centred = true; pass NIL; };
+// The next place where v.find is, behind what is chosen or before it; round and round. False when it is nowhere
+pub func:find_again = bool(CodeView->:v, CodeBuffer->:b, bool:back) never fails {
+    if (v.find.count == 0i64) { pass false; }
+    Selection:m = raw main_selection(b);
+    int64:at = -1i64;
+    if (!back) { at = raw rope_find(@b.rope, v.find[0i64...v.find.count], raw higher(m.at, m.anchor), !v.find_case); if (at < 0i64) { at = raw rope_find(@b.rope, v.find[0i64...v.find.count], 0i64, !v.find_case); } }
+    else {
+        int64:stop = raw lower(m.at, m.anchor);
+        int64:k = raw rope_find(@b.rope, v.find[0i64...v.find.count], 0i64, !v.find_case);
+        int64:last = -1i64;
+        int64:size = raw rope_length(@b.rope);
+        while (k >= 0i64) decreases (size - k) { if (k < stop) { at = k; } last = k; k = raw rope_find(@b.rope, v.find[0i64...v.find.count], k + v.find.count, !v.find_case); if ((k >= stop) && (at >= 0i64)) { break; } }
+        if (at < 0i64) { at = last; }
+    }
+    if (at < 0i64) { pass false; }
+    drop go_to(v, b, at, at + v.find.count);
+    pass true;
+};
+// Puts `with_this` in the place of everything that is like v.find. Says how often
+pub func:replace_all = int64(CodeView->:v, CodeBuffer->:b, fixed uint8[]:with_this, int64:now) never fails {
+    if ((v.find.count == 0i64) || b.read_only) { pass 0i64; }
+    List<Edit>:edits = raw list_init::<Edit>(16i64);
+    int64:size = raw rope_length(@b.rope);
+    int64:k = raw rope_find(@b.rope, v.find[0i64...v.find.count], 0i64, !v.find_case);
+    while (k >= 0i64) decreases (size - k) { drop list_push(@edits, Edit{ from: k, to: k + v.find.count, text_from: 0i64, text_to: with_this.len }); k = raw rope_find(@b.rope, v.find[0i64...v.find.count], k + v.find.count, !v.find_case); }
+    if (!(raw apply_edits(b, edits[0i64...edits.count], with_this, GROUP_ALONE, now))) { pass 0i64; }
+    pass edits.count;
+};

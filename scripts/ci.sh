@@ -50,6 +50,7 @@ else
 fi
 step "WP-TK-13, 15, 18..21, 38 the gallery is used (AT-TK-15, 17, 20, 21, 28)" python3 -B tests/tk19_use.py
 step "WP-TK-08..10, 12 boxes next to two browsers (AT-TK-10..12)" python3 -B tests/tk09_boxes.py
+step "WP-TK-23, 24 the code editor next to a model, and a million rows (AT-TK-13, 22, 23, 32, 33)" python3 -B tests/tk23_editor.py
 step "WP-TK-22 a text of any size (AT-TK-22)" python3 -B tests/tk22_rope.py
 step "WP-TK-41 typing next to a model (AT-TK-32)" python3 -B tests/tk41_typing.py
 step "WP-TK-17, 33 colours and motion (AT-TK-19)" python3 -B tests/tk17_theme.py

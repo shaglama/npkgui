@@ -163,7 +163,7 @@ func:own_place = int64(List<uint8>->:text, int64:at, bool:secret) never fails {
     while (i < count) decreases (count - i) { if (((<-text)[i] & 192u8) != 128u8) { if (left == 0i64) { pass i; } left = left - 1i64; } i = i + 1i64; }
     pass count;
 };
-func:lay_out_kept = NIL(TextEngine->:e, ShapeSession->:f, List<KeptText>->:l, int64:t, int64:width) never fails { drop lay_out(e, f, (raw paragraph_at(l, t)) =>! Paragraph->, width); pass NIL; };
+pub func:lay_out_kept = NIL(TextEngine->:e, ShapeSession->:f, List<KeptText>->:l, int64:t, int64:width) never fails { drop lay_out(e, f, (raw paragraph_at(l, t)) =>! Paragraph->, width); pass NIL; };
 // The paragraph shows what is in `ui.shown`
 func:show_text = NIL(Ui->:ui, int64:t, int64:style, bool:multi, int64:width) never fails {
     int64:h = raw mixed(raw mixed(raw hash_of(ui.shown[0i64...ui.shown.count], HASH_START), style), (ui.scale_120 * 4i64) + (is (multi) : 1i64 : 0i64)) | 1i64;
@@ -189,9 +189,9 @@ func:fill_shown = NIL(Ui->:ui, List<uint8>->:text, bool:secret, int64:at) never 
     if (at < (<-text).count) { drop add_all(@ui.shown, (<-text)[at...(<-text).count]); }
     pass NIL;
 };
-func:moved_in = Moved(TextEngine->:e, List<KeptText>->:l, int64:t, TextPlace:q, TextMove:m, int64:keep_x) never fails { pass (raw move_place(e, (raw paragraph_at(l, t)) =>! Paragraph->, q, m, keep_x)); };
-func:caret_in = Caret(TextEngine->:e, List<KeptText>->:l, int64:t, TextPlace:q) never fails { pass (raw caret_at(e, (raw paragraph_at(l, t)) =>! Paragraph->, q)); };
-func:place_in = TextPlace(TextEngine->:e, List<KeptText>->:l, int64:t, int64:x, int64:y) never fails { pass (raw place_at(e, (raw paragraph_at(l, t)) =>! Paragraph->, x, y)); };
+pub func:moved_in = Moved(TextEngine->:e, List<KeptText>->:l, int64:t, TextPlace:q, TextMove:m, int64:keep_x) never fails { pass (raw move_place(e, (raw paragraph_at(l, t)) =>! Paragraph->, q, m, keep_x)); };
+pub func:caret_in = Caret(TextEngine->:e, List<KeptText>->:l, int64:t, TextPlace:q) never fails { pass (raw caret_at(e, (raw paragraph_at(l, t)) =>! Paragraph->, q)); };
+pub func:place_in = TextPlace(TextEngine->:e, List<KeptText>->:l, int64:t, int64:x, int64:y) never fails { pass (raw place_at(e, (raw paragraph_at(l, t)) =>! Paragraph->, x, y)); };
 // The word around a place, and the space between two words as a word, too
 pub func:word_around = TextPair(fixed uint8[]:marks, int64:at) never fails {
     int64:last = marks.len - 1i64;
@@ -538,7 +538,7 @@ func:draw_field = NIL(Ui->:ui, int64:n, int64:_~outer, int64:t, int64:_~text_w, 
     }
     pass NIL;
 };
-func:boxes_kept = NIL(TextEngine->:e, List<KeptText>->:l, int64:t, int64:from, int64:to, List<TextBox>->:out) never fails { drop boxes_of(e, (raw paragraph_at(l, t)) =>! Paragraph->, from, to, out); pass NIL; };
+pub func:boxes_kept = NIL(TextEngine->:e, List<KeptText>->:l, int64:t, int64:from, int64:to, List<TextBox>->:out) never fails { drop boxes_of(e, (raw paragraph_at(l, t)) =>! Paragraph->, from, to, out); pass NIL; };
 // The usual field: says whether what is in it has changed
 pub func:text_field = bool(Ui->:ui, string:name, string:empty, List<uint8>->:text) never fails { pass (raw text_input(ui, name, string_bytes(empty), text, raw field_look())).changed; };
 pub func:text_area = bool(Ui->:ui, string:name, string:empty, List<uint8>->:text, int64:lines) never fails { FieldLook:l = raw field_look(); l.lines = raw higher(lines, 1i64); pass (raw text_input(ui, name, string_bytes(empty), text, l)).changed; };

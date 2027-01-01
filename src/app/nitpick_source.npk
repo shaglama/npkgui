@@ -1,0 +1,121 @@
+mod:nitpick_source;
+
+// Colours, folds and headings of Nitpick's source code, for the gallery and as an example of a CodeSource: what each row is made of is found from that row alone, since nothing in the language goes on over the end of a row.
+use "../system/os_files.npk".{same_text};
+use "../ui/theme.npk".*;
+use "../ui/rope.npk".*;
+use "../ui/code_buffer.npk".*;
+use "../ui/code_editor.npk".*;
+
+pub struct:NitpickSource = { List<int64>:stops; uint32:stop_color; List<int64>:wrong_row; };        // rows with a mark, and its colour; a row that has an error, for show
+pub func:nitpick_source = NitpickSource(uint32:color) never fails { pass NitpickSource{ stops: raw list_init::<int64>(4i64), stop_color: color, wrong_row: raw list_init::<int64>(1i64) }; };
+pub func:toggle_stop = NIL(NitpickSource->:s, int64:row) never fails {
+    int64:i = 0i64;
+    while (i < s.stops.count) decreases (s.stops.count - i) { if (s.stops[i] == row) { s.stops[i] = s.stops[s.stops.count - 1i64]; drop list_truncate(@s.stops, s.stops.count - 1i64); pass NIL; } i = i + 1i64; }
+    drop list_push(@s.stops, row);
+    pass NIL;
+};
+func:is_letter = bool(uint8:c) pure never fails { pass ((c >= 97u8) && (c <= 122u8)) || ((c >= 65u8) && (c <= 90u8)) || (c == 95u8) || (c >= 128u8); };
+func:is_digit = bool(uint8:c) pure never fails { pass (c >= 48u8) && (c <= 57u8); };
+func:is_one_of = bool(fixed uint8[]:w, string:all) never fails {
+    fixed uint8[]:l = string_bytes(all);
+    int64:from = 0i64;
+    int64:i = 0i64;
+    while (i < l.len) decreases (l.len - i) { if (l[i] == 32u8) { if (raw same_text(l[from...i], w)) { pass true; } from = i + 1i64; } i = i + 1i64; }
+    pass false;
+};
+func:ink_of_word = int64(fixed uint8[]:w, uint8:before, uint8:behind) never fails {
+    if (raw is_one_of(w, "func struct enum trait impl mod use pub fixed if else while decreases pass fail pick break continue drop raw discard relay await async never fails pure return wild move is exit for in extern type rule requires ensures union unit ")) { pass INK_KEYWORD; }
+    if (raw is_one_of(w, "true false NIL self Self unknown ")) { pass INK_CONSTANT; }
+    if (raw is_one_of(w, "int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 bool string buffer cstring tbb8 tbb64 flt32 flt64 tfp32 frac64 ")) { pass INK_TYPE; }
+    if (before == 46u8) { pass is (behind == 40u8) : INK_FUNCTION : INK_FIELD; }
+    if (behind == 40u8) { pass INK_FUNCTION; }
+    if ((w[0i64] >= 65u8) && (w[0i64] <= 90u8)) {
+        bool:loud = w.len > 1i64;
+        int64:i = 0i64;
+        while (i < w.len) decreases (w.len - i) { if ((w[i] >= 97u8) && (w[i] <= 122u8)) { loud = false; } i = i + 1i64; }
+        pass is (loud) : INK_CONSTANT : INK_TYPE;
+    }
+    if (before == 58u8) { pass INK_PARAMETER; }
+    pass -1i64;
+};
+func:put_run = NIL(List<StyleRun>->:out, int64:from, int64:ink, bool:bold, bool:slanted) never fails {
+    int64:n = (<-out).count;
+    if (n > 0i64) { StyleRun:l = (<-out)[n - 1i64]; if ((l.ink == ink) && (l.bold == bold) && (l.slanted == slanted)) { pass NIL; } }
+    drop list_push(out, StyleRun{ from: from, ink: ink, bold: bold, slanted: slanted });
+    pass NIL;
+};
+func:indent_of = int64(CodeBuffer->:b, int64:row) never fails {
+    int64:from = raw row_start(@b.rope, row);
+    int64:to = raw row_end(@b.rope, row);
+    int64:i = from;
+    while (i < to) decreases (to - i) { uint8:c = raw byte_at(@b.rope, i); if ((c != 32u8) && (c != 9u8)) { pass i - from; } i = i + 1i64; }
+    pass -1i64;
+};
+func:last_byte = uint8(CodeBuffer->:b, int64:row) never fails { int64:from = raw row_start(@b.rope, row); int64:to = raw row_end(@b.rope, row); pass (is (to > from) : raw byte_at(@b.rope, to - 1i64) : 0u8); };
+impl:NitpickSource:CodeSource = {
+    func:styles_of = NIL(NitpickSource->:_~self, CodeBuffer->:_~b, int64:_~row, fixed uint8[]:text, List<StyleRun>->:out) never fails {
+        int64:i = 0i64;
+        uint8:before = 0u8;
+        while (i < text.len) decreases (text.len - i) {
+            uint8:c = text[i];
+            int64:from = i;
+            if ((c == 47u8) && (i + 1i64 < text.len)) { if (text[i + 1i64] == 47u8) { drop put_run(out, i, INK_COMMENT, false, true); pass NIL; } }
+            if ((c == 34u8) || (c == 96u8) || (c == 39u8)) {
+                i = i + 1i64;
+                while (i < text.len) decreases (text.len - i) { if (text[i] == 92u8) { i = i + 2i64; continue; } if (text[i] == c) { i = i + 1i64; break; } i = i + 1i64; }
+                if (i > text.len) { i = text.len; }
+                drop put_run(out, from, INK_STRING, false, false);
+            }
+            else if (raw is_digit(c)) { while (i < text.len) decreases (text.len - i) { if (!(raw is_digit(text[i])) && !(raw is_letter(text[i]))) { break; } i = i + 1i64; } drop put_run(out, from, INK_NUMBER, false, false); }
+            else if (raw is_letter(c)) {
+                while (i < text.len) decreases (text.len - i) { if (!(raw is_digit(text[i])) && !(raw is_letter(text[i]))) { break; } i = i + 1i64; }
+                int64:ink = raw ink_of_word(text[from...i], before, is (i < text.len) : text[i] : 0u8);
+                drop put_run(out, from, ink, ink == INK_KEYWORD, false);
+            }
+            else if (c == 35u8) { i = i + 1i64; while (i < text.len) decreases (text.len - i) { if (!(raw is_letter(text[i]))) { break; } i = i + 1i64; } drop put_run(out, from, INK_MACRO, false, false); }
+            else { i = i + 1i64; if ((c != 32u8) && (c != 9u8)) { drop put_run(out, from, is ((c == 40u8) || (c == 41u8) || (c == 91u8) || (c == 93u8) || (c == 123u8) || (c == 125u8)) : INK_BRACKET : INK_OPERATOR, false, false); } }
+            before = text[i - 1i64];
+        }
+        pass NIL;
+    };
+    func:unders_of = NIL(NitpickSource->:self, CodeBuffer->:_~b, int64:row, fixed uint8[]:text, List<UnderRun>->:out) never fails {
+        int64:i = 0i64;
+        while (i < self.wrong_row.count) decreases (self.wrong_row.count - i) {
+            if (self.wrong_row[i] == row) { int64:k = 0i64; while (k < text.len) decreases (text.len - k) { if ((text[k] != 32u8) && (text[k] != 9u8)) { break; } k = k + 1i64; } drop list_push(out, UnderRun{ from: k, to: text.len, kind: UnderKind.Wrong }); }
+            i = i + 1i64;
+        }
+        pass NIL;
+    };
+    func:inlays_of = NIL(NitpickSource->:_~self, CodeBuffer->:_~b, int64:_~row, List<Inlay>->:_~out, List<uint8>->:_~words) never fails { pass NIL; };
+    func:marks_of = NIL(NitpickSource->:self, CodeBuffer->:_~b, int64:row, List<RowMark>->:out) never fails {
+        int64:i = 0i64;
+        while (i < self.stops.count) decreases (self.stops.count - i) { if (self.stops[i] == row) { drop list_push(out, RowMark{ lane: 0i64, color: self.stop_color, shape: 0i64 }); } i = i + 1i64; }
+        pass NIL;
+    };
+    // A row that ends with an opening bracket is folded up to the one that shuts it
+    func:fold_of = int64(NitpickSource->:_~self, CodeBuffer->:b, int64:row) never fails {
+        uint8:c = raw last_byte(b, row);
+        if ((c != 123u8) && (c != 40u8) && (c != 91u8)) { pass -1i64; }
+        BracketPair:p = raw bracket_pair(b, (raw row_end(@b.rope, row)) - 1i64);
+        if (p.there < 0i64) { pass -1i64; }
+        int64:last = (raw row_of(@b.rope, p.there)) - 1i64;
+        pass is (last > row) : last : -1i64;
+    };
+    func:scopes_of = NIL(NitpickSource->:_~self, CodeBuffer->:b, int64:row, List<int64>->:out) never fails {
+        int64:now = raw indent_of(b, row);
+        int64:i = row;
+        int64:turns = 2000i64;
+        while ((i > 0i64) && (turns > 0i64) && (now != 0i64)) decreases turns {
+            turns = turns - 1i64;
+            i = i - 1i64;
+            int64:n = raw indent_of(b, i);
+            if ((n >= 0i64) && ((now < 0i64) || (n < now)) && ((raw last_byte(b, i)) == 123u8)) { drop list_push(out, i); now = n; }
+        }
+        // They were found from the inside
+        int64:k = 0i64;
+        int64:count = (<-out).count;
+        while (k < count / 2i64) decreases (count - k) { int64:x = (<-out)[k]; (<-out)[k] = (<-out)[count - 1i64 - k]; (<-out)[count - 1i64 - k] = x; k = k + 1i64; }
+        pass NIL;
+    };
+};

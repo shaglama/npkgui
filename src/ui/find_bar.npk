@@ -1,0 +1,84 @@
+mod:find_bar;
+
+// Finding and replacing in an editor: a bar above it.
+use "../system/os_files.npk".{same_text};
+use "./box_style.npk".*;
+use "./theme.npk".*;
+use "./events.npk".*;
+use "./rope.npk".{rope_find, rope_copy};
+use "./code_buffer.npk".*;
+use "./code_editor.npk".*;
+use "./ui.npk".*;
+use "./controls.npk".*;
+use "./menus.npk".{notify, NOTE_PLAIN};
+use "./text_edit.npk".*;
+
+pub struct:FindBar = { bool:shown; bool:replaces; List<uint8>:what; List<uint8>:with_this; int64:count; int64:counted; bool:fresh; };
+pub func:find_bar_state = FindBar() never fails { pass FindBar{ shown: false, replaces: false, what: raw list_init::<uint8>(16i64), with_this: raw list_init::<uint8>(16i64), count: 0i64, counted: 0i64, fresh: false }; };
+// Opens it with what is chosen in the editor
+pub func:open_find = NIL(FindBar->:f, CodeBuffer->:b, bool:replaces) never fails {
+    f.shown = true;
+    f.replaces = replaces;
+    f.fresh = true;
+    Selection:m = raw main_selection(b);
+    int64:from = is (m.at < m.anchor) : m.at : m.anchor;
+    int64:to = is (m.at < m.anchor) : m.anchor : m.at;
+    if ((to > from) && (to - from <= 200i64)) { drop list_clear(@f.what); drop rope_copy(@b.rope, from, to, @f.what); int64:i = 0i64; while (i < f.what.count) decreases (f.what.count - i) { if (f.what[i] == 10u8) { drop list_truncate(@f.what, i); break; } i = i + 1i64; } f.counted = 0i64; }
+    pass NIL;
+};
+// Called above the editor. F3 and Shift+F3 go on, Escape shuts it
+pub func:find_bar = NIL(Ui->:ui, FindBar->:f, CodeView->:v, CodeBuffer->:b) never fails {
+    if (raw shortcut(ui, "Ctrl+F")) { drop open_find(f, b, false); }
+    if (raw shortcut(ui, "Ctrl+H")) { drop open_find(f, b, !b.read_only); }
+    if ((v.find.count > 0i64) && (raw shortcut(ui, "F3"))) { discard(raw find_again(v, b, false)); }
+    if ((v.find.count > 0i64) && (raw shortcut(ui, "Shift+F3"))) { discard(raw find_again(v, b, true)); }
+    if (!f.shown) { if (v.find.count > 0i64) { drop list_clear(@v.find); } pass NIL; }
+    Look:l = raw look(raw row_style(8i64));
+    l.back = ui.theme.panel;
+    l.line = ui.theme.line;
+    l.flags = BLOCKS;
+    l.box.border = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: 64i64 };
+    l.box.padding = raw sides(8i64, 6i64);
+    l.box.shrink = 0i64;
+    l.role = Role.ToolBar;
+    discard(raw open_box(ui, l));
+    drop name_node(ui, raw open_node(ui), string_bytes("Find"));
+    FieldLook:k = raw field_look();
+    k.width = 240i64;
+    k.role = Role.SearchBox;
+    k.wrong = (f.what.count > 0i64) && (f.count == 0i64) && (f.counted == b.version);
+    drop named(ui, "find what");
+    int64:field = raw coming_key(ui);
+    if (f.fresh) { f.fresh = false; ui.focus = field; drop choose_in(ui, field, 0i64, f.what.count); }
+    bool:back = raw key_pressed(ui, field, KEY_ENTER, MOD_SHIFT);
+    bool:leaves = (raw key_pressed(ui, field, KEY_ESCAPE, 0i64));
+    FieldUsed:u = raw text_input(ui, "Find", string_bytes("Find"), @f.what, k);
+    bool:other = !(raw same_text(v.find[0i64...v.find.count], f.what[0i64...f.what.count]));
+    if (other) { drop list_clear(@v.find); int64:i = 0i64; while (i < f.what.count) decreases (f.what.count - i) { drop list_push(@v.find, f.what[i]); i = i + 1i64; } }
+    if (other || (f.counted != b.version)) {
+        // How many there are, up to a thousand
+        f.counted = b.version;
+        f.count = 0i64;
+        int64:at = is (v.find.count > 0i64) : raw rope_find(@b.rope, v.find[0i64...v.find.count], 0i64, !v.find_case) : -1i64;
+        while ((at >= 0i64) && (f.count < 1000i64)) decreases (1000i64 - f.count) { f.count = f.count + 1i64; at = raw rope_find(@b.rope, v.find[0i64...v.find.count], at + v.find.count, !v.find_case); }
+    }
+    if (u.changed && (f.count > 0i64)) { Selection:m = raw main_selection(b); drop select_only(b, is (m.at < m.anchor) : m.at : m.anchor, is (m.at < m.anchor) : m.at : m.anchor); discard(raw find_again(v, b, false)); }
+    if (u.entered) { discard(raw find_again(v, b, false)); }
+    if (back) { discard(raw find_again(v, b, true)); }
+    if (raw button_of(ui, string_bytes(""), string_bytes("Aa"), string_bytes("Capitals count"), ButtonKind.Quiet, true, v.find_case)) { v.find_case = !v.find_case; f.counted = 0i64; }
+    if (raw icon_button(ui, "arrow-up", "The one before")) { discard(raw find_again(v, b, true)); }
+    if (raw icon_button(ui, "arrow-down", "The next one")) { discard(raw find_again(v, b, false)); }
+    string:s = is (f.what.count == 0i64) : "" : (is (f.count == 0i64) : "Nowhere" : (is (f.count >= 1000i64) : "1000 or more" : `&{f.count} found`));
+    if (string_bytes(s).len > 0i64) { drop hint(ui, s); }
+    if (f.replaces) {
+        FieldLook:r = raw field_look();
+        r.width = 200i64;
+        drop named(ui, "replace with");
+        discard(raw text_input(ui, "Replace with", string_bytes("Replace with"), @f.with_this, r));
+        if (raw button(ui, "Replace all")) { int64:n = raw replace_all(v, b, f.with_this[0i64...f.with_this.count], ui.now); drop notify(ui, `&{n} replaced`, NOTE_PLAIN); }
+    }
+    drop spring(ui);
+    if ((raw icon_button(ui, "close", "Close")) || leaves) { f.shown = false; ui.focus = v.key; }
+    drop close_box(ui);
+    pass NIL;
+};

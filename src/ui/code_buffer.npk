@@ -1,0 +1,302 @@
+mod:code_buffer;
+
+// A text that is edited: its bytes, where carets are and what is chosen, and everything that was done. All edits go through apply_edits, whoever makes them, so that all can be taken back, and whoever follows the text is told of each.
+use "../system/os_files.npk".{add_all};
+use "./rope.npk".*;
+
+// From `anchor` to `at`, where the caret is. All are sorted, and none touches another one
+#[derive(Copy)]
+pub struct:Selection = { int64:at; int64:anchor; bool:upstream; int64:keep_x; };
+#[derive(Copy)]
+pub struct:Edit = { int64:from; int64:to; int64:text_from; int64:text_to; };           // the bytes that come are those of a list beside
+// What an edit has done: `removed` bytes at `at` went and `inserted` came, and so many ends of lines. `version` is that of the text after it
+#[derive(Copy)]
+pub struct:EditDelta = { int64:version; int64:at; int64:removed; int64:inserted; int64:row; int64:removed_rows; int64:inserted_rows; };
+#[derive(Copy)]
+struct:UndoStep = { int64:at; int64:gone_from; int64:gone_to; int64:come_from; int64:come_to; };
+#[derive(Copy)]
+struct:UndoGroup = { int64:first; int64:last; int64:selections; int64:count; int64:kind; int64:time; int64:before; int64:after; };      // steps, the selections before it, and the versions of the text
+// Edits of the same kind in a row are one: typed letters, as long as nobody waits and no word begins. 0 stands alone; others are whatever a program gives its own groups, from 16 on
+pub fixed int64:GROUP_ALONE = 0i64;
+pub fixed int64:GROUP_TYPED = 1i64;
+pub fixed int64:GROUP_GONE = 2i64;
+fixed int64:KEPT_BYTES = 33554432i64;           // for taking back: 32 MiB, and then the first half of it is forgotten
+pub struct:CodeBuffer = {
+    Rope:rope;
+    int64:version; int64:saved;                 // the second: which one is in the file
+    List<Selection>:selections; int64:main;     // the one that was made last
+    List<EditDelta>:deltas; int64:forgotten;    // what was done since somebody has called forget_deltas, and how many there were before: whoever follows the text counts both
+    List<UndoStep>:steps; List<UndoGroup>:groups; List<uint8>:bytes; List<Selection>:old_selections; int64:done;         // the first `done` groups are in the text
+    int64:versions;                             // the highest number that was given
+    bool:read_only;
+    int64:tab;                                  // how wide a tab is, in spaces
+    int64:indent; bool:tabs;                    // one step further in: so many spaces, or a tab
+};
+func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
+pub func:caret = Selection(int64:at) pure never fails { pass Selection{ at: at, anchor: at, upstream: false, keep_x: -1i64 }; };
+pub func:code_buffer = CodeBuffer() never fails {
+    CodeBuffer:b = CodeBuffer{ rope: raw new_rope(), version: 1i64, saved: 1i64, selections: raw list_init::<Selection>(4i64), main: 0i64, deltas: raw list_init::<EditDelta>(8i64), forgotten: 0i64, steps: raw list_init::<UndoStep>(16i64), groups: raw list_init::<UndoGroup>(16i64),
+        bytes: raw list_init::<uint8>(256i64), old_selections: raw list_init::<Selection>(16i64), done: 0i64, versions: 1i64, read_only: false, tab: 4i64, indent: 4i64, tabs: false };
+    drop list_push(@b.selections, raw caret(0i64));
+    pass move(b);
+};
+// A piece of a file, behind those that came before. Nothing of it can be taken back
+pub func:load_piece = bool(CodeBuffer->:b, fixed uint8[]:bytes) never fails {
+    int64:at = raw rope_length(@b.rope);
+    int64:rows = (raw rope_sum(@b.rope)).lines;
+    if (!(raw rope_append(@b.rope, bytes))) { pass false; }
+    b.versions = b.versions + 1i64;
+    bool:clean = b.saved == b.version;
+    b.version = b.versions;
+    if (clean) { b.saved = b.version; }
+    drop list_push(@b.deltas, EditDelta{ version: b.version, at: at, removed: 0i64, inserted: bytes.len, row: rows, removed_rows: 0i64, inserted_rows: (raw rope_sum(@b.rope)).lines - rows });
+    pass true;
+};
+pub func:is_changed = bool(CodeBuffer->:b) never fails { pass b.version != b.saved; };
+pub func:mark_saved = NIL(CodeBuffer->:b) never fails { b.saved = b.version; if (b.done > 0i64) { b.groups[b.done - 1i64].kind = GROUP_ALONE; } pass NIL; };
+pub func:forget_deltas = NIL(CodeBuffer->:b) never fails { b.forgotten = b.forgotten + b.deltas.count; drop list_clear(@b.deltas); pass NIL; };
+
+// --- Selections
+// Sorts them, and makes one of those that touch
+pub func:tidy_selections = NIL(CodeBuffer->:b) never fails {
+    int64:count = b.selections.count;
+    if (count <= 1i64) { b.main = 0i64; pass NIL; }
+    int64:mine = b.selections[raw lower(raw higher(b.main, 0i64), count - 1i64)].at;
+    int64:i = 1i64;
+    while (i < count) decreases (count - i) {
+        Selection:s = b.selections[i];
+        int64:k = i;
+        while (k > 0i64) decreases k { if ((raw first_of(b, k - 1i64)) <= (raw lower(s.at, s.anchor))) { break; } b.selections[k] = b.selections[k - 1i64]; k = k - 1i64; }
+        b.selections[k] = s;
+        i = i + 1i64;
+    }
+    int64:n = 0i64;
+    i = 1i64;
+    while (i < count) decreases (count - i) {
+        Selection:s = b.selections[i];
+        Selection:p = b.selections[n];
+        int64:from = raw lower(s.at, s.anchor);
+        int64:stop = raw higher(p.at, p.anchor);
+        bool:meets = (from < stop) || ((from == stop) && ((s.at == s.anchor) || (p.at == p.anchor)));
+        if (meets) {
+            int64:low = raw lower(raw lower(p.at, p.anchor), from);
+            int64:high = raw higher(stop, raw higher(s.at, s.anchor));
+            bool:back = is (s.at == s.anchor) : p.at < p.anchor : s.at < s.anchor;
+            Selection:q = is (s.at == s.anchor) : p : s;
+            q.at = is (back) : low : high;
+            q.anchor = is (back) : high : low;
+            b.selections[n] = q;
+        }
+        else { n = n + 1i64; b.selections[n] = s; }
+        i = i + 1i64;
+    }
+    drop list_truncate(@b.selections, n + 1i64);
+    b.main = 0i64;
+    i = 0i64;
+    while (i <= n) decreases (n + 1i64 - i) { if (((raw first_of(b, i)) <= mine) && ((raw last_of(b, i)) >= mine)) { b.main = i; } i = i + 1i64; }
+    pass NIL;
+};
+func:first_of = int64(CodeBuffer->:b, int64:i) never fails { Selection:s = b.selections[i]; pass (raw lower(s.at, s.anchor)); };
+func:last_of = int64(CodeBuffer->:b, int64:i) never fails { Selection:s = b.selections[i]; pass (raw higher(s.at, s.anchor)); };
+pub func:select_only = NIL(CodeBuffer->:b, int64:anchor, int64:at) never fails { drop list_clear(@b.selections); Selection:s = raw caret(at); s.anchor = anchor; drop list_push(@b.selections, s); b.main = 0i64; pass NIL; };
+pub func:main_selection = Selection(CodeBuffer->:b) never fails { pass b.selections[raw lower(raw higher(b.main, 0i64), b.selections.count - 1i64)]; };
+
+// --- Edits
+// Where a place is after an edit: what was deleted around it leaves it at its beginning. `behind`: what comes at it pushes it on
+pub func:moved_by = int64(int64:at, int64:from, int64:to, int64:inserted, bool:behind) pure never fails {
+    if (at < from) { pass at; }
+    if (at > to) { pass at + inserted - (to - from); }
+    if ((at == to) && ((to > from) || behind)) { pass from + inserted; }
+    pass (is ((at == from) && !behind) : from : from + (is (behind) : inserted : 0i64));
+};
+func:one_edit = bool(CodeBuffer->:b, int64:from, int64:to, fixed uint8[]:bytes, bool:noted) never fails {
+    int64:rows_gone = 0i64;
+    int64:row = raw row_of(@b.rope, from);
+    if (to > from) { rows_gone = (raw row_of(@b.rope, to)) - row; }
+    int64:gone_from = b.bytes.count;
+    if (noted) { drop rope_copy(@b.rope, from, to, @b.bytes); }
+    if (!(raw rope_edit(@b.rope, from, to, bytes))) { pass false; }
+    if (noted) {
+        int64:come_from = b.bytes.count;
+        drop add_all(@b.bytes, bytes);
+        drop list_push(@b.steps, UndoStep{ at: from, gone_from: gone_from, gone_to: come_from, come_from: come_from, come_to: b.bytes.count });
+    }
+    drop list_push(@b.deltas, EditDelta{ version: b.version, at: from, removed: to - from, inserted: bytes.len, row: row, removed_rows: rows_gone, inserted_rows: (raw count_text(bytes)).lines });
+    pass true;
+};
+// Makes all of `edits` at once, which are in order and don't overlap, and are measured in the text as it is now. Selections move with the text. False when one of them can't be: then nothing has happened
+pub func:apply_edits = bool(CodeBuffer->:b, fixed Edit[]:edits, fixed uint8[]:words, int64:kind, int64:now) never fails {
+    int64:size = raw rope_length(@b.rope);
+    int64:i = 0i64;
+    int64:before = 0i64;
+    int64:more = 0i64;
+    bool:any_yet = false;
+    while (i < edits.len) decreases (edits.len - i) {
+        Edit:e = edits[i];
+        if ((e.from < before) || (e.to < e.from) || (e.to > size) || (e.text_from < 0i64) || (e.text_to < e.text_from) || (e.text_to > words.len)) { pass false; }
+        if (!(raw is_edge(@b.rope, e.from)) || !(raw is_edge(@b.rope, e.to))) { pass false; }
+        before = e.to;
+        more = more + e.text_to - e.text_from - (e.to - e.from);
+        if ((e.to > e.from) || (e.text_to > e.text_from)) { any_yet = true; }
+        i = i + 1i64;
+    }
+    if (size + more > ROPE_MOST) { pass false; }
+    if (!any_yet) { pass true; }
+    // What was taken back before is gone for good
+    drop forget_ahead(b);
+    bool:follows = false;
+    if ((b.done > 0i64) && (kind != GROUP_ALONE)) {
+        UndoGroup:g = b.groups[b.done - 1i64];
+        follows = (g.kind == kind) && (now - g.time < 1500000000i64) && (raw goes_on(b, edits, words, kind));
+    }
+    int64:version = b.version;
+    b.versions = b.versions + 1i64;
+    b.version = b.versions;
+    if (!follows) {
+        int64:at = b.old_selections.count;
+        i = 0i64;
+        while (i < b.selections.count) decreases (b.selections.count - i) { drop list_push(@b.old_selections, b.selections[i]); i = i + 1i64; }
+        drop list_push(@b.groups, UndoGroup{ first: b.steps.count, last: 0i64, selections: at, count: b.selections.count, kind: kind, time: now, before: version, after: 0i64 });
+        b.done = b.groups.count;
+    }
+    // From the last one on, so that the places of the others stay
+    i = edits.len;
+    while (i > 0i64) decreases i {
+        i = i - 1i64;
+        Edit:e = edits[i];
+        if ((e.to > e.from) || (e.text_to > e.text_from)) { discard(raw one_edit(b, e.from, e.to, words[e.text_from...e.text_to], true)); drop move_selections(b, e.from, e.to, e.text_to - e.text_from); }
+    }
+    int64:g = b.done - 1i64;
+    b.groups[g].last = b.steps.count;
+    b.groups[g].time = now;
+    b.groups[g].after = b.version;
+    drop tidy_selections(b);
+    if (b.bytes.count > KEPT_BYTES) { drop forget_first(b); }
+    pass true;
+};
+func:move_selections = NIL(CodeBuffer->:b, int64:from, int64:to, int64:inserted) never fails {
+    int64:i = 0i64;
+    while (i < b.selections.count) decreases (b.selections.count - i) {
+        Selection:s = b.selections[i];
+        bool:empty = s.at == s.anchor;
+        s.at = raw moved_by(s.at, from, to, inserted, empty || (s.at > s.anchor));
+        s.anchor = is (empty) : s.at : raw moved_by(s.anchor, from, to, inserted, s.anchor > s.at);
+        b.selections[i] = s;
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+// Whether letters go on where the last ones ended, at every caret
+func:goes_on = bool(CodeBuffer->:b, fixed Edit[]:edits, fixed uint8[]:words, int64:kind) never fails {
+    UndoGroup:g = b.groups[b.done - 1i64];
+    int64:n = edits.len;
+    if ((g.last - g.first < n) || (b.steps.count < n)) { pass false; }
+    int64:i = 0i64;
+    int64:shift = 0i64;
+    while (i < n) decreases (n - i) {
+        // The last n steps are those of the same carets, from the last to the first
+        UndoStep:s = b.steps[b.steps.count - 1i64 - i];
+        Edit:e = edits[i];
+        int64:come = s.come_to - s.come_from;
+        if (kind == GROUP_TYPED) {
+            if ((e.from != e.to) || (e.from != s.at + shift + come)) { pass false; }
+            if (e.text_to > e.text_from) { if ((raw is_space(words[e.text_from])) && (s.come_to > s.come_from)) { if (!(raw is_space(b.bytes[s.come_to - 1i64]))) { pass false; } } }
+        }
+        else if (kind == GROUP_GONE) { if ((e.text_to > e.text_from) || ((e.to != s.at + shift) && (e.from != s.at + shift))) { pass false; } }
+        shift = shift + come - (s.gone_to - s.gone_from);
+        i = i + 1i64;
+    }
+    pass true;
+};
+func:is_space = bool(uint8:c) pure never fails { pass (c == 32u8) || (c == 9u8) || (c == 10u8); };
+func:forget_ahead = NIL(CodeBuffer->:b) never fails {
+    if (b.done >= b.groups.count) { pass NIL; }
+    UndoGroup:g = b.groups[b.done];
+    int64:bytes = is (g.first < b.steps.count) : b.steps[g.first].gone_from : b.bytes.count;
+    drop list_truncate(@b.old_selections, g.selections);
+    drop list_truncate(@b.steps, g.first);
+    drop list_truncate(@b.bytes, bytes);
+    drop list_truncate(@b.groups, b.done);
+    pass NIL;
+};
+// The oldest half can't be taken back any more
+func:forget_first = NIL(CodeBuffer->:b) never fails {
+    int64:gone = b.done / 2i64;
+    if (gone == 0i64) { gone = b.done; }
+    int64:steps = is (gone < b.groups.count) : b.groups[gone].first : b.steps.count;
+    int64:bytes = is (steps < b.steps.count) : b.steps[steps].gone_from : b.bytes.count;
+    int64:selections = is (gone < b.groups.count) : b.groups[gone].selections : b.old_selections.count;
+    int64:i = gone;
+    while (i < b.groups.count) decreases (b.groups.count - i) { UndoGroup:g = b.groups[i]; g.first = g.first - steps; g.last = g.last - steps; g.selections = g.selections - selections; b.groups[i - gone] = g; i = i + 1i64; }
+    drop list_truncate(@b.groups, b.groups.count - gone);
+    i = steps;
+    while (i < b.steps.count) decreases (b.steps.count - i) { UndoStep:s = b.steps[i]; b.steps[i - steps] = UndoStep{ at: s.at, gone_from: s.gone_from - bytes, gone_to: s.gone_to - bytes, come_from: s.come_from - bytes, come_to: s.come_to - bytes }; i = i + 1i64; }
+    drop list_truncate(@b.steps, b.steps.count - steps);
+    i = bytes;
+    while (i < b.bytes.count) decreases (b.bytes.count - i) { b.bytes[i - bytes] = b.bytes[i]; i = i + 1i64; }
+    drop list_truncate(@b.bytes, b.bytes.count - bytes);
+    i = selections;
+    while (i < b.old_selections.count) decreases (b.old_selections.count - i) { b.old_selections[i - selections] = b.old_selections[i]; i = i + 1i64; }
+    drop list_truncate(@b.old_selections, b.old_selections.count - selections);
+    b.done = b.done - gone;
+    pass NIL;
+};
+pub func:can_undo = bool(CodeBuffer->:b) never fails { pass b.done > 0i64; };
+pub func:can_redo = bool(CodeBuffer->:b) never fails { pass b.done < b.groups.count; };
+// Some of the bytes that are kept for taking back, as a list of their own: an edit may not look at what it adds to
+func:words_of = List<uint8>(CodeBuffer->:b, int64:from, int64:to) never fails { List<uint8>:w = raw list_init::<uint8>(to - from + 1i64); int64:i = from; while (i < to) decreases (to - i) { drop list_push(@w, b.bytes[i]); i = i + 1i64; } pass move(w); };
+// Takes the last group back. The text has the version again that it had before
+pub func:undo = bool(CodeBuffer->:b) never fails {
+    if (b.done == 0i64) { pass false; }
+    UndoGroup:g = b.groups[b.done - 1i64];
+    b.version = g.before;
+    int64:i = g.last;
+    while (i > g.first) decreases i {
+        i = i - 1i64;
+        UndoStep:s = b.steps[i];
+        List<uint8>:w = raw words_of(b, s.gone_from, s.gone_to);
+        discard(raw one_edit(b, s.at, s.at + s.come_to - s.come_from, w[0i64...w.count], false));
+    }
+    b.done = b.done - 1i64;
+    drop list_clear(@b.selections);
+    i = 0i64;
+    while (i < g.count) decreases (g.count - i) { drop list_push(@b.selections, b.old_selections[g.selections + i]); i = i + 1i64; }
+    drop tidy_selections(b);
+    pass true;
+};
+pub func:redo = bool(CodeBuffer->:b) never fails {
+    if (b.done >= b.groups.count) { pass false; }
+    UndoGroup:g = b.groups[b.done];
+    b.version = g.after;
+    drop list_clear(@b.selections);
+    int64:i = g.first;
+    while (i < g.last) decreases (g.last - i) {
+        UndoStep:s = b.steps[i];
+        List<uint8>:w = raw words_of(b, s.come_from, s.come_to);
+        discard(raw one_edit(b, s.at, s.at + s.gone_to - s.gone_from, w[0i64...w.count], false));
+        drop move_selections(b, s.at, s.at + s.gone_to - s.gone_from, s.come_to - s.come_from);
+        drop list_push(@b.selections, raw caret(s.at + s.come_to - s.come_from));
+        i = i + 1i64;
+    }
+    b.done = b.done + 1i64;
+    drop tidy_selections(b);
+    pass true;
+};
+// Puts the same text in the place of everything that is chosen
+pub func:type_text = bool(CodeBuffer->:b, fixed uint8[]:text, int64:kind, int64:now) never fails {
+    if (b.read_only) { pass false; }
+    List<Edit>:edits = raw list_init::<Edit>(b.selections.count);
+    int64:i = 0i64;
+    while (i < b.selections.count) decreases (b.selections.count - i) { Selection:s = b.selections[i]; drop list_push(@edits, Edit{ from: raw lower(s.at, s.anchor), to: raw higher(s.at, s.anchor), text_from: 0i64, text_to: text.len }); i = i + 1i64; }
+    if (!(raw apply_edits(b, edits[0i64...edits.count], text, kind, now))) { pass false; }
+    drop collapse(b);
+    pass true;
+};
+// Every selection to where its caret is: at its end
+pub func:collapse = NIL(CodeBuffer->:b) never fails {
+    int64:i = 0i64;
+    while (i < b.selections.count) decreases (b.selections.count - i) { int64:stop = raw last_of(b, i); Selection:s = raw caret(stop); s.upstream = true; b.selections[i] = s; i = i + 1i64; }
+    drop tidy_selections(b);
+    pass NIL;
+};

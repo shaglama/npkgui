@@ -68,6 +68,7 @@ pub func:heading = NIL(Ui->:ui, string:text, int64:level) never fails {
 func:short_look = TextLook(Ui->:ui) never fails { TextLook:l = raw text_look(ui); l.wrap = TextWrap.None; l.overflow = TextOverflow.EllipsisEnd; l.most_lines = 1i64; pass l; };
 pub func:short_label = NIL(Ui->:ui, string:text, uint32:color) never fails { TextLook:l = raw short_look(ui); l.color = color; l.look.box.least_w = raw px(0i64); discard(raw put_text(ui, string_bytes(text), l)); pass NIL; };
 pub func:icon = NIL(Ui->:ui, string:name, int64:size, uint32:color) never fails { discard(raw put_icon(ui, string_bytes(name), size, color)); pass NIL; };
+pub func:icon_number = int64(Ui->:ui, string:name) never fails { pass (raw icon_named(raw icons_of(ui), string_bytes(name))); };
 pub func:put_icon = int64(Ui->:ui, fixed uint8[]:name, int64:size, uint32:color) never fails {
     Look:l = raw look(raw box_style());
     l.box.shrink = 0i64;

@@ -1,0 +1,164 @@
+mod:editor_player;
+
+// Types into the code editor for tests/tk23_editor.py. A case: n[0] how wide the window is, n[1] bytes of the text, n[2] 1 for rows that wrap, n[3] 1 to say how long things take, n[4] 1 for a hint in each row that isn't in the text. What follows is a row of events: 1 a key, 2 text of an input
+// method, 3 a paste, 4 how many pixels to scroll by, 7 time; its key, modifiers, how long its text is, and the text. After each event the answer has: the length of the text and a hash of it, which carets there are (how many, and two places for
+// each), what went to the clipboard (a hash, or 0), how high all rows are, and which are seen. With n[3] it only has how many ns each event took, for describing the window and for painting it.
+use "./batch.npk".*;
+use "./words.npk".{Out, out_make, put64, get64};
+use "../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS, Scene, new_scene, end_scene};
+use "../src/fonts/fonts.npk".{FontPolicy};
+use "../src/system/hash_index.npk".{hash_of, HASH_START};
+use "../src/text/paragraph.npk".{TextEngine, text_engine};
+use "../src/ui/icons.npk".{Icons, new_icons};
+use "../src/ui/theme.npk".{dark_theme};
+use "../src/ui/events.npk".*;
+use "../src/ui/rope.npk".*;
+use "../src/ui/row_heights.npk".*;
+use "../src/ui/code_buffer.npk".*;
+use "../src/ui/code_editor.npk".*;
+use "../src/ui/ui.npk".*;
+use "../src/ui/ui_paint.npk".{paint_ui};
+use "../src/app/program.npk".*;
+use "../src/app/nitpick_source.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+// A source with a hint in the middle of each row, and room below each third one
+struct:HintSource = { int64:n; };
+impl:HintSource:CodeSource = {
+    func:styles_of = NIL(HintSource->:_~self, CodeBuffer->:_~b, int64:_~row, fixed uint8[]:_~text, List<StyleRun>->:_~out) never fails { pass NIL; };
+    func:unders_of = NIL(HintSource->:_~self, CodeBuffer->:_~b, int64:_~row, fixed uint8[]:text, List<UnderRun>->:out) never fails { drop list_push(out, UnderRun{ from: 0i64, to: text.len, kind: UnderKind.Hint }); pass NIL; };
+    func:inlays_of = NIL(HintSource->:_~self, CodeBuffer->:b, int64:row, List<Inlay>->:out, List<uint8>->:words) never fails {
+        RowBytes:r = raw row_bytes(@b.rope, row);
+        int64:at = (r.to - r.from) / 2i64;
+        while ((at > 0i64) && !(raw is_edge(@b.rope, r.from + at))) decreases at { at = at - 1i64; }
+        fixed uint8[]:w = string_bytes(": int64");
+        int64:i = 0i64;
+        while (i < w.len) decreases (w.len - i) { drop list_push(words, w[i]); i = i + 1i64; }
+        drop list_push(out, Inlay{ at: at, text_from: 0i64, text_to: w.len });
+        pass NIL;
+    };
+    func:marks_of = NIL(HintSource->:self, CodeBuffer->:_~b, int64:row, List<RowMark>->:out) never fails { drop list_push(out, RowMark{ lane: 1i64, color: 4278255360u32, shape: (row + self.n) % 3i64 }); pass NIL; };
+    func:fold_of = int64(HintSource->:_~self, CodeBuffer->:_~b, int64:row) never fails { pass row + 2i64; };
+    func:scopes_of = NIL(HintSource->:_~self, CodeBuffer->:_~b, int64:_~row, List<int64>->:_~out) never fails { pass NIL; };
+};
+struct:Coder = { CodeBuffer:b; CodeView:v; NitpickSource:s; int64:key; bool:hints; HintSource:h; };
+impl:Coder:Program = {
+    func:view = NIL(Coder->:self, Ui->:ui) never fails {
+        drop named(ui, "code");
+        self.key = raw coming_key(ui);
+        if (ui.view == 1i64) { ui.focus = self.key; }
+        if (self.hints) { discard(raw code_editor(ui, "Code", @self.v, @self.b, @self.h, string_bytes("//"))); } else { discard(raw code_editor(ui, "Code", @self.v, @self.b, @self.s, string_bytes("//"))); }
+        pass NIL;
+    };
+};
+func:hash_text = int64(Rope->:r) never fails { List<uint8>:l = raw list_init::<uint8>(1024i64); drop rope_copy(r, 0i64, raw rope_length(r), @l); pass (raw hash_of(l[0i64...l.count], HASH_START)); };
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    fixed uint8[]:all = file.bytes[0i64...file.bytes.len];
+    SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
+    TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
+    Icons:icons = raw new_icons();
+    Scene:scene = raw new_scene();
+    int64:at = 0i64;
+    while (at < all.len) decreases (all.len - at) {
+        Case:c = raw case_at(all, at);
+        at = c.to;
+        fixed uint8[]:b = all[c.from...c.to];
+        Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons) }, raw dark_theme());
+        ui.now = 1000000000i64;
+        ui.width = c.n[0i64] << 6i64;
+        ui.height = 38400i64;
+        ui.theme.still = true;
+        Coder:t = Coder{ b: raw code_buffer(), v: raw code_view(), s: raw nitpick_source(0u32), key: 0i64, hints: c.n[4i64] == 1i64, h: HintSource{ n: 0i64 } };
+        t.v.wrap = c.n[2i64] == 1i64;
+        bool:timed = c.n[3i64] == 1i64;
+        Out:o = raw out_make();
+        int64:began = mono_now();
+        discard(raw load_piece(@t.b, b[0i64...c.n[1i64]]));
+        int64:loaded = mono_now() - began;
+        began = mono_now();
+        discard(raw describe(@t, @ui));
+        drop paint_ui(@ui, @scene, c.n[0i64], 600i64);
+        discard(raw end_scene(@scene));
+        int64:first = mono_now() - began;
+        UiEvents:q = raw ui_events();
+        int64:i = c.n[1i64];
+        while (i + 32i64 <= b.len) decreases (b.len - i) {
+            int64:what = raw get64(b, i);
+            int64:x = raw get64(b, i + 8i64);
+            int64:y = raw get64(b, i + 16i64);
+            int64:n = raw get64(b, i + 24i64);
+            fixed uint8[]:w = b[(i + 32i64)...(i + 32i64 + n)];
+            i = i + 32i64 + n;
+            UiEvent:e = raw ui_event(is (what == 1i64) : UiEventKind.KeyDown : (is (what == 2i64) : UiEventKind.Text : (is (what == 3i64) : UiEventKind.Paste : (is (what == 4i64) : UiEventKind.Wheel : UiEventKind.Wake))));
+            if (what == 7i64) { ui.now = ui.now + x; }
+            e.time_ns = ui.now;
+            e.key = x;
+            e.base_key = x;
+            e.mods = y;
+            if (what == 4i64) { e.dy = x << 6i64; e.key = 0i64; e.fine = true; e.x = 6400i64; e.y = 6400i64; }
+            drop list_clear(@ui.wishes);
+            drop list_clear(@ui.wish_bytes);
+            began = mono_now();
+            drop put_event(@q, e, w);
+            drop take_events(@t, @ui, @q);
+            if (timed) {
+                int64:described = mono_now() - began;
+                began = mono_now();
+                drop paint_ui(@ui, @scene, c.n[0i64], 600i64);
+                discard(raw end_scene(@scene));
+                drop put64(@o, described);
+                drop put64(@o, mono_now() - began);
+                continue;
+            }
+            drop put64(@o, raw rope_length(@t.b.rope));
+            drop put64(@o, raw hash_text(@t.b.rope));
+            drop put64(@o, t.b.selections.count);
+            int64:k = 0i64;
+            while (k < t.b.selections.count) decreases (t.b.selections.count - k) { drop put64(@o, t.b.selections[k].at); drop put64(@o, t.b.selections[k].anchor); k = k + 1i64; }
+            int64:copied = 0i64;
+            k = 0i64;
+            while (k < ui.wishes.count) decreases (ui.wishes.count - k) { if (ui.wishes[k].kind == WishKind.Copy) { copied = raw hash_of(ui.wish_bytes[ui.wishes[k].from...ui.wishes[k].to], HASH_START); } k = k + 1i64; }
+            drop put64(@o, copied);
+            drop put64(@o, raw top_of(@t.v.heights, t.v.rows));
+            drop put64(@o, t.v.rows);
+            drop put64(@o, is (raw is_changed(@t.b)) : 1i64 : 0i64);
+        }
+        drop answer(is (timed) : loaded : 0i64, is (timed) : first : 0i64, 0i64, 0i64, o.bytes[0i64...o.n]);
+        drop answer(0i64, 0i64, 0i64, 0i64, b[0i64...0i64]);
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

@@ -280,12 +280,20 @@ pub func:wake_by = NIL(Ui->:ui, int64:at) never fails { if ((ui.wake_at < 0i64) 
 // The next thing that is opened has this name among its neighbours. Things in a list should have one, for without it they are known by how many come before them. Who wants to know the key of a field or a list beforehand names it, too
 pub func:named = NIL(Ui->:ui, string:name) never fails { ui.given_key = raw hash_of(string_bytes(name), HASH_START); pass NIL; };
 pub func:numbered = NIL(Ui->:ui, int64:n) never fails { ui.given_key = raw mixed(7919i64, n); pass NIL; };
-// The same for a thing that has a name of its own for a screen reader: another one that is described at the same place, like the list on another page, doesn't get what this one has remembered
+// The same for a thing that has a name of its own for a screen reader: it is known by that, whatever comes or goes before it, and another one at the same place doesn't get what it has remembered. Of two with one name the second is the second
 pub func:known_as = NIL(Ui->:ui, string:name) never fails {
     int64:top = ui.open.count - 1i64;
     if ((ui.given_key != 0i64) || (top < 0i64)) { pass NIL; }
-    ui.open[top].children = ui.open[top].children + 1i64;
-    ui.given_key = raw mixed(raw hash_of(string_bytes(name), HASH_START), ui.open[top].children);
+    int64:own = raw hash_of(string_bytes(name), HASH_START);
+    int64:turns = 1000i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        int64:i = raw find_memo(ui, raw mixed(ui.open[top].key, own));
+        if (i < 0i64) { break; }
+        if (ui.memos[i].used != ui.view) { break; }
+        own = raw mixed(own, 31i64);
+    }
+    ui.given_key = is (own == 0i64) : 1i64 : own;
     pass NIL;
 };
 func:new_key = int64(Ui->:ui) never fails {

@@ -11,6 +11,11 @@ use "../ui/menus.npk".*;
 use "../ui/views.npk".*;
 use "../ui/shell.npk".*;
 use "../ui/row_heights.npk".*;
+use "../ui/rope.npk".*;
+use "../ui/code_buffer.npk".*;
+use "../ui/code_editor.npk".*;
+use "../ui/find_bar.npk".*;
+use "./nitpick_source.npk".*;
 use "../text/paragraph.npk".{TextAlign};
 use "../system/os_files.npk".{add_all};
 use "./program.npk".*;
@@ -22,16 +27,24 @@ pub struct:Gallery = {
     List<uint8>:name; List<uint8>:word; List<uint8>:notes; List<uint8>:mail; bool:about; int64:font;
     int64:row; int64:sorted; bool:down; int64:side; int64:entry; Shelf:shelf; int64:list_tab;
     bool:palette; List<uint8>:asked; FrameState:frame;
+    CodeBuffer:code; CodeView:code_view; NitpickSource:source; FindBar:find;
 };
 func:text_of = List<uint8>(string:s) never fails { List<uint8>:l = raw list_init::<uint8>(64i64); drop add_all(@l, string_bytes(s)); pass move(l); };
 pub func:new_gallery = Gallery() never fails {
     Gallery:g = Gallery{ page: 0i64, pressed: 0i64, wrap: true, spell: false, sync: true, size: 2i64, volume: 40i64, name: raw text_of("Ada Lovelace"), word: raw text_of("sesame"),
         notes: raw text_of("The engine weaves algebraic patterns.\nIt does so wherever there is room for them."), mail: raw text_of(""), about: false, font: 1i64, row: 3i64, sorted: 0i64, down: true, side: 200i64, entry: 0i64,
-        shelf: Shelf{ entries: raw list_init::<int64>(16i64), open: raw list_init::<int64>(4i64) }, list_tab: 0i64, palette: false, asked: raw text_of(""), frame: FrameState{ own: true, maximized: false, can_minimize: true, can_maximize: true } };
+        shelf: Shelf{ entries: raw list_init::<int64>(16i64), open: raw list_init::<int64>(4i64) }, list_tab: 0i64, palette: false, asked: raw text_of(""), frame: FrameState{ own: true, maximized: false, can_minimize: true, can_maximize: true }, code: raw code_buffer(), code_view: raw code_view(), source: raw nitpick_source(4291640890u32), find: raw find_bar_state() };
     drop list_push(@g.shelf.open, 8i64);
     drop list_push(@g.shelf.open, 65i64);
     drop fill_shelf(@g.shelf);
+    string:s = raw sample_code();
+    discard(raw load_piece(@g.code, string_bytes(s)));
+    drop toggle_stop(@g.source, 9i64);
+    drop list_push(@g.source.wrong_row, 22i64);
     pass move(g);
+};
+func:sample_code = string() never fails {
+    pass "mod:scales;\n\n// The weights of a scale, from the lightest to the heaviest\nuse \"./numbers.npk\".{largest, Sorted};\n\n#[derive(Copy)]\npub struct:Weight = { int64:grams; bool:taken; };\npub fixed int64:MOST = 64i64;          // on one pan\n\n// Puts the weights on the other pan that balance `load`, and says how many it took\npub func:balance = int64(List<Weight>->:all, int64:load) never fails {\n    int64:left = load;\n    int64:used = 0i64;\n    int64:i = (<-all).count;\n    while (i > 0i64) decreases i {\n        i = i - 1i64;\n        Weight:w = (<-all)[i];\n        if (w.grams <= left) {\n            left = left - w.grams;\n            (<-all)[i].taken = true;\n            used = used + 1i64;\n        }\n    }\n    pass is (left == 0i64) : used : -1i64;\n};\n\nfunc:name_of = string(int64:grams) pure never fails {\n    pick (grams) {\n        (1i64)    { pass \"a gram\"; },\n        (1000i64) { pass \"a kilogram\"; },\n        (*)       { pass `&{grams} grams`; }\n    }\n};\n\n// Says what lies on the pan. The heaviest comes first\npub func:describe_pan = NIL(List<Weight>->:all) {\n    int64:i = (<-all).count;\n    while (i > 0i64) decreases i {\n        i = i - 1i64;\n        if ((<-all)[i].taken) { println(raw name_of((<-all)[i].grams)); }\n    }\n    pass NIL;\n};\n";
 };
 func:is_open_entry = bool(Shelf->:s, int64:e) never fails { int64:i = 0i64; while (i < s.open.count) decreases (s.open.count - i) { if (s.open[i] == e) { pass true; } i = i + 1i64; } pass false; };
 func:depth_of = int64(int64:e) pure never fails { pass (is (e < 64i64) : 0i64 : (is (e < 512i64) : 1i64 : 2i64)); };
@@ -89,13 +102,13 @@ impl:Gallery:Program = {
             drop pages(self, ui);
             discard(raw splitter(ui, "Width of the list of pages", @self.side, 120i64, 400i64, false));
             drop fill_column(ui, 0i64);
-                if (self.page == 0i64) { drop controls_page(self, ui); } else if (self.page == 1i64) { drop lists_page(self, ui); } else { drop colours_page(self, ui); }
+                if (self.page == 0i64) { drop controls_page(self, ui); } else if (self.page == 1i64) { drop lists_page(self, ui); } else if (self.page == 2i64) { drop code_page(self, ui); } else { drop colours_page(self, ui); }
             drop close_box(ui);
         drop close_box(ui);
-        int64:what = raw command_palette(ui, "Type a command", "Show controls\nShow lists\nShow colours\nWrap long lines\tAlt+Z\nAbout this gallery\tF1", @self.asked, @self.palette);
-        if ((what >= 0i64) && (what < 3i64)) { self.page = what; }
-        if (what == 3i64) { self.wrap = !self.wrap; }
-        if (what == 4i64) { self.about = true; }
+        int64:what = raw command_palette(ui, "Type a command", "Show controls\nShow lists\nShow code\nShow colours\nWrap long lines\tAlt+Z\nAbout this gallery\tF1", @self.asked, @self.palette);
+        if ((what >= 0i64) && (what < 4i64)) { self.page = what; }
+        if (what == 4i64) { self.wrap = !self.wrap; }
+        if (what == 5i64) { self.about = true; }
         drop show_notes(ui);
         pass NIL;
     };
@@ -107,7 +120,7 @@ func:pages = NIL(Gallery->:self, Ui->:ui) never fails {
     l.box.shrink = 0i64;
     l.box.padding = raw all_sides(8i64);
     discard(raw open_box(ui, l));
-    fixed uint8[]:all = string_bytes("Controls\nLists\nColours");
+    fixed uint8[]:all = string_bytes("Controls\nLists\nCode\nColours");
     int64:at = 0i64;
     int64:i = 0i64;
     while (at < all.len) decreases (all.len - at) {
@@ -123,7 +136,7 @@ func:pages = NIL(Gallery->:self, Ui->:ui) never fails {
         r.back = is (self.page == i) : ui.theme.chosen : raw warmed(ui.theme.panel, ui.theme.hover, ui.theme.press, raw warmth(ui, own));
         discard(raw open_box(ui, r));
         drop name_node(ui, raw open_node(ui), all[w.from...w.to]);
-        drop icon(ui, is (i == 0i64) : "settings" : (is (i == 1i64) : "list" : "palette"), 18i64, ui.theme.soft);
+        drop icon(ui, is (i == 0i64) : "settings" : (is (i == 1i64) : "list" : (is (i == 2i64) : "code" : "palette")), 18i64, ui.theme.soft);
         int64:n = raw put_text(ui, all[w.from...w.to], raw text_look(ui));
         ui.nodes[n].role = Role.None;
         drop close_box(ui);
@@ -269,6 +282,29 @@ func:lists_page = NIL(Gallery->:self, Ui->:ui) never fails {
         drop close_rows(ui);
         if (turn != 0i64) { drop turn_entry(@self.shelf, turn); }
     }
+    pass NIL;
+};
+func:code_page = NIL(Gallery->:self, Ui->:ui) never fails {
+    drop find_bar(ui, @self.find, @self.code_view, @self.code);
+    self.code_view.wrap = self.wrap;
+    EditorUsed:u = raw code_editor(ui, "scales.npk", @self.code_view, @self.code, @self.source, string_bytes("//"));
+    if (u.marked_row >= 0i64) { drop toggle_stop(@self.source, u.marked_row); }
+    if (self.code.deltas.count > 1000i64) { drop forget_deltas(@self.code); }
+    Selection:m = raw main_selection(@self.code);
+    RopeSum:at = raw sum_before(@self.code.rope, m.at);
+    Look:l = raw look(raw row_style(16i64));
+    l.back = ui.theme.panel;
+    l.line = ui.theme.line;
+    l.box.border = Sides{ left: 0i64, top: 64i64, right: 0i64, bottom: 0i64 };
+    l.box.padding = raw sides(12i64, 4i64);
+    l.box.shrink = 0i64;
+    l.role = Role.Status;
+    discard(raw open_box(ui, l));
+    drop hint(ui, `Row &{at.lines + 1i64}, byte &{m.at - (raw row_start(@self.code.rope, at.lines)) + 1i64}`);
+    if (self.code.selections.count > 1i64) { drop hint(ui, `&{self.code.selections.count} carets`); }
+    drop spring(ui);
+    drop hint(ui, is (raw is_changed(@self.code)) : "Changed" : "As it was");
+    drop close_box(ui);
     pass NIL;
 };
 func:colours_page = NIL(Gallery->:_~self, Ui->:ui) never fails {

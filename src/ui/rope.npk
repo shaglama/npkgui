@@ -1,5 +1,7 @@
 mod:rope;
 
+use "../system/os_files.npk".{add_all};
+
 // A text of any size up to a gigabyte: pieces of at most a kilobyte in a balanced tree. Every part of it knows how many bytes, lines, UTF-16 units and hidden bidi characters are in it, so that places are found and edits are made in some
 // twenty steps. Nothing is changed in place that somebody else still sees: a snapshot costs nothing and stays as it was. What no snapshot and no text needs any more is used again.
 fixed int64:PIECE = 1024i64;
@@ -146,10 +148,8 @@ func:join = int64(Rope->:r, int64:a, int64:b) never fails {
 };
 func:copy_piece = NIL(Rope->:r, int64:n, int64:from, int64:to, List<uint8>->:out) never fails {
     int64:p = r.nodes[n].piece => int64;
-    int64:slab = p / SLAB;
     int64:at = (p % SLAB) * PIECE;
-    int64:i = from;
-    while (i < to) decreases (to - i) { drop list_push(out, r.slabs[slab][at + i]); i = i + 1i64; }
+    drop add_all(out, r.slabs[p / SLAB][(at + from)...(at + raw higher(to, from))]);
     pass NIL;
 };
 func:glued = int64(Rope->:r, int64:a, int64:b) never fails {
@@ -326,9 +326,41 @@ pub func:row_start = int64(Rope->:r, int64:row) never fails {
         if (left_lines <= half.lines) { n = left; } else { left_lines = left_lines - half.lines; at = at + half.bytes; n = r.nodes[n].right => int64; }
     }
     int64:size = (raw sum_of(r, n)).bytes;
+    int64:p = r.nodes[n].piece => int64;
+    int64:base = (p % SLAB) * PIECE;
+    pass at + (raw behind_line(r.slabs[p / SLAB][base...(base + size)], left_lines));
+};
+// Behind how many bytes so many lines have ended
+func:behind_line = int64(fixed uint8[]:b, int64:lines) never fails {
+    int64:left = lines;
     int64:i = 0i64;
-    while (i < size) decreases (size - i) { if ((raw byte_in(r, n, i)) == 10u8) { left_lines = left_lines - 1i64; if (left_lines == 0i64) { pass at + i + 1i64; } } i = i + 1i64; }
-    pass at + size;
+    while (i < b.len) decreases (b.len - i) { if (b[i] == 10u8) { left = left - 1i64; if (left == 0i64) { pass i + 1i64; } } i = i + 1i64; }
+    pass b.len;
+};
+// Where a line is: from its first byte to before what ends it. Faster than asking for both
+#[derive(Copy)]
+pub struct:RowBytes = { int64:from; int64:to; };
+pub func:row_bytes = RowBytes(Rope->:r, int64:row) never fails {
+    int64:from = raw row_start(r, row);
+    int64:size = raw rope_length(r);
+    int64:at = from;
+    while (at < size) decreases (size - at) {
+        // In the piece that this byte is in, and then in the next one
+        int64:n = r.root;
+        int64:k = at;
+        while ((raw height_at(r, n)) > 0i64) decreases (r.nodes[n].height => int64) {
+            int64:left = r.nodes[n].left => int64;
+            int64:half = (raw sum_of(r, left)).bytes;
+            if (k < half) { n = left; } else { k = k - half; n = r.nodes[n].right => int64; }
+        }
+        RopeSum:s = raw sum_of(r, n);
+        int64:p = r.nodes[n].piece => int64;
+        int64:base = (p % SLAB) * PIECE;
+        int64:d = is (s.lines == 0i64) : s.bytes - k : raw behind_line(r.slabs[p / SLAB][(base + k)...(base + s.bytes)], 1i64);
+        at = at + d;
+        if (s.lines > 0i64) { if ((raw byte_in(r, n, k + d - 1i64)) == 10u8) { at = at - 1i64; if ((at > from) && ((raw byte_at(r, at - 1i64)) == 13u8)) { at = at - 1i64; } pass RowBytes{ from: from, to: at }; } }
+    }
+    pass RowBytes{ from: from, to: size };
 };
 // Where what can be seen of a line ends: in front of \n, or \r\n
 pub func:row_end = int64(Rope->:r, int64:row) never fails {
