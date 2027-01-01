@@ -814,12 +814,12 @@ Round 4 (these can run side by side):
 - [x] `WP-TK-06` `src/host/kms_evdev_host.npk`, `src/host/headless_host.npk` — `AT-TK-08`
 - [x] `WP-TK-09` `src/layout/flexbox_q6.npk` — `AT-TK-11`
 - [x] `WP-TK-13` `src/input_a11y/hit_focus_keymap.npk` — `AT-TK-15`
-- [ ] `WP-TK-15` `src/input_a11y/access_tree.npk` — `AT-TK-17`, `AT-TK-18`
+- [x] `WP-TK-15` `src/input_a11y/access_tree.npk` — `AT-TK-17`, `AT-TK-18`
 
 Round 5 (these can run side by side):
 - [x] `WP-TK-10` `src/layout/grid_q6.npk` — `AT-TK-12`
 - [x] `WP-TK-11` `src/layout/virtual_viewport.npk` — `AT-TK-13`, `AT-TK-33`
-- [ ] `WP-TK-16` `tests/test_async_clipboard_dos.npk`, `tests/test_access_tree_diffs.npk` — `AT-TK-16..18`
+- [x] `WP-TK-16` `tests/test_async_clipboard_dos.npk`, `tests/test_access_tree_diffs.npk` — `AT-TK-16..18`
 - [x] `WP-TK-18` `src/widgets/primitives_containers.npk` — `AT-TK-20`
 - [x] `WP-TK-30` `tests/test_wayland_x11_wire_fuzz.npk` — `AT-TK-03..07`
 - [x] `WP-TK-41` `src/widgets/text_edit_core.npk`, `src/widgets/text_area.npk` — `AT-TK-32`
