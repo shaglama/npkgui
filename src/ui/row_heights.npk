@@ -1,0 +1,172 @@
+mod:row_heights;
+
+// The heights of very many rows, of which most are only guessed. They are in blocks of some hundred, so that a row's place, the row at a place, and a change of either take microseconds in a list of a million, also when rows come or go.
+// Heights are in 1/64 of a logical pixel and below 2^31; all rows together may be as high as 2^62.
+fixed int64:BLOCK = 512i64;
+#[derive(Copy)]
+struct:RowBlock = { int64:at; int64:count; int64:sum; int64:rows_before; int64:top; };        // `at`: which part of `height` is its own. The last two are right for the blocks before `known`
+pub struct:RowHeights = { List<int32>:height; List<RowBlock>:blocks; List<int64>:free; int64:known; int64:count; int64:guess; };
+func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+pub func:row_heights = RowHeights(int64:count, int64:guess) never fails {
+    RowHeights:h = RowHeights{ height: raw list_init::<int32>(count + BLOCK), blocks: raw list_init::<RowBlock>((count / BLOCK) + 2i64), free: raw list_init::<int64>(4i64), known: 0i64, count: 0i64, guess: guess };
+    drop set_rows(@h, count, guess);
+    pass move(h);
+};
+// All of them anew
+pub func:set_rows = NIL(RowHeights->:h, int64:count, int64:guess) never fails {
+    drop list_clear(@h.height);
+    drop list_clear(@h.blocks);
+    drop list_clear(@h.free);
+    h.guess = guess;
+    h.count = count;
+    h.known = 0i64;
+    // Blocks are three quarters full, so that rows can come
+    int64:part = (BLOCK * 3i64) / 4i64;
+    int64:left = count;
+    while (left > 0i64) decreases left {
+        int64:n = raw lower(left, part);
+        int64:at = h.height.count;
+        int64:i = 0i64;
+        while (i < BLOCK) decreases (BLOCK - i) { drop list_push(@h.height, guess =>! int32); i = i + 1i64; }
+        drop list_push(@h.blocks, RowBlock{ at: at, count: n, sum: n * guess, rows_before: 0i64, top: 0i64 });
+        left = left - n;
+    }
+    pass NIL;
+};
+pub func:rows_in = int64(RowHeights->:h) never fails { pass h.count; };
+// Makes what lies before each block right, up to this one
+func:know = NIL(RowHeights->:h, int64:block) never fails {
+    while ((h.known <= block) && (h.known < h.blocks.count)) decreases (h.blocks.count - h.known) {
+        int64:i = h.known;
+        h.blocks[i].rows_before = is (i == 0i64) : 0i64 : h.blocks[i - 1i64].rows_before + h.blocks[i - 1i64].count;
+        h.blocks[i].top = is (i == 0i64) : 0i64 : h.blocks[i - 1i64].top + h.blocks[i - 1i64].sum;
+        h.known = i + 1i64;
+    }
+    pass NIL;
+};
+func:rows_from = int64(RowHeights->:h, int64:i) never fails { pass h.blocks[i].rows_before; };
+func:top_from = int64(RowHeights->:h, int64:i) never fails { pass h.blocks[i].top; };
+// The block with this row; the last one for the row behind all
+func:block_of = int64(RowHeights->:h, int64:row) never fails {
+    drop know(h, h.blocks.count - 1i64);
+    int64:low = 0i64;
+    int64:high = h.blocks.count;
+    while (low + 1i64 < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if ((raw rows_from(h, mid)) <= row) { low = mid; } else { high = mid; } }
+    pass low;
+};
+pub func:height_of = int64(RowHeights->:h, int64:row) never fails { int64:b = raw block_of(h, row); pass h.height[h.blocks[b].at + row - h.blocks[b].rows_before] => int64; };
+// How high all rows before this one are together
+pub func:top_of = int64(RowHeights->:h, int64:row) never fails {
+    if ((row <= 0i64) || (h.blocks.count == 0i64)) { pass 0i64; }
+    int64:b = raw block_of(h, raw lower(row, h.count));
+    RowBlock:q = h.blocks[b];
+    int64:sum = q.top;
+    int64:n = (raw lower(row, h.count)) - q.rows_before;
+    int64:i = 0i64;
+    while (i < n) decreases (n - i) { sum = sum + (h.height[q.at + i] => int64); i = i + 1i64; }
+    pass sum;
+};
+pub func:set_height = NIL(RowHeights->:h, int64:row, int64:height) never fails {
+    int64:b = raw block_of(h, row);
+    int64:at = h.blocks[b].at + row - h.blocks[b].rows_before;
+    int64:by = height - (h.height[at] => int64);
+    if (by == 0i64) { pass NIL; }
+    h.height[at] = height =>! int32;
+    h.blocks[b].sum = h.blocks[b].sum + by;
+    h.known = raw lower(h.known, b + 1i64);
+    pass NIL;
+};
+// The row at this height from the top: the last one that begins at it or above. -1 when there is none
+pub func:row_at = int64(RowHeights->:h, int64:y) never fails {
+    if (h.count == 0i64) { pass -1i64; }
+    if (y < 0i64) { pass 0i64; }
+    drop know(h, h.blocks.count - 1i64);
+    int64:low = 0i64;
+    int64:high = h.blocks.count;
+    while (low + 1i64 < high) decreases (high - low) { int64:mid = (low + high) / 2i64; if ((raw top_from(h, mid)) <= y) { low = mid; } else { high = mid; } }
+    RowBlock:q = h.blocks[low];
+    int64:left = y - q.top;
+    int64:i = 0i64;
+    while (i < q.count) decreases (q.count - i) { left = left - (h.height[q.at + i] => int64); if (left < 0i64) { pass q.rows_before + i; } i = i + 1i64; }
+    pass q.rows_before + q.count - 1i64;
+};
+func:new_block = int64(RowHeights->:h) never fails {
+    if (h.free.count > 0i64) { int64:at = h.free[h.free.count - 1i64]; drop list_truncate(@h.free, h.free.count - 1i64); pass at; }
+    int64:at = h.height.count;
+    int64:i = 0i64;
+    while (i < BLOCK) decreases (BLOCK - i) { drop list_push(@h.height, 0i32); i = i + 1i64; }
+    pass at;
+};
+func:put_block = NIL(RowHeights->:h, int64:at, RowBlock:b) never fails {
+    drop list_push(@h.blocks, b);
+    int64:i = h.blocks.count - 1i64;
+    while (i > at) decreases i { h.blocks[i] = h.blocks[i - 1i64]; i = i - 1i64; }
+    h.blocks[at] = b;
+    pass NIL;
+};
+func:sum_again = NIL(RowHeights->:h, int64:b) never fails {
+    int64:sum = 0i64;
+    int64:i = 0i64;
+    int64:at = h.blocks[b].at;
+    int64:n = h.blocks[b].count;
+    while (i < n) decreases (n - i) { sum = sum + (h.height[at + i] => int64); i = i + 1i64; }
+    h.blocks[b].sum = sum;
+    h.known = raw lower(h.known, b);
+    pass NIL;
+};
+// Rows come or go, and those that come have the height that was guessed
+pub func:change_rows = NIL(RowHeights->:h, int64:row, int64:gone, int64:come) never fails {
+    int64:left = gone;
+    while (left > 0i64) decreases left {
+        int64:b = raw block_of(h, row);
+        RowBlock:q = h.blocks[b];
+        int64:from = row - q.rows_before;
+        int64:n = raw lower(left, q.count - from);
+        if (n == q.count) {
+            drop list_push(@h.free, q.at);
+            int64:i = b;
+            while (i + 1i64 < h.blocks.count) decreases (h.blocks.count - i) { h.blocks[i] = h.blocks[i + 1i64]; i = i + 1i64; }
+            drop list_truncate(@h.blocks, h.blocks.count - 1i64);
+            h.known = raw lower(h.known, b);
+        }
+        else {
+            int64:i = from + n;
+            while (i < q.count) decreases (q.count - i) { h.height[q.at + i - n] = h.height[q.at + i]; i = i + 1i64; }
+            h.blocks[b].count = q.count - n;
+            drop sum_again(h, b);
+        }
+        h.count = h.count - n;
+        left = left - n;
+    }
+    left = come;
+    int64:at_row = row;
+    while (left > 0i64) decreases left {
+        if (h.blocks.count == 0i64) { int64:own = raw new_block(h); drop list_push(@h.blocks, RowBlock{ at: own, count: 0i64, sum: 0i64, rows_before: 0i64, top: 0i64 }); h.known = 0i64; }
+        int64:b = raw block_of(h, at_row);
+        RowBlock:q = h.blocks[b];
+        if (q.count == BLOCK) {
+            // A full block is halved
+            int64:own = raw new_block(h);
+            int64:i = BLOCK / 2i64;
+            while (i < BLOCK) decreases (BLOCK - i) { h.height[own + i - (BLOCK / 2i64)] = h.height[q.at + i]; i = i + 1i64; }
+            h.blocks[b].count = BLOCK / 2i64;
+            drop put_block(h, b + 1i64, RowBlock{ at: own, count: BLOCK / 2i64, sum: 0i64, rows_before: 0i64, top: 0i64 });
+            drop sum_again(h, b + 1i64);
+            drop sum_again(h, b);
+            b = raw block_of(h, at_row);
+            q = h.blocks[b];
+        }
+        int64:from = at_row - q.rows_before;
+        int64:n = raw lower(left, BLOCK - q.count);
+        int64:i = q.count;
+        while (i > from) decreases i { i = i - 1i64; h.height[q.at + i + n] = h.height[q.at + i]; }
+        i = 0i64;
+        while (i < n) decreases (n - i) { h.height[q.at + from + i] = h.guess =>! int32; i = i + 1i64; }
+        h.blocks[b].count = q.count + n;
+        drop sum_again(h, b);
+        h.count = h.count + n;
+        at_row = at_row + n;
+        left = left - n;
+    }
+    pass NIL;
+};

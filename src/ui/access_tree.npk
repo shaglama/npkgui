@@ -1,0 +1,70 @@
+mod:access_tree;
+
+// What a screen reader is told of a window: a tree of what has a role, without the boxes that only hold others.
+use "../system/os_files.npk".{add_all};
+use "./box_style.npk".*;
+use "./events.npk".*;
+use "./ui.npk".*;
+
+pub struct:AccessNode = {
+    int64:key; int64:parent;                    // of this list, or -1
+    int64:node;                                 // of the window's boxes
+};
+pub func:role_name = string(Role:r) never fails {
+    pick (r) {
+        (Role.None) { pass "none"; }, (Role.Window) { pass "window"; }, (Role.Group) { pass "group"; }, (Role.Label) { pass "label"; }, (Role.Heading) { pass "heading"; }, (Role.Link) { pass "link"; }, (Role.Image) { pass "image"; },
+        (Role.Button) { pass "button"; }, (Role.ToggleButton) { pass "toggle button"; }, (Role.CheckBox) { pass "check box"; }, (Role.Switch) { pass "switch"; }, (Role.RadioGroup) { pass "radio group"; }, (Role.RadioButton) { pass "radio button"; },
+        (Role.Slider) { pass "slider"; }, (Role.SpinButton) { pass "spin button"; }, (Role.ProgressBar) { pass "progress bar"; }, (Role.Meter) { pass "meter"; }, (Role.TextBox) { pass "text box"; }, (Role.TextArea) { pass "text area"; },
+        (Role.SearchBox) { pass "search box"; }, (Role.ComboBox) { pass "combo box"; }, (Role.ListBox) { pass "list box"; }, (Role.Option) { pass "option"; }, (Role.MenuBar) { pass "menu bar"; }, (Role.Menu) { pass "menu"; },
+        (Role.MenuItem) { pass "menu item"; }, (Role.MenuItemCheckBox) { pass "menu item check box"; }, (Role.ToolBar) { pass "tool bar"; }, (Role.TabList) { pass "tab list"; }, (Role.Tab) { pass "tab"; }, (Role.TabPanel) { pass "tab panel"; },
+        (Role.Tree) { pass "tree"; }, (Role.TreeItem) { pass "tree item"; }, (Role.Table) { pass "table"; }, (Role.Row) { pass "row"; }, (Role.Cell) { pass "cell"; }, (Role.ColumnHeader) { pass "column header"; }, (Role.Dialog) { pass "dialog"; },
+        (Role.Alert) { pass "alert"; }, (Role.Status) { pass "status"; }, (Role.ToolTip) { pass "tool tip"; }, (Role.ScrollBar) { pass "scroll bar"; }, (Role.Separator) { pass "separator"; }, (Role.Document) { pass "document"; }, (Role.Code) { pass "code"; },
+        (Role.Canvas) { pass "canvas"; }
+    }
+};
+// All that is there, parents before children
+pub func:access_tree = List<AccessNode>(Ui->:ui) never fails {
+    List<AccessNode>:out = raw list_init::<AccessNode>(32i64);
+    List<int64>:mine = raw list_init::<int64>(ui.nodes.count + 1i64);        // for each box the one of this list that it is in or is
+    int64:i = 0i64;
+    while (i < ui.nodes.count) decreases (ui.nodes.count - i) {
+        UiNode:n = ui.nodes[i];
+        int64:around = is (n.parent >= 0i64) : mine[n.parent] : -1i64;
+        if (n.role != Role.None) { drop list_push(@out, AccessNode{ key: n.key, parent: around, node: i }); around = out.count - 1i64; }
+        drop list_push(@mine, around);
+        i = i + 1i64;
+    }
+    pass move(out);
+};
+func:say = NIL(List<uint8>->:o, string:s) never fails { drop add_all(o, string_bytes(s)); pass NIL; };
+func:say_words = NIL(List<uint8>->:o, fixed uint8[]:b) never fails { int64:i = 0i64; while (i < b.len) decreases (b.len - i) { if (b[i] == 10u8) { drop list_push(o, 92u8); drop list_push(o, 110u8); } else { drop list_push(o, b[i]); } i = i + 1i64; } pass NIL; };
+// The same as lines of text, for tests and for who wants to see it
+pub func:access_text = List<uint8>(Ui->:ui) never fails {
+    List<AccessNode>:t = raw access_tree(ui);
+    List<uint8>:o = raw list_init::<uint8>(1024i64);
+    int64:i = 0i64;
+    while (i < t.count) decreases (t.count - i) {
+        int64:k = t[i].parent;
+        while (k >= 0i64) decreases (k + 1i64) { drop say(@o, "  "); k = t[k].parent; }
+        UiNode:n = ui.nodes[t[i].node];
+        drop say(@o, raw role_name(n.role));
+        if (n.name_to > n.name_from) { drop say(@o, " \""); drop say_words(@o, ui.words[n.name_from...n.name_to]); drop say(@o, "\""); }
+        if (n.value_to > n.value_from) { drop say(@o, " = \""); drop say_words(@o, ui.words[n.value_from...n.value_to]); drop say(@o, "\""); }
+        if ((n.role == Role.Slider) || (n.role == Role.ProgressBar) || (n.role == Role.SpinButton) || (n.role == Role.Meter)) { drop say(@o, ` &{n.number} of &{n.least}..&{n.most}`); }
+        if (n.level > 0i64) { drop say(@o, ` level &{n.level}`); }
+        if (n.place_in > 0i64) { drop say(@o, ` &{n.place_in}/&{n.of_all}`); }
+        if ((n.state & STATE_CHECKED) != 0i64) { drop say(@o, " checked"); }
+        if ((n.state & STATE_MIXED) != 0i64) { drop say(@o, " mixed"); }
+        if ((n.state & STATE_CHOSEN) != 0i64) { drop say(@o, " chosen"); }
+        if ((n.state & STATE_OPEN) != 0i64) { drop say(@o, " open"); } else if ((n.state & STATE_CAN_OPEN) != 0i64) { drop say(@o, " shut"); }
+        if ((n.state & STATE_WRONG) != 0i64) { drop say(@o, " wrong"); }
+        if ((n.state & STATE_READ_ONLY) != 0i64) { drop say(@o, " read only"); }
+        if ((n.state & STATE_BUSY) != 0i64) { drop say(@o, " busy"); }
+        if ((n.flags & OFF) != 0i64) { drop say(@o, " off"); }
+        if (ui.focus == n.key) { drop say(@o, " focused"); }
+        drop say(@o, ` @ &{(n.x + 32i64) >> 6i64} &{(n.y + 32i64) >> 6i64} &{(n.width + 32i64) >> 6i64} &{(n.height + 32i64) >> 6i64}`);
+        drop list_push(@o, 10u8);
+        i = i + 1i64;
+    }
+    pass move(o);
+};

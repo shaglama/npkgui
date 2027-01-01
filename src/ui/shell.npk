@@ -1,0 +1,176 @@
+mod:shell;
+
+// The frame around a program: its title bar where the desktop draws none, and a list of everything it can do, found by a few letters.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6};
+use "../system/hash_index.npk".*;
+use "../text/paragraph.npk".{TextAlign, TextWrap, TextOverflow};
+use "./box_style.npk".*;
+use "./theme.npk".*;
+use "./motion.npk".*;
+use "./events.npk".*;
+use "./ui.npk".*;
+use "./controls.npk".*;
+use "./menus.npk".*;
+use "./text_edit.npk".*;
+use "./views.npk".*;
+
+// --- Title bar
+#[derive(Copy)]
+pub struct:FrameState = {
+    bool:own;                                   // the program draws its frame; else the desktop does, and nothing is shown
+    bool:maximized; bool:can_minimize; bool:can_maximize;
+};
+fixed int64:EDGE = 384i64;                      // so far inside of its edges a window can be pulled larger
+// The bar with the title, and what makes the window larger and smaller. Called first in a view
+pub func:title_bar = NIL(Ui->:ui, string:title, FrameState:f) never fails {
+    if (!f.own) { pass NIL; }
+    Theme:t = ui.theme;
+    Look:l = raw look(raw row_style(0i64));
+    l.flags = BLOCKS | TITLE_BAR;
+    l.back = t.panel;
+    l.box.height = raw px(36i64);
+    l.box.shrink = 0i64;
+    l.box.padding = Sides{ left: 896i64, top: 0i64, right: 256i64, bottom: 0i64 };
+    l.role = Role.ToolBar;
+    int64:key = raw open_box(ui, l);
+    TextLook:x = raw text_look(ui);
+    x.weight = 600i64;
+    x.color = is (ui.active) : t.text : t.faint;
+    x.wrap = TextWrap.None;
+    x.overflow = TextOverflow.EllipsisEnd;
+    x.most_lines = 1i64;
+    x.look.box.least_w = raw px(0i64);
+    discard(raw put_text(ui, string_bytes(title), x));
+    drop spring(ui);
+    if (f.can_minimize) { if (raw frame_button(ui, "minimize", "Minimize", false)) { drop wish(ui, WishKind.Minimize, string_bytes(""), 0i64); } }
+    if (f.can_maximize) { if (raw frame_button(ui, is (f.maximized) : "restore" : "maximize", is (f.maximized) : "Restore" : "Maximize", false)) { drop wish(ui, WishKind.Maximize, string_bytes(""), 0i64); } }
+    if (raw frame_button(ui, "close", "Close", true)) { drop wish(ui, WishKind.Close, string_bytes(""), 0i64); }
+    drop close_box(ui);
+    if (raw menu_asked(ui, key)) { drop wish(ui, WishKind.WindowMenu, string_bytes(""), 0i64); }
+    pass NIL;
+};
+func:frame_button = bool(Ui->:ui, string:picture, string:name, bool:shuts) never fails {
+    int64:key = raw coming_key(ui);
+    Theme:t = ui.theme;
+    int64:share = raw warmth(ui, key);
+    Look:l = raw look(raw row_style(0i64));
+    l.flags = CLICKS | BLOCKS | KEEPS_FOCUS;
+    l.role = Role.Button;
+    l.radius = 6i64;
+    l.box.width = raw px(36i64);
+    l.box.height = raw px(28i64);
+    l.box.along = Place.Center;
+    l.box.shrink = 0i64;
+    l.back = is (share > 0i64) : (is (shuts) : raw mix(t.hover, t.bad_fill, raw half_of(share)) : raw warmed(t.panel, t.hover, t.press, share)) : 0u32;
+    discard(raw open_box(ui, l));
+    drop name_node(ui, raw open_node(ui), string_bytes(name));
+    drop icon(ui, picture, 16i64, is (shuts && (share > 128i64) && (t.kind != ThemeKind.Contrast)) : 4294967295u32 : (is (ui.active) : t.text : t.faint));
+    drop close_box(ui);
+    pass (raw was_clicked(ui, key));
+};
+func:half_of = int64(int64:v) pure never fails { pass (is (v > 256i64) : 256i64 : v); };
+// Which edge of the window the pointer is on, for a window without a frame of the desktop: 0 none, and else the sum of 1 top, 2 bottom, 4 left, 8 right, as the Wayland protocol has it
+pub func:edge_under = int64(Ui->:ui, FrameState:f) never fails {
+    if (!f.own || f.maximized || !ui.pointer_in) { pass 0i64; }
+    int64:e = 0i64;
+    if (ui.pointer_y < EDGE) { e = e | 1i64; } else if (ui.pointer_y >= ui.height - EDGE) { e = e | 2i64; }
+    if (ui.pointer_x < EDGE) { e = e | 4i64; } else if (ui.pointer_x >= ui.width - EDGE) { e = e | 8i64; }
+    // Near a corner both count
+    if ((e == 1i64) || (e == 2i64)) { if (ui.pointer_x < 3i64 * EDGE) { e = e | 4i64; } else if (ui.pointer_x >= ui.width - (3i64 * EDGE)) { e = e | 8i64; } }
+    if ((e == 4i64) || (e == 8i64)) { if (ui.pointer_y < 3i64 * EDGE) { e = e | 1i64; } else if (ui.pointer_y >= ui.height - (3i64 * EDGE)) { e = e | 2i64; } }
+    pass e;
+};
+pub func:pointer_of_edge = Pointer(int64:e) never fails {
+    if ((e == 1i64) || (e == 2i64)) { pass Pointer.ResizeY; }
+    if ((e == 4i64) || (e == 8i64)) { pass Pointer.ResizeX; }
+    pass (is ((e == 5i64) || (e == 10i64)) : Pointer.ResizeDown : Pointer.ResizeUp);
+};
+
+// --- Everything that a program can do
+// A list over the window that is made shorter by what one types. `commands` are lines "Name", or "Name\tShortcut"; the answer is the line that was chosen, or -1
+pub func:command_palette = int64(Ui->:ui, string:empty, string:commands, List<uint8>->:asked, bool->:shown) never fails {
+    int64:key = 141650939i64;
+    if (!(<-shown)) { if ((raw kept(ui, key, 0i64)) != 0i64) { drop keep(ui, key, 0i64, 0i64); ui.focus = raw kept(ui, key, 1i64); } pass -1i64; }
+    bool:fresh = (raw kept(ui, key, 0i64)) == 0i64;
+    if (fresh) { drop keep(ui, key, 0i64, 1i64); drop keep(ui, key, 1i64, ui.focus); drop keep(ui, key, 2i64, 0i64); drop list_clear(asked); }
+    Theme:t = ui.theme;
+    Look:l = raw look(raw column_style(0i64));
+    l.flags = BLOCKS | MODAL;
+    l.role = Role.Dialog;
+    l.back = t.raised;
+    l.line = t.line;
+    l.radius = 10i64;
+    l.raise = 3i64;
+    l.box.border = raw all_sides(1i64);
+    int64:wide = is (ui.width < 42240i64) : ui.width - 1024i64 : 40960i64;
+    l.box.width = raw q6(wide);
+    int64:x = (ui.width - wide) / 2i64;
+    UiLayer:at = raw at_place(BoxQ6{ x0: x, y0: 4096i64, x1: x, y1: 4096i64 }, Side.Over);
+    at.modal = true;
+    ui.given_key = key + 1i64;
+    int64:own = raw open_layer(ui, l, at);
+    drop name_node(ui, raw open_node(ui), string_bytes(empty));
+    if (ui.shut == own) { <-shown = false; ui.again = true; }
+    Look:top = raw look(raw row_style(8i64));
+    top.line = t.line;
+    top.box.border = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: 64i64 };
+    top.box.padding = raw sides(12i64, 6i64);
+    discard(raw open_box(ui, top));
+        drop icon(ui, "search", 18i64, t.soft);
+        FieldLook:f = raw field_look();
+        f.bare = true;
+        f.role = Role.SearchBox;
+        drop named(ui, "asked");
+        int64:field = raw coming_key(ui);
+        if (fresh) { ui.focus = field; ui.again = true; }
+        int64:step = 0i64;
+        if (raw key_pressed(ui, field, KEY_DOWN, 0i64)) { step = 1i64; }
+        if (raw key_pressed(ui, field, KEY_UP, 0i64)) { step = -1i64; }
+        FieldUsed:used = raw text_input(ui, empty, string_bytes(empty), asked, f);
+    drop close_box(ui);
+    if (used.changed) { drop keep(ui, key, 2i64, 0i64); }
+    fixed uint8[]:all = string_bytes(commands);
+    List<Ranked>:found = raw rank_lines(all, (<-asked)[0i64...(<-asked).count], 200i64);
+    int64:now = (raw kept(ui, key, 2i64)) + step;
+    if (now >= found.count) { now = 0i64; }
+    if (now < 0i64) { now = is (found.count > 0i64) : found.count - 1i64 : 0i64; }
+    drop keep(ui, key, 2i64, now);
+    int64:answer = -1i64;
+    Look:around = raw look(raw column_style(0i64));
+    around.box.height = raw px(is (found.count > 9i64) : 306i64 : (is (found.count == 0i64) : 44i64 : found.count * 34i64));
+    around.box.margin = raw all_sides(6i64);
+    discard(raw open_box(ui, around));
+    if (found.count == 0i64) { Look:none = raw look(raw column_style(0i64)); none.box.padding = raw sides(8i64, 12i64); discard(raw open_box(ui, none)); drop hint(ui, "Nothing is called that"); drop close_box(ui); }
+    else {
+        RowsSeen:r = raw open_rows(ui, "Commands", found.count, 34i64, Role.ListBox);
+        int64:list = raw open_node(ui);
+        ui.nodes[list].flags = ui.nodes[list].flags & ~FOCUSES;
+        int64:i = r.first;
+        while (i < r.last) decreases (r.last - i) {
+            Ranked:q = found[i];
+            int64:tab = q.from;
+            while (tab < q.to) decreases (q.to - tab) { if (all[tab] == 9u8) { break; } tab = tab + 1i64; }
+            RowUsed:u = raw open_row(ui, i, i == now, Role.Option);
+            drop name_node(ui, raw open_node(ui), all[q.from...tab]);
+            TextLook:y = raw text_look(ui);
+            y.wrap = TextWrap.None;
+            y.overflow = TextOverflow.EllipsisEnd;
+            y.most_lines = 1i64;
+            y.look.box.least_w = raw px(0i64);
+            int64:n = raw put_text(ui, all[q.from...tab], y);
+            ui.nodes[n].role = Role.None;
+            drop spring(ui);
+            if (tab < q.to) { y.color = t.faint; y.size = t.small_size; int64:k = raw put_text(ui, all[(tab + 1i64)...q.to], y); ui.nodes[k].role = Role.None; }
+            drop close_box(ui);
+            if (u.clicked) { answer = q.line; ui.focus = field; }
+            i = i + 1i64;
+        }
+        drop close_rows(ui);
+        if (step != 0i64) { drop show_row(ui, r.key, now); }
+    }
+    drop close_box(ui);
+    drop close_box(ui);
+    if (used.entered && (found.count > 0i64)) { answer = found[now].line; }
+    if (answer >= 0i64) { <-shown = false; ui.again = true; }
+    pass answer;
+};

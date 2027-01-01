@@ -1,0 +1,52 @@
+mod:ui_player;
+
+// Plays a script with a program of src/app: ui_player gallery SCRIPT
+use "./batch.npk".*;
+use "../src/app/program.npk".*;
+use "../src/app/script_player.npk".*;
+use "../src/app/gallery.npk".*;
+use "../src/ui/shell.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+async func:main = int32(cstring[]:argv) {
+    if (argv.len < 3i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[2i64].ptr, argv[2i64].len));
+    Gallery:g = raw new_gallery();
+    Result<Played>:r = await play_script(@g, file.bytes[0i64...file.bytes.len]);
+    if (r.is_error) { exit 2i32; }
+    Played:p = r.value;
+    if (p.wrong > 0i64) { string:s = `line &{p.wrong} can't be done`; discard(raw write_full(STDOUT, string_bytes(s))); exit 1i32; }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

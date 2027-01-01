@@ -1,0 +1,63 @@
+mod:motion;
+
+// Things that move and fade: where they are at a moment, from where they were, where they go and when that began. Nothing is added up from frame to frame, so that frames may come whenever they like.
+#[derive(Copy)]
+pub enum:MotionKind = {
+    Ease;                       // fast at first and then slower, and there after `time_ns`
+    Spring;                     // as if a spring drew it, without going too far. It keeps its speed when it is sent elsewhere
+};
+#[derive(Copy)]
+pub struct:Motion = {
+    MotionKind:kind;
+    int64:from; int64:to;       // in any unit; the farthest way is 2^40
+    int64:speed;                // at the start, in units for each second
+    int64:began; int64:time_ns; // for a spring: after this time it is as good as there
+};
+pub func:at_rest = Motion(int64:v) pure never fails { pass Motion{ kind: MotionKind.Ease, from: v, to: v, speed: 0i64, began: 0i64, time_ns: 0i64 }; };
+fixed int64:ONE = 4294967296i64;                // 1, with 32 fractional bits
+func:times = int64(int64:a, int64:b) pure never fails { pass ((((a => int128) * (b => int128)) >> 32i128) =>! int64); };
+// 1 / e^x for x with 32 fractional bits, which isn't negative
+pub func:e_to_minus = int64(int64:x) pure never fails {
+    if (x < 0i64) { pass ONE; }
+    if (x > 94489280512i64) { pass 0i64; }                      // 22
+    // By the square of its half until it is small, and then by its series
+    int64:halved = 0i64;
+    int64:y = x;
+    while ((y > 536870912i64) && (halved < 10i64)) decreases (10i64 - halved) { y = y >> 1i64; halved = halved + 1i64; }
+    int64:term = ONE;
+    int64:sum = ONE;
+    int64:n = 1i64;
+    while (n < 9i64) decreases (9i64 - n) { term = -(raw times(term, y)) / n; sum = sum + term; n = n + 1i64; }
+    while (halved > 0i64) decreases halved { sum = raw times(sum, sum); halved = halved - 1i64; }
+    pass sum;
+};
+#[derive(Copy)]
+pub struct:MotionNow = { int64:value; int64:speed; bool:done; };
+// Where it is at `now`
+pub func:motion_at = MotionNow(Motion->:m, int64:now) never fails {
+    int64:passed = now - m.began;
+    if ((passed >= m.time_ns) || (m.time_ns <= 0i64)) { pass MotionNow{ value: m.to, speed: 0i64, done: true }; }
+    if (passed < 0i64) { passed = 0i64; }
+    if (m.kind == MotionKind.Ease) {
+        // 1 - (1 - t)^3
+        int64:left = ONE - ((((passed => int128) << 32i128) / (m.time_ns => int128)) =>! int64);
+        int64:square = raw times(left, left);
+        int64:speed = (((((m.to - m.from) => int128) * 3i128 * (square => int128)) / (m.time_ns => int128) * 1000000000i128) >> 32i128) =>! int64;
+        pass MotionNow{ value: m.to - (raw times(m.to - m.from, raw times(square, left))), speed: speed, done: false };
+    }
+    // x = (d + (v + w d) t) e^(-w t), with the w that leaves a thousandth after time_ns: w = 9.23 / time
+    int64:wt = (((passed => int128) * 39642548142i128) / (m.time_ns => int128)) =>! int64;
+    int64:e = raw e_to_minus(wt);
+    int64:d = m.from - m.to;
+    int64:vt = ((((m.speed => int128) * (passed => int128)) / 1000000000i128)) =>! int64;
+    int64:x = raw times((d + vt) + (raw times(d, wt)), e);
+    // v(t) = (v - w t (v + w d)) e^(-w t)
+    int64:wd = (((d => int128) * 9230000000i128) / (m.time_ns => int128)) =>! int64;
+    int64:v = raw times(m.speed - (raw times(m.speed + wd, wt)), e);
+    pass MotionNow{ value: m.to + x, speed: v, done: false };
+};
+// Sends it elsewhere from where it is now
+pub func:send_to = Motion(Motion->:m, int64:to, MotionKind:kind, int64:time_ns, int64:now) never fails {
+    MotionNow:n = raw motion_at(m, now);
+    pass Motion{ kind: kind, from: n.value, to: to, speed: is (kind == MotionKind.Spring) : n.speed : 0i64, began: now, time_ns: time_ns };
+};

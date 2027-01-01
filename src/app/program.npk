@@ -1,0 +1,33 @@
+mod:program;
+
+// A program for a window, whatever shows it.
+use "../ui/ui.npk".*;
+use "../ui/events.npk".*;
+
+pub trait:Program = {
+    // Says what the window shows just now, and does what somebody has asked for. It is called whenever something has happened, and once more after something was used
+    func:view = NIL(Self->:self, Ui->:ui) never fails;
+};
+fixed int64:MOST_VIEWS = 6i64;
+// Describes the window until nothing in it is used any more. Says how often that was
+pub func:describe<P: Program> = int64(P->:p, Ui->:ui) never fails {
+    int64:n = 0i64;
+    while (n < MOST_VIEWS) decreases (MOST_VIEWS - n) {
+        n = n + 1i64;
+        drop begin_view(ui);
+        drop p.view(ui);
+        if (!(raw end_view(ui))) { break; }
+    }
+    pass n;
+};
+// Takes the events of a queue, each with its own view: what comes later may be meant for what the one before has opened
+pub func:take_events<P: Program> = NIL(P->:p, Ui->:ui, UiEvents->:q) never fails {
+    int64:most = (<-q).list.count;
+    while ((most > 0i64) && (raw has_events(q))) decreases most {
+        most = most - 1i64;
+        UiEvent:e = raw take_event(q);
+        if (e.time_ns > ui.now) { ui.now = e.time_ns; }
+        if (raw feed(ui, q, e)) { discard(raw describe(p, ui)); }
+    }
+    pass NIL;
+};

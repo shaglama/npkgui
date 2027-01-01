@@ -1,0 +1,386 @@
+mod:rope;
+
+// A text of any size up to a gigabyte: pieces of at most a kilobyte in a balanced tree. Every part of it knows how many bytes, lines, UTF-16 units and hidden bidi characters are in it, so that places are found and edits are made in some
+// twenty steps. Nothing is changed in place that somebody else still sees: a snapshot costs nothing and stays as it was. What no snapshot and no text needs any more is used again.
+fixed int64:PIECE = 1024i64;
+fixed int64:SLAB = 1024i64;                     // pieces that are allocated together
+pub fixed int64:ROPE_MOST = 1073741824i64;      // bytes
+
+#[derive(Copy)]
+pub struct:RopeSum = { int64:bytes; int64:lines; int64:units; int64:controls; };       // `lines` are the ends of lines; `controls` the characters of Unicode that turn text round
+#[derive(Copy)]
+struct:RopeNode = { RopeSum:sum; int32:left; int32:right; int32:height; int32:refs; int32:piece; };        // a leaf has no left one, and its piece
+pub struct:Rope = { List<RopeNode>:nodes; List<int32>:free_nodes; List<buffer>:slabs; List<int32>:free_pieces; int64:pieces; int64:root; };       // root -1 when it is empty
+// A text as it was at some moment. It has to be given back with give_back
+#[derive(Copy)]
+pub struct:Snapshot = { int64:root; };
+fixed RopeSum:NOTHING = RopeSum{ bytes: 0i64, lines: 0i64, units: 0i64, controls: 0i64 };
+
+pub func:new_rope = Rope() never fails { pass Rope{ nodes: raw list_init::<RopeNode>(16i64), free_nodes: raw list_init::<int32>(16i64), slabs: raw list_init::<buffer>(1i64), free_pieces: raw list_init::<int32>(16i64), pieces: 0i64, root: -1i64 }; };
+func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
+func:both = RopeSum(RopeSum:a, RopeSum:b) pure never fails { pass RopeSum{ bytes: a.bytes + b.bytes, lines: a.lines + b.lines, units: a.units + b.units, controls: a.controls + b.controls }; };
+func:sum_of = RopeSum(Rope->:r, int64:n) never fails { if (n < 0i64) { pass NOTHING; } pass r.nodes[n].sum; };
+func:height_at = int64(Rope->:r, int64:n) never fails { pass r.nodes[n].height => int64; };
+pub func:rope_sum = RopeSum(Rope->:r) never fails { pass (raw sum_of(r, r.root)); };
+pub func:rope_length = int64(Rope->:r) never fails { pass (raw sum_of(r, r.root)).bytes; };
+
+// What is in some bytes. A character counts where it begins; bytes that are no UTF-8 are one unit each
+pub func:count_text = RopeSum(fixed uint8[]:b) never fails {
+    RopeSum:s = NOTHING;
+    s.bytes = b.len;
+    int64:i = 0i64;
+    while (i < b.len) decreases (b.len - i) {
+        uint8:c = b[i];
+        if (c < 128u8) { if (c == 10u8) { s.lines = s.lines + 1i64; } s.units = s.units + 1i64; i = i + 1i64; }
+        else {
+            int64:size = raw whole_char(b, i);
+            s.units = s.units + (is (size == 4i64) : 2i64 : 1i64);
+            // U+061C, U+200E, U+200F, U+202A..202E, U+2066..2069
+            if ((size == 2i64) && (c == 216u8)) { if (b[i + 1i64] == 156u8) { s.controls = s.controls + 1i64; } }
+            if ((size == 3i64) && (c == 226u8)) { uint8:d = b[i + 1i64]; uint8:e = b[i + 2i64]; if (((d == 128u8) && (((e >= 142u8) && (e <= 143u8)) || ((e >= 170u8) && (e <= 174u8)))) || ((d == 129u8) && (e >= 166u8) && (e <= 169u8))) { s.controls = s.controls + 1i64; } }
+            i = i + size;
+        }
+    }
+    pass s;
+};
+// How many bytes the character at `i` has, and 1 when it is none
+func:whole_char = int64(fixed uint8[]:b, int64:i) never fails {
+    int64:c = b[i] => int64;
+    if ((c < 194i64) || (c > 244i64)) { pass 1i64; }
+    int64:size = is (c < 224i64) : 2i64 : (is (c < 240i64) : 3i64 : 4i64);
+    if (i + size > b.len) { pass 1i64; }
+    int64:k = 1i64;
+    while (k < size) decreases (size - k) { if ((b[i + k] & 192u8) != 128u8) { pass 1i64; } k = k + 1i64; }
+    int64:d = b[i + 1i64] => int64;
+    if (((c == 224i64) && (d < 160i64)) || ((c == 237i64) && (d > 159i64)) || ((c == 240i64) && (d < 144i64)) || ((c == 244i64) && (d > 143i64))) { pass 1i64; }
+    pass size;
+};
+
+// --- Nodes and pieces
+func:take_piece = int64(Rope->:r) never fails {
+    if (r.free_pieces.count > 0i64) { int64:p = r.free_pieces[r.free_pieces.count - 1i64] => int64; drop list_truncate(@r.free_pieces, r.free_pieces.count - 1i64); pass p; }
+    if (r.pieces >= r.slabs.count * SLAB) { drop list_push(@r.slabs, buffer_new(PIECE * SLAB)); }
+    r.pieces = r.pieces + 1i64;
+    pass r.pieces - 1i64;
+};
+func:put_node = int64(Rope->:r, RopeNode:n) never fails {
+    if (r.free_nodes.count > 0i64) { int64:i = r.free_nodes[r.free_nodes.count - 1i64] => int64; drop list_truncate(@r.free_nodes, r.free_nodes.count - 1i64); r.nodes[i] = n; pass i; }
+    drop list_push(@r.nodes, n);
+    pass r.nodes.count - 1i64;
+};
+// A leaf with these bytes, at most a piece of them
+func:leaf = int64(Rope->:r, fixed uint8[]:b) never fails {
+    int64:p = raw take_piece(r);
+    int64:slab = p / SLAB;
+    int64:at = (p % SLAB) * PIECE;
+    int64:i = 0i64;
+    while (i < b.len) decreases (b.len - i) { r.slabs[slab][at + i] = b[i]; i = i + 1i64; }
+    pass (raw put_node(r, RopeNode{ sum: raw count_text(b), left: -1i32, right: -1i32, height: 0i32, refs: 1i32, piece: p =>! int32 }));
+};
+func:keep_node = NIL(Rope->:r, int64:n) never fails { if (n >= 0i64) { r.nodes[n].refs = r.nodes[n].refs + 1i32; } pass NIL; };
+func:let_go = NIL(Rope->:r, int64:n) never fails {
+    if (n < 0i64) { pass NIL; }
+    r.nodes[n].refs = r.nodes[n].refs - 1i32;
+    if (r.nodes[n].refs > 0i32) { pass NIL; }
+    RopeNode:q = r.nodes[n];
+    drop list_push(@r.free_nodes, n =>! int32);
+    if (q.left < 0i32) { drop list_push(@r.free_pieces, q.piece); pass NIL; }
+    drop let_go(r, q.left => int64);
+    drop let_go(r, q.right => int64);
+    pass NIL;
+};
+// Two parts as one. Whoever calls gives its hold on both away, and gets one on the answer
+func:pair = int64(Rope->:r, int64:a, int64:b) never fails {
+    int64:h = (raw higher(raw height_at(r, a), raw height_at(r, b))) + 1i64;
+    pass (raw put_node(r, RopeNode{ sum: raw both(raw sum_of(r, a), raw sum_of(r, b)), left: a =>! int32, right: b =>! int32, height: h =>! int32, refs: 1i32, piece: -1i32 }));
+};
+// Takes a node apart: its two parts, each with a hold of its own
+#[derive(Copy)]
+struct:Parts = { int64:left; int64:right; };
+func:open_up = Parts(Rope->:r, int64:n) never fails {
+    Parts:p = Parts{ left: r.nodes[n].left => int64, right: r.nodes[n].right => int64 };
+    drop keep_node(r, p.left);
+    drop keep_node(r, p.right);
+    drop let_go(r, n);
+    pass p;
+};
+// The same as pair for parts whose heights differ by at most two
+func:balanced = int64(Rope->:r, int64:a, int64:b) never fails {
+    int64:ha = raw height_at(r, a);
+    int64:hb = raw height_at(r, b);
+    if (ha > hb + 1i64) {
+        Parts:p = raw open_up(r, a);
+        if ((raw height_at(r, p.left)) >= (raw height_at(r, p.right))) { int64:right = raw pair(r, p.right, b); pass (raw pair(r, p.left, right)); }
+        Parts:q = raw open_up(r, p.right);
+        int64:left = raw pair(r, p.left, q.left);
+        int64:right = raw pair(r, q.right, b);
+        pass (raw pair(r, left, right));
+    }
+    if (hb > ha + 1i64) {
+        Parts:p = raw open_up(r, b);
+        if ((raw height_at(r, p.right)) >= (raw height_at(r, p.left))) { int64:left = raw pair(r, a, p.left); pass (raw pair(r, left, p.right)); }
+        Parts:q = raw open_up(r, p.left);
+        int64:left = raw pair(r, a, q.left);
+        int64:right = raw pair(r, q.right, p.right);
+        pass (raw pair(r, left, right));
+    }
+    pass (raw pair(r, a, b));
+};
+// One text behind the other
+func:join = int64(Rope->:r, int64:a, int64:b) never fails {
+    if (a < 0i64) { pass b; }
+    if (b < 0i64) { pass a; }
+    int64:ha = raw height_at(r, a);
+    int64:hb = raw height_at(r, b);
+    if ((ha == 0i64) && (hb == 0i64) && ((raw sum_of(r, a)).bytes + (raw sum_of(r, b)).bytes <= PIECE)) {
+        // Two small ones become one
+        int64:n = raw glued(r, a, b);
+        drop let_go(r, a);
+        drop let_go(r, b);
+        pass n;
+    }
+    if (ha > hb + 1i64) { Parts:p = raw open_up(r, a); int64:right = raw join(r, p.right, b); pass (raw balanced(r, p.left, right)); }
+    if (hb > ha + 1i64) { Parts:p = raw open_up(r, b); int64:left = raw join(r, a, p.left); pass (raw balanced(r, left, p.right)); }
+    pass (raw pair(r, a, b));
+};
+func:copy_piece = NIL(Rope->:r, int64:n, int64:from, int64:to, List<uint8>->:out) never fails {
+    int64:p = r.nodes[n].piece => int64;
+    int64:slab = p / SLAB;
+    int64:at = (p % SLAB) * PIECE;
+    int64:i = from;
+    while (i < to) decreases (to - i) { drop list_push(out, r.slabs[slab][at + i]); i = i + 1i64; }
+    pass NIL;
+};
+func:glued = int64(Rope->:r, int64:a, int64:b) never fails {
+    List<uint8>:all = raw list_init::<uint8>(PIECE);
+    drop copy_piece(r, a, 0i64, (raw sum_of(r, a)).bytes, @all);
+    drop copy_piece(r, b, 0i64, (raw sum_of(r, b)).bytes, @all);
+    pass (raw leaf(r, all[0i64...all.count]));
+};
+// Cuts a text in two at a byte
+func:cut = Parts(Rope->:r, int64:n, int64:at) never fails {
+    if (n < 0i64) { pass Parts{ left: -1i64, right: -1i64 }; }
+    int64:size = (raw sum_of(r, n)).bytes;
+    if (at <= 0i64) { pass Parts{ left: -1i64, right: n }; }
+    if (at >= size) { pass Parts{ left: n, right: -1i64 }; }
+    if ((raw height_at(r, n)) == 0i64) {
+        List<uint8>:all = raw list_init::<uint8>(PIECE);
+        drop copy_piece(r, n, 0i64, size, @all);
+        drop let_go(r, n);
+        int64:left = raw leaf(r, all[0i64...at]);
+        pass Parts{ left: left, right: raw leaf(r, all[at...size]) };
+    }
+    Parts:p = raw open_up(r, n);
+    int64:half = (raw sum_of(r, p.left)).bytes;
+    if (at < half) { Parts:q = raw cut(r, p.left, at); pass Parts{ left: q.left, right: raw join(r, q.right, p.right) }; }
+    Parts:q = raw cut(r, p.right, at - half);
+    pass Parts{ left: raw join(r, p.left, q.left), right: q.right };
+};
+// A tree of many bytes at once, as flat as it can be
+func:planted = int64(Rope->:r, fixed uint8[]:b) never fails {
+    if (b.len == 0i64) { pass -1i64; }
+    List<int64>:row = raw list_init::<int64>((b.len / 768i64) + 2i64);
+    int64:at = 0i64;
+    while (at < b.len) decreases (b.len - at) {
+        int64:to = raw lower(at + PIECE, b.len);
+        // No character is cut
+        if (to < b.len) { int64:k = 0i64; while ((k < 3i64) && ((b[to] & 192u8) == 128u8)) decreases (3i64 - k) { to = to - 1i64; k = k + 1i64; } if ((b[to] & 192u8) == 128u8) { to = raw lower(at + PIECE, b.len); } }
+        drop list_push(@row, raw leaf(r, b[at...to]));
+        at = to;
+    }
+    while (row.count > 1i64) decreases row.count {
+        int64:k = 0i64;
+        int64:n = 0i64;
+        int64:count = row.count;
+        while (k < count) decreases (count - k) {
+            if (k + 1i64 < count) {
+                int64:one = raw pair(r, row[k], row[k + 1i64]);
+                row[n] = one;
+                k = k + 2i64;
+            }
+            else {
+                // The odd one goes to its neighbour
+                int64:one = raw join(r, row[n - 1i64], row[k]);
+                n = n - 1i64;
+                row[n] = one;
+                k = k + 1i64;
+            }
+            n = n + 1i64;
+        }
+        drop list_truncate(@row, n);
+    }
+    pass row[0i64];
+};
+
+// --- Changing it
+// Whether a byte isn't inside of a character. Nothing is cut elsewhere
+pub func:is_edge = bool(Rope->:r, int64:at) never fails {
+    int64:size = raw rope_length(r);
+    if ((at <= 0i64) || (at >= size)) { pass (at == 0i64) || (at == size); }
+    pass ((raw byte_at(r, at)) & 192u8) != 128u8;
+};
+// Puts bytes in the place of others. False when it would be too large
+pub func:rope_edit = bool(Rope->:r, int64:from, int64:to, fixed uint8[]:bytes) never fails {
+    int64:size = raw rope_length(r);
+    if ((from < 0i64) || (to < from) || (to > size) || (size - (to - from) + bytes.len > ROPE_MOST)) { pass false; }
+    if ((bytes.len < PIECE) && (r.root >= 0i64)) { if (raw edit_leaf(r, from, to, bytes)) { pass true; } }
+    Parts:a = raw cut(r, r.root, from);
+    Parts:b = raw cut(r, a.right, to - from);
+    drop let_go(r, b.left);
+    int64:middle = raw planted(r, bytes);
+    int64:front = raw join(r, a.left, middle);
+    r.root = raw join(r, front, b.right);
+    pass true;
+};
+// The usual case: what is typed stays in one piece, and only the way down to it is new
+func:edit_leaf = bool(Rope->:r, int64:from, int64:to, fixed uint8[]:bytes) never fails {
+    int64:n = r.root;
+    int64:at = from;
+    while ((raw height_at(r, n)) > 0i64) decreases (r.nodes[n].height => int64) {
+        int64:left = r.nodes[n].left => int64;
+        int64:half = (raw sum_of(r, left)).bytes;
+        if (at < half) { n = left; } else { at = at - half; n = r.nodes[n].right => int64; }
+    }
+    int64:size = (raw sum_of(r, n)).bytes;
+    int64:gone = to - from;
+    if ((at + gone > size) || (size - gone + bytes.len > PIECE) || (size - gone + bytes.len == 0i64)) { pass false; }
+    List<uint8>:all = raw list_init::<uint8>(PIECE);
+    drop copy_piece(r, n, 0i64, at, @all);
+    int64:i = 0i64;
+    while (i < bytes.len) decreases (bytes.len - i) { drop list_push(@all, bytes[i]); i = i + 1i64; }
+    drop copy_piece(r, n, at + gone, size, @all);
+    int64:own = raw leaf(r, all[0i64...all.count]);
+    r.root = raw with_leaf(r, r.root, from, own);
+    pass true;
+};
+func:with_leaf = int64(Rope->:r, int64:n, int64:at, int64:own) never fails {
+    if ((raw height_at(r, n)) == 0i64) { drop let_go(r, n); pass own; }
+    Parts:p = raw open_up(r, n);
+    int64:half = (raw sum_of(r, p.left)).bytes;
+    if (at < half) { int64:left = raw with_leaf(r, p.left, at, own); pass (raw pair(r, left, p.right)); }
+    int64:right = raw with_leaf(r, p.right, at - half, own);
+    pass (raw pair(r, p.left, right));
+};
+// More at its end: how a file comes in, piece by piece
+pub func:rope_append = bool(Rope->:r, fixed uint8[]:bytes) never fails { int64:n = raw rope_length(r); pass (raw rope_edit(r, n, n, bytes)); };
+pub func:snapshot = Snapshot(Rope->:r) never fails { drop keep_node(r, r.root); pass Snapshot{ root: r.root }; };
+pub func:give_back = NIL(Rope->:r, Snapshot:s) never fails { drop let_go(r, s.root); pass NIL; };
+pub func:snapshot_sum = RopeSum(Rope->:r, Snapshot:s) never fails { pass (raw sum_of(r, s.root)); };
+// How many nodes are in use, for tests: nothing is lost
+pub func:rope_nodes = int64(Rope->:r) never fails { pass r.nodes.count - r.free_nodes.count; };
+
+// --- Reading it
+func:byte_in = uint8(Rope->:r, int64:n, int64:at) never fails { int64:p = r.nodes[n].piece => int64; pass r.slabs[p / SLAB][((p % SLAB) * PIECE) + at]; };
+pub func:byte_at = uint8(Rope->:r, int64:at) never fails {
+    int64:n = r.root;
+    int64:k = at;
+    while ((raw height_at(r, n)) > 0i64) decreases (r.nodes[n].height => int64) {
+        int64:left = r.nodes[n].left => int64;
+        int64:half = (raw sum_of(r, left)).bytes;
+        if (k < half) { n = left; } else { k = k - half; n = r.nodes[n].right => int64; }
+    }
+    pass (raw byte_in(r, n, k));
+};
+func:copy_node = NIL(Rope->:r, int64:n, int64:from, int64:to, List<uint8>->:out) never fails {
+    if ((n < 0i64) || (from >= to)) { pass NIL; }
+    if ((raw height_at(r, n)) == 0i64) { drop copy_piece(r, n, from, to, out); pass NIL; }
+    int64:left = r.nodes[n].left => int64;
+    int64:half = (raw sum_of(r, left)).bytes;
+    if (from < half) { drop copy_node(r, left, from, raw lower(to, half), out); }
+    if (to > half) { drop copy_node(r, r.nodes[n].right => int64, raw higher(from - half, 0i64), to - half, out); }
+    pass NIL;
+};
+// The bytes from `from` to `to`, behind what is in `out`
+pub func:rope_copy = NIL(Rope->:r, int64:from, int64:to, List<uint8>->:out) never fails { drop copy_node(r, r.root, raw higher(from, 0i64), raw lower(to, raw rope_length(r)), out); pass NIL; };
+pub func:snapshot_copy = NIL(Rope->:r, Snapshot:s, int64:from, int64:to, List<uint8>->:out) never fails { drop copy_node(r, s.root, raw higher(from, 0i64), raw lower(to, (raw sum_of(r, s.root)).bytes), out); pass NIL; };
+// What is in front of a byte: also which line it is in, and how many UTF-16 units come before it
+pub func:sum_before = RopeSum(Rope->:r, int64:at) never fails {
+    RopeSum:s = NOTHING;
+    int64:n = r.root;
+    if ((n < 0i64) || (at <= 0i64)) { pass s; }
+    if (at >= (raw sum_of(r, n)).bytes) { pass (raw sum_of(r, n)); }
+    int64:k = at;
+    while ((raw height_at(r, n)) > 0i64) decreases (r.nodes[n].height => int64) {
+        int64:left = r.nodes[n].left => int64;
+        RopeSum:half = raw sum_of(r, left);
+        if (k < half.bytes) { n = left; } else { s = raw both(s, half); k = k - half.bytes; n = r.nodes[n].right => int64; }
+    }
+    List<uint8>:part = raw list_init::<uint8>(PIECE);
+    drop copy_piece(r, n, 0i64, k, @part);
+    pass (raw both(s, raw count_text(part[0i64...part.count])));
+};
+pub func:row_of = int64(Rope->:r, int64:at) never fails { pass (raw sum_before(r, at)).lines; };
+pub func:rope_rows = int64(Rope->:r) never fails { pass (raw rope_sum(r)).lines + 1i64; };
+// Where a line begins
+pub func:row_start = int64(Rope->:r, int64:row) never fails {
+    if (row <= 0i64) { pass 0i64; }
+    RopeSum:all = raw rope_sum(r);
+    if (row > all.lines) { pass all.bytes; }
+    int64:n = r.root;
+    int64:left_lines = row;
+    int64:at = 0i64;
+    while ((raw height_at(r, n)) > 0i64) decreases (r.nodes[n].height => int64) {
+        int64:left = r.nodes[n].left => int64;
+        RopeSum:half = raw sum_of(r, left);
+        if (left_lines <= half.lines) { n = left; } else { left_lines = left_lines - half.lines; at = at + half.bytes; n = r.nodes[n].right => int64; }
+    }
+    int64:size = (raw sum_of(r, n)).bytes;
+    int64:i = 0i64;
+    while (i < size) decreases (size - i) { if ((raw byte_in(r, n, i)) == 10u8) { left_lines = left_lines - 1i64; if (left_lines == 0i64) { pass at + i + 1i64; } } i = i + 1i64; }
+    pass at + size;
+};
+// Where what can be seen of a line ends: in front of \n, or \r\n
+pub func:row_end = int64(Rope->:r, int64:row) never fails {
+    int64:next = raw row_start(r, row + 1i64);
+    if (row >= (raw rope_sum(r)).lines) { pass raw rope_length(r); }
+    int64:at = next - 1i64;
+    if (at > raw row_start(r, row)) { if ((raw byte_at(r, at - 1i64)) == 13u8) { pass at - 1i64; } }
+    pass at;
+};
+// The byte with so many UTF-16 units before it: what language servers count in
+pub func:byte_of_unit = int64(Rope->:r, int64:count) never fails {
+    RopeSum:all = raw rope_sum(r);
+    if (count <= 0i64) { pass 0i64; }
+    if (count >= all.units) { pass all.bytes; }
+    int64:n = r.root;
+    int64:k = count;
+    int64:at = 0i64;
+    while ((raw height_at(r, n)) > 0i64) decreases (r.nodes[n].height => int64) {
+        int64:left = r.nodes[n].left => int64;
+        RopeSum:half = raw sum_of(r, left);
+        if (k < half.units) { n = left; } else { k = k - half.units; at = at + half.bytes; n = r.nodes[n].right => int64; }
+    }
+    List<uint8>:part = raw list_init::<uint8>(PIECE);
+    drop copy_piece(r, n, 0i64, (raw sum_of(r, n)).bytes, @part);
+    fixed uint8[]:b = part[0i64...part.count];
+    int64:i = 0i64;
+    while ((i < b.len) && (k > 0i64)) decreases (b.len - i) { int64:size = raw whole_char(b, i); int64:u = is (size == 4i64) : 2i64 : 1i64; if (u > k) { break; } k = k - u; i = i + size; }
+    pass at + i;
+};
+// The next place from `from` on where these bytes are, or -1. With `any_case` A is a
+pub func:rope_find = int64(Rope->:r, fixed uint8[]:what, int64:from, bool:any_case) never fails {
+    int64:size = raw rope_length(r);
+    if (what.len == 0i64) { pass -1i64; }
+    int64:at = raw higher(from, 0i64);
+    List<uint8>:part = raw list_init::<uint8>(65536i64);
+    while (at + what.len <= size) decreases (size - at) {
+        drop list_clear(@part);
+        int64:to = raw lower(at + 65536i64 + what.len - 1i64, size);
+        drop rope_copy(r, at, to, @part);
+        int64:n = part.count - what.len + 1i64;
+        int64:i = 0i64;
+        uint8:first = raw folded(what[0i64], any_case);
+        while (i < n) decreases (n - i) {
+            if ((raw folded(part[i], any_case)) == first) {
+                int64:k = 1i64;
+                while (k < what.len) decreases (what.len - k) { if ((raw folded(part[i + k], any_case)) != (raw folded(what[k], any_case))) { break; } k = k + 1i64; }
+                if (k >= what.len) { pass at + i; }
+            }
+            i = i + 1i64;
+        }
+        at = at + n;
+    }
+    pass -1i64;
+};
+func:folded = uint8(uint8:c, bool:any_case) pure never fails { pass (is (any_case && (c >= 65u8) && (c <= 90u8)) : c + 32u8 : c); };

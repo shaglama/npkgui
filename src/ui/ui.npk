@@ -1,0 +1,954 @@
+mod:ui;
+
+// One window: what is in it, and what happens to it. A program says what a window shows by calling functions, from the top to the bottom, whenever something has happened: nothing is kept in step by hand. Things are known again by their keys, so
+// that what belongs to them - how far something is scrolled, what has the focus, a text that has been shaped - is still there the next time.
+use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
+use "../../../npkrender-scene/src/contracts/geometry.npk".{PointQ6, BoxQ6};
+use "../system/hash_index.npk".*;
+use "../system/os_files.npk".{add_all, same_text};
+use "../text/paragraph.npk".*;
+use "../text/text_lines.npk".*;
+use "../text/text_styles.npk".{SpanStyle, plain_style};
+use "./box_style.npk".*;
+use "./flex_layout.npk".*;
+use "./theme.npk".*;
+use "./motion.npk".*;
+use "./events.npk".*;
+use "./icons.npk".*;
+
+// --- What a box is
+pub fixed int64:CLICKS = 1i64;                  // can be pressed
+pub fixed int64:FOCUSES = 2i64;                 // can have the focus
+pub fixed int64:SCROLLS = 4i64;                 // what is in it may be larger, and is moved by the wheel
+pub fixed int64:DRAGS = 8i64;                   // keeps the pointer while a button is down
+pub fixed int64:BLOCKS = 16i64;                 // nothing behind it is under the pointer
+pub fixed int64:CUTS = 32i64;                   // nothing of it is seen outside of it
+pub fixed int64:OFF = 64i64;                    // can't be used just now
+pub fixed int64:KEEPS_FOCUS = 128i64;           // who presses it still types where he did
+pub fixed int64:TAKES_TEXT = 256i64;            // plain keys and those for editing are its own while it has the focus
+pub fixed int64:TAKES_TAB = 512i64;
+pub fixed int64:TAKES_ENTER = 1024i64;          // Enter and the space bar don't press it
+pub fixed int64:MODAL = 2048i64;                // a layer that nothing below can be used with
+pub fixed int64:NO_HITS = 4096i64;              // as if it weren't there, for the pointer
+pub fixed int64:RING = 8192i64;                 // shows when it has the focus from the keyboard
+pub fixed int64:TITLE_BAR = 16384i64;           // the window is moved by it
+pub fixed int64:HIDES = 32768i64;               // there for a screen reader, and not to be seen
+pub fixed int64:NO_STOP = 131072i64;            // has the focus only when somebody gives it: Tab goes on
+// What a screen reader is told besides, and some of it is seen
+pub fixed int64:STATE_CHECKED = 1i64;
+pub fixed int64:STATE_MIXED = 2i64;
+pub fixed int64:STATE_CHOSEN = 4i64;
+pub fixed int64:STATE_OPEN = 8i64;
+pub fixed int64:STATE_CAN_OPEN = 16i64;
+pub fixed int64:STATE_WRONG = 32i64;
+pub fixed int64:STATE_READ_ONLY = 64i64;
+pub fixed int64:STATE_SECRET = 128i64;
+pub fixed int64:STATE_BUSY = 256i64;
+pub fixed int64:STATE_NEEDED = 512i64;
+pub fixed int64:STATE_ALOUD = 1024i64;          // changes are read out as they come
+
+#[derive(Copy)]
+pub struct:Look = {
+    BoxStyle:box;
+    int64:flags;
+    uint32:back; uint32:line;                   // 0 for none; the second for its border
+    int64:radius;                               // logical pixels
+    int64:raise;                                // 0 to 3: how far its shadow falls
+    Pointer:pointer;
+    Role:role; int64:state;
+};
+pub func:look = Look(BoxStyle:b) never fails { pass Look{ box: b, flags: 0i64, back: 0u32, line: 0u32, radius: 0i64, raise: 0i64, pointer: Pointer.Arrow, role: Role.None, state: 0i64 }; };
+
+#[derive(Copy)]
+pub struct:UiNode = {
+    int64:key; int64:parent;                    // the box that it was opened in, also for layers; -1 for the window
+    int64:flags; int64:layer;
+    uint32:back; uint32:line; uint32:color;
+    int64:radius; int64:raise; Pointer:pointer;
+    Role:role; int64:state; int64:level;        // of a heading, or of a row in a tree
+    int64:name_from; int64:name_to; int64:value_from; int64:value_to;       // words for a screen reader, of `words`
+    int64:number; int64:least; int64:most;      // of a slider or a bar
+    int64:place_in; int64:of_all;               // the n-th of so many, from 1; 0 when nobody counts
+    int64:text;                                 // of `texts`, or -1
+    int64:picture;                              // an icon or a picture, or -1; what it is says `picture_kind`
+    int64:picture_kind;
+    int64:memo;                                 // of `memos`, or -1
+    int64:x; int64:y; int64:width; int64:height;            // in the window, with 6 fractional bits
+    BoxQ6:seen;                                 // what of it can be seen at most
+    int64:first_op; int64:ops;                  // of `drawn`
+};
+// What is known of a thing from one time to the next
+#[derive(Copy)]
+pub struct:Memo = {
+    int64:key; int64:used;                      // in which view it was there last
+    int64:x; int64:y; int64:width; int64:height; int64:inner_w; int64:inner_h;      // where it was; the last two: what is in it
+    int64:room_w; int64:room_h;                 // what of it shows that, without borders
+    Motion:scroll_x; Motion:scroll_y;
+    Motion:glide_a; Motion:glide_b; Motion:glide_c;         // what moves or fades
+    int64[10]:n;                                // whatever a widget wants to keep
+};
+pub struct:KeptText = {
+    Paragraph:p; int64:key; int64:hash; int64:used; bool:there;
+    int64:least; int64:most;                    // how wide it can be, or -1 when nobody has asked
+};
+// Something that a widget draws by itself, from the upper left corner of its box
+#[derive(Copy)]
+pub enum:DrawnKind = { Quad; Text; Picture; Caret; Underline; };
+#[derive(Copy)]
+pub struct:Drawn = {
+    DrawnKind:kind; int64:node;
+    BoxQ6:box; uint32:color; uint32:line; int64:radius;
+    int64:text; int64:from; int64:to; uint32:mark;          // of `texts`, and the part that is chosen
+    int64:picture; int64:picture_kind;
+};
+#[derive(Copy)]
+pub enum:Side = { Below; Above; Right; Left; Over; Middle; };      // Over: on the place itself; Middle: of the window
+#[derive(Copy)]
+pub struct:UiLayer = {
+    int64:node; int64:key;
+    Side:side; BoxQ6:at; int64:at_node;         // what it stands beside: a place in the window, or a box when that isn't -1
+    bool:modal;
+    int64:gap;
+};
+#[derive(Copy)]
+pub enum:WishKind = { Copy; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; };
+#[derive(Copy)]
+pub struct:UiWish = { WishKind:kind; int64:from; int64:to; int64:n; };       // the bytes are `wish_bytes`
+
+pub struct:Ui = {
+    UiTools:tools;
+    Theme:theme;
+    int64:scale_120; int64:width; int64:height;             // of the window, in 1/64 of a logical pixel
+    int64:now;                                  // in ns
+    // What is shown
+    LayoutTree:tree; List<UiNode>:nodes; List<uint8>:words; List<Drawn>:drawn; List<Content>:contents; List<UiLayer>:layers;
+    List<Opened>:open;
+    int64:given_key;
+    // What is remembered
+    int64:view;                                 // how many times the window was described
+    List<Memo>:memos; HashIndex:memo_index; List<KeptText>:texts; HashIndex:text_index; List<int64>:free_texts;
+    int64:body_style;
+    // What happens
+    UiEvent:event; List<uint8>:event_text;
+    int64:pointer_x; int64:pointer_y; bool:pointer_in;
+    List<int64>:under;                          // keys of what is under the pointer, from the front to the back
+    int64:pressed; int64:press_button; int64:press_x; int64:press_y; int64:press_time; int64:presses; int64:press_mods;
+    int64:went_down; int64:clicked; int64:clicked_button;
+    bool:key_there;                             // a key was pressed, and nobody has taken it yet
+    KeyChord:chord; KeyChord:next_chord; int64:chord_time;  // of two in a row
+    int64:focus; bool:ring; bool:active;        // who types where; whether that came from the keyboard; whether the window has the keyboard
+    int64:drag; int64:drag_kind; List<uint8>:dragged; bool:dropped; bool:drag_outside;          // something on its way from one place to another
+    int64:shut;                                 // the layer that somebody has pressed outside of, or left by Escape: its key
+    int64:bar; bool:bar_across; int64:bar_from;             // a scroll bar that is being moved: of which memo
+    bool:again;                                 // something was used: what was described before that may be different now
+    // What is to come
+    int64:wake_at;                              // when something has to be drawn again although nothing happens; -1 for never
+    int64:caret_since;                          // when a caret began to blink, -1 when there is none
+    Pointer:pointer; List<UiWish>:wishes; List<uint8>:wish_bytes;
+    BoxQ6:caret; bool:typing;                   // where an input method puts its list, and whether there is somewhere to type
+    int64:focus_before;
+    int64:hover_since;                          // when the pointer came to rest
+    int64:steps;                                // boxes that were laid out, for who wants to know
+    int64:menus;                                // a menu is open while it knows this number: one more, and all are shut
+    int64:menu_step;                            // in a bar: to the menu beside this one
+    List<UiNote>:notes;
+    List<int64>:focus_layers;                   // keys of the layers around who has the focus
+    List<EditHistory>:histories; List<uint8>:shown;         // the second: room to work in
+    List<uint8>:preedit; int64:preedit_from; int64:preedit_to;              // what an input method is working on, and the caret in it; -1 for none
+    bool:stripes;                               // text with the stripes of a flat screen
+};
+// Something that is said for a few seconds
+pub struct:UiNote = { List<uint8>:text; int64:until; int64:kind; };
+// What was changed in a text that one edits, so that it can be taken back
+#[derive(Copy)]
+pub struct:EditStep = { int64:at; int64:gone_from; int64:gone_to; int64:come_from; int64:come_to; int64:caret; int64:anchor; int64:time; int64:kind; };        // bytes of `bytes`: what was there, and what came instead
+pub struct:EditHistory = { int64:key; int64:used; List<EditStep>:steps; List<uint8>:bytes; int64:done; };       // the first `done` steps are in the text
+#[derive(Copy)]
+pub struct:Opened = { int64:node; int64:children; int64:key; };
+#[derive(Copy)]
+pub enum:ContentKind = { Text; Fixed; };
+#[derive(Copy)]
+pub struct:Content = { ContentKind:kind; int64:text; int64:width; int64:height; };
+
+// What the windows of a program share: how text is shaped and drawn, and its icons. These are addresses, as numbers: whoever makes a Ui keeps the three where they are as long as it lives. The borrow checker knows nothing of it, for it would let
+// nobody use them in between
+#[derive(Copy)]
+pub struct:UiTools = { int64:engine; int64:session; int64:icons; };
+struct:HeldEngine = { wild TextEngine->:at; };
+struct:HeldSession = { wild ShapeSession->:at; };
+struct:HeldIcons = { wild Icons->:at; };
+pub func:number_of_engine = int64(TextEngine->:e) never fails { HeldEngine:h = HeldEngine{ at: e =>! wild TextEngine-> }; pass <-((@h) =>! wild int64->); };
+pub func:number_of_session = int64(ShapeSession->:s) never fails { HeldSession:h = HeldSession{ at: s =>! wild ShapeSession-> }; pass <-((@h) =>! wild int64->); };
+pub func:number_of_icons = int64(Icons->:k) never fails { HeldIcons:h = HeldIcons{ at: k =>! wild Icons-> }; pass <-((@h) =>! wild int64->); };
+pub func:new_ui = Ui(UiTools:tools, Theme:theme) never fails {
+    pass Ui{ tools: tools, theme: theme, scale_120: 120i64, width: 51200i64, height: 38400i64, now: 0i64,
+        tree: raw layout_tree(), nodes: raw list_init::<UiNode>(64i64), words: raw list_init::<uint8>(256i64), drawn: raw list_init::<Drawn>(16i64), contents: raw list_init::<Content>(32i64), layers: raw list_init::<UiLayer>(4i64),
+        open: raw list_init::<Opened>(16i64), given_key: 0i64, view: 0i64, memos: raw list_init::<Memo>(64i64), memo_index: raw hash_index(), texts: raw list_init::<KeptText>(32i64), text_index: raw hash_index(), free_texts: raw list_init::<int64>(16i64), body_style: 0i64,
+        event: raw ui_event(UiEventKind.None), event_text: raw list_init::<uint8>(16i64), pointer_x: 0i64, pointer_y: 0i64, pointer_in: false, under: raw list_init::<int64>(16i64), pressed: 0i64, press_button: 0i64, press_x: 0i64, press_y: 0i64, press_time: -1000000000000i64,
+        presses: 0i64, press_mods: 0i64, went_down: 0i64, clicked: 0i64, clicked_button: 0i64, key_there: false, chord: KeyChord{ key: 0i64, mods: 0i64 }, next_chord: KeyChord{ key: 0i64, mods: 0i64 }, chord_time: 0i64, focus: 0i64, ring: false, active: true,
+        drag: 0i64, drag_kind: 0i64, dragged: raw list_init::<uint8>(16i64), dropped: false, drag_outside: false, shut: 0i64, bar: -1i64, bar_across: false, bar_from: 0i64, again: false, wake_at: -1i64, caret_since: -1i64, pointer: Pointer.Arrow,
+        wishes: raw list_init::<UiWish>(4i64), wish_bytes: raw list_init::<uint8>(64i64), caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, typing: false, focus_before: 0i64, hover_since: 0i64, steps: 0i64, menus: 1i64, menu_step: 0i64, focus_layers: raw list_init::<int64>(4i64), notes: raw list_init::<UiNote>(2i64), histories: raw list_init::<EditHistory>(4i64), shown: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), preedit_from: -1i64, preedit_to: -1i64, stripes: false };
+};
+pub func:engine_of = TextEngine->(Ui->:ui) never fails { pass ((#wild_ptr<TextEngine>(ui.tools.engine)) =>! TextEngine->); };
+pub func:icons_of = Icons->(Ui->:ui) never fails { pass ((#wild_ptr<Icons>(ui.tools.icons)) =>! Icons->); };
+pub func:session_of = ShapeSession->(Ui->:ui) never fails { pass ((#wild_ptr<ShapeSession>(ui.tools.session)) =>! ShapeSession->); };
+func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
+pub func:common = BoxQ6(BoxQ6:a, BoxQ6:b) pure never fails { pass BoxQ6{ x0: raw higher(a.x0, b.x0), y0: raw higher(a.y0, b.y0), x1: raw lower(a.x1, b.x1), y1: raw lower(a.y1, b.y1) }; };
+pub func:is_in = bool(BoxQ6:b, int64:x, int64:y) pure never fails { pass (x >= b.x0) && (x < b.x1) && (y >= b.y0) && (y < b.y1); };
+pub func:box_of = BoxQ6(UiNode->:n) never fails { pass BoxQ6{ x0: n.x, y0: n.y, x1: n.x + n.width, y1: n.y + n.height }; };
+
+// --- Memory
+pub func:find_memo = int64(Ui->:ui, int64:key) never fails {
+    Found:f = raw find_next(@ui.memo_index, key, -1i64);
+    while (f.value >= 0i64) decreases (ui.memos.count + 4096i64 - f.at) { if (ui.memos[f.value].key == key) { pass f.value; } f = raw find_next(@ui.memo_index, key, f.at); if (f.at < 0i64) { break; } }
+    pass -1i64;
+};
+pub func:memo_of = int64(Ui->:ui, int64:key) never fails {
+    int64:i = raw find_memo(ui, key);
+    if (i < 0i64) {
+        Motion:still = raw at_rest(0i64);
+        i = ui.memos.count;
+        drop list_push(@ui.memos, Memo{ key: key, used: ui.view, x: 0i64, y: 0i64, width: -1i64, height: -1i64, inner_w: 0i64, inner_h: 0i64, room_w: 0i64, room_h: 0i64, scroll_x: still, scroll_y: still, glide_a: still, glide_b: still, glide_c: still,
+                                        n: [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64] });
+        drop remember(@ui.memo_index, key, i);
+    }
+    ui.memos[i].used = ui.view;
+    pass i;
+};
+// What has not been there for a while is forgotten
+func:tidy = NIL(Ui->:ui) never fails {
+    int64:least = ui.view - 600i64;
+    List<Memo>:kept = raw list_init::<Memo>(ui.memos.count / 2i64 + 1i64);
+    int64:i = 0i64;
+    while (i < ui.memos.count) decreases (ui.memos.count - i) { if (ui.memos[i].used >= least) { drop list_push(@kept, ui.memos[i]); } i = i + 1i64; }
+    drop list_clear(@ui.memos);
+    drop forget_all(@ui.memo_index);
+    i = 0i64;
+    while (i < kept.count) decreases (kept.count - i) { drop remember(@ui.memo_index, kept[i].key, i); drop list_push(@ui.memos, kept[i]); i = i + 1i64; }
+    i = ui.histories.count;
+    while (i > 0i64) decreases i { i = i - 1i64; if (ui.histories[i].used < least) { ui.histories[i].key = 0i64; drop list_clear(@ui.histories[i].steps); drop list_clear(@ui.histories[i].bytes); } }
+    drop forget_all(@ui.text_index);
+    drop list_clear(@ui.free_texts);
+    i = 0i64;
+    while (i < ui.texts.count) decreases (ui.texts.count - i) {
+        if (ui.texts[i].used < least) { if (ui.texts[i].there) { ui.texts[i].p = raw new_paragraph(); ui.texts[i].there = false; } drop list_push(@ui.free_texts, i); }
+        else { drop remember(@ui.text_index, ui.texts[i].key, i); }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+// The place for a text of this key
+pub func:text_box_of = int64(Ui->:ui, int64:key) never fails {
+    Found:f = raw find_next(@ui.text_index, key, -1i64);
+    if (f.value >= 0i64) { ui.texts[f.value].used = ui.view; pass f.value; }
+    int64:i = ui.texts.count;
+    if (ui.free_texts.count > 0i64) { i = ui.free_texts[ui.free_texts.count - 1i64]; drop list_truncate(@ui.free_texts, ui.free_texts.count - 1i64); ui.texts[i].key = key; ui.texts[i].hash = 0i64; ui.texts[i].used = ui.view; ui.texts[i].there = true; }
+    else { drop list_push(@ui.texts, KeptText{ p: raw new_paragraph(), key: key, hash: 0i64, used: ui.view, there: true, least: -1i64, most: -1i64 }); }
+    drop remember(@ui.text_index, key, i);
+    pass i;
+};
+// A widget's own numbers, ten of them
+pub func:kept = int64(Ui->:ui, int64:key, int64:i) never fails { int64:m = raw memo_of(ui, key); pass ui.memos[m].n[i]; };
+pub func:keep = NIL(Ui->:ui, int64:key, int64:i, int64:v) never fails { int64:m = raw memo_of(ui, key); ui.memos[m].n[i] = v; pass NIL; };
+// Where a thing was when the window was laid out last. Its width is -1 when it wasn't there
+#[derive(Copy)]
+pub struct:Placed = { int64:x; int64:y; int64:width; int64:height; int64:scroll_x; int64:scroll_y; int64:inner_w; int64:inner_h; int64:room_w; int64:room_h; };
+pub func:place_of = Placed(Ui->:ui, int64:key) never fails {
+    int64:i = raw find_memo(ui, key);
+    if (i < 0i64) { pass Placed{ x: 0i64, y: 0i64, width: -1i64, height: -1i64, scroll_x: 0i64, scroll_y: 0i64, inner_w: 0i64, inner_h: 0i64, room_w: 0i64, room_h: 0i64 }; }
+    Memo:m = ui.memos[i];
+    MotionNow:x = raw motion_at(@m.scroll_x, ui.now);
+    MotionNow:y = raw motion_at(@m.scroll_y, ui.now);
+    pass Placed{ x: m.x, y: m.y, width: m.width, height: m.height, scroll_x: x.value, scroll_y: y.value, inner_w: m.inner_w, inner_h: m.inner_h, room_w: m.room_w, room_h: m.room_h };
+};
+// Something that goes softly to where it should be: the value now. There are three for each thing
+pub func:glide = int64(Ui->:ui, int64:key, int64:which, int64:to, MotionKind:kind, int64:milliseconds) never fails {
+    int64:i = raw memo_of(ui, key);
+    Motion:m = is (which == 0i64) : ui.memos[i].glide_a : (is (which == 1i64) : ui.memos[i].glide_b : ui.memos[i].glide_c);
+    bool:fresh = false;
+    if ((m.to != to) && (ui.memos[i].width < 0i64)) { m = raw at_rest(to); fresh = true; }      // what is new is there at once
+    if (m.to != to) { m = raw send_to(@m, to, kind, is (ui.theme.still) : 0i64 : milliseconds * 1000000i64, ui.now); fresh = true; }
+    if (fresh) { if (which == 0i64) { ui.memos[i].glide_a = m; } else if (which == 1i64) { ui.memos[i].glide_b = m; } else { ui.memos[i].glide_c = m; } }
+    MotionNow:n = raw motion_at(@m, ui.now);
+    if (!n.done) { ui.wake_at = ui.now; }
+    pass n.value;
+};
+pub func:wake_by = NIL(Ui->:ui, int64:at) never fails { if ((ui.wake_at < 0i64) || (at < ui.wake_at)) { ui.wake_at = at; } pass NIL; };
+
+// --- Describing a window
+// The next thing that is opened has this name among its neighbours. Things in a list should have one, for without it they are known by how many come before them. Who wants to know the key of a field or a list beforehand names it, too
+pub func:named = NIL(Ui->:ui, string:name) never fails { ui.given_key = raw hash_of(string_bytes(name), HASH_START); pass NIL; };
+pub func:numbered = NIL(Ui->:ui, int64:n) never fails { ui.given_key = raw mixed(7919i64, n); pass NIL; };
+// The same for a thing that has a name of its own for a screen reader: another one that is described at the same place, like the list on another page, doesn't get what this one has remembered
+pub func:known_as = NIL(Ui->:ui, string:name) never fails {
+    int64:top = ui.open.count - 1i64;
+    if ((ui.given_key != 0i64) || (top < 0i64)) { pass NIL; }
+    ui.open[top].children = ui.open[top].children + 1i64;
+    ui.given_key = raw mixed(raw hash_of(string_bytes(name), HASH_START), ui.open[top].children);
+    pass NIL;
+};
+func:new_key = int64(Ui->:ui) never fails {
+    int64:top = ui.open.count - 1i64;
+    int64:around = is (top >= 0i64) : ui.open[top].key : HASH_START;
+    int64:own = ui.given_key;
+    ui.given_key = 0i64;
+    if (own == 0i64) { if (top >= 0i64) { ui.open[top].children = ui.open[top].children + 1i64; own = ui.open[top].children; } else { own = 1i64; } }
+    int64:k = raw mixed(around, own);
+    pass (is (k == 0i64) : 1i64 : k);
+};
+// The key that the next thing will have
+pub func:coming_key = int64(Ui->:ui) never fails {
+    int64:given = ui.given_key;
+    int64:k = raw new_key(ui);
+    int64:top = ui.open.count - 1i64;
+    if ((given == 0i64) && (top >= 0i64)) { ui.open[top].children = ui.open[top].children - 1i64; }
+    ui.given_key = given;
+    pass k;
+};
+func:put_node = int64(Ui->:ui, Look:l, int64:content, bool:layer) never fails {
+    // A layer that has a name is known by that alone, wherever it is described
+    int64:given = ui.given_key;
+    int64:key = raw new_key(ui);
+    if (layer && (given != 0i64)) { key = given; }
+    int64:top = ui.open.count - 1i64;
+    int64:parent = is (top >= 0i64) : ui.open[top].node : -1i64;
+    BoxStyle:b = l.box;
+    if ((l.flags & SCROLLS) != 0i64) { if (b.overflow_x == Overflow.Visible) { b.overflow_x = Overflow.Scroll; } if (b.overflow_y == Overflow.Visible) { b.overflow_y = Overflow.Scroll; } }
+    int64:n = raw add_node(@ui.tree, is (layer) : -1i64 : parent, b, content);
+    bool:off = (parent >= 0i64) && !layer && ((raw flags_at(ui, parent)) & OFF) != 0i64;
+    int64:flags = is (off) : l.flags | OFF : l.flags;
+    int64:memo = is ((flags & (CLICKS | FOCUSES | SCROLLS | DRAGS | BLOCKS)) != 0i64) : raw memo_of(ui, key) : raw find_memo(ui, key);
+    if (memo >= 0i64) { ui.memos[memo].used = ui.view; }
+    drop list_push(@ui.nodes, UiNode{ key: key, parent: parent, flags: flags, layer: is (layer) : ui.layers.count : (is (parent >= 0i64) : raw layer_at(ui, parent) : 0i64), back: l.back, line: l.line, color: 0u32, radius: l.radius, raise: l.raise, pointer: l.pointer,
+        role: l.role, state: l.state, level: 0i64, name_from: 0i64, name_to: 0i64, value_from: 0i64, value_to: 0i64, number: 0i64, least: 0i64, most: 0i64, place_in: 0i64, of_all: 0i64, text: -1i64, picture: -1i64, picture_kind: 0i64, memo: memo,
+        x: 0i64, y: 0i64, width: 0i64, height: 0i64, seen: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, first_op: 0i64, ops: 0i64 });
+    pass n;
+};
+func:flags_at = int64(Ui->:ui, int64:n) never fails { pass ui.nodes[n].flags; };
+func:layer_at = int64(Ui->:ui, int64:n) never fails { pass ui.nodes[n].layer; };
+// Opens a box: all that comes until close_box is in it. Says its key
+pub func:open_box = int64(Ui->:ui, Look:l) never fails {
+    int64:n = raw put_node(ui, l, -1i64, false);
+    int64:key = ui.nodes[n].key;
+    drop list_push(@ui.open, Opened{ node: n, children: 0i64, key: key });
+    pass key;
+};
+pub func:close_box = NIL(Ui->:ui) never fails { if (ui.open.count > 1i64) { drop list_truncate(@ui.open, ui.open.count - 1i64); } pass NIL; };
+// A box without anything in it
+pub func:put_box = int64(Ui->:ui, Look:l) never fails { int64:n = raw put_node(ui, l, -1i64, false); pass ui.nodes[n].key; };
+// A box of a size that what is in it doesn't change
+pub func:put_fixed = int64(Ui->:ui, Look:l, int64:width, int64:height) never fails {
+    int64:c = ui.contents.count;
+    drop list_push(@ui.contents, Content{ kind: ContentKind.Fixed, text: -1i64, width: width, height: height });
+    pass (raw put_node(ui, l, c, false));
+};
+// The number of the box that was put last, and of the one that is open
+pub func:last_node = int64(Ui->:ui) never fails { pass ui.nodes.count - 1i64; };
+pub func:open_node = int64(Ui->:ui) never fails { pass ui.open[ui.open.count - 1i64].node; };
+// What a screen reader says for a box
+pub func:name_node = NIL(Ui->:ui, int64:n, fixed uint8[]:name) never fails { ui.nodes[n].name_from = ui.words.count; drop add_all(@ui.words, name); ui.nodes[n].name_to = ui.words.count; pass NIL; };
+pub func:value_node = NIL(Ui->:ui, int64:n, fixed uint8[]:value) never fails { ui.nodes[n].value_from = ui.words.count; drop add_all(@ui.words, value); ui.nodes[n].value_to = ui.words.count; pass NIL; };
+
+#[derive(Copy)]
+pub struct:TextLook = {
+    int64:size; int64:weight; bool:slanted;     // logical pixels; 400 is usual, 600 for what stands out
+    bool:mono;
+    uint32:color;                               // 0 for that of the theme
+    TextAlign:align; TextWrap:wrap; TextOverflow:overflow; int64:most_lines;
+    int64:line_factor;                          // 65536 for as high as the text is large; 0 for what the font says
+    Look:look;
+};
+pub func:text_look = TextLook(Ui->:ui) never fails {
+    pass TextLook{ size: ui.theme.text_size, weight: 400i64, slanted: false, mono: false, color: ui.theme.text, align: TextAlign.Start, wrap: TextWrap.Words, overflow: TextOverflow.Shown, most_lines: 0i64, line_factor: 0i64, look: raw look(raw box_style()) };
+};
+pub func:style_of_look = int64(Ui->:ui, TextLook->:l) never fails {
+    TextEngine->:e = raw engine_of(ui);
+    SpanStyle:s = raw plain_style(raw font_families_in(e, is (l.mono) : "monospace" : "system-ui, sans-serif"), l.size << 6i64, 4278190080u32);
+    s.weight = l.weight;
+    if (l.slanted) { s.slope = 100i64; }
+    pass (raw text_style(e, s));
+};
+// A text that several lines may have. Says the number of its box
+pub func:put_text = int64(Ui->:ui, fixed uint8[]:utf8, TextLook:l) never fails {
+    int64:key = raw coming_key(ui);
+    int64:t = raw text_box_of(ui, raw mixed(key, 11i64));
+    int64:style = raw style_of_look(ui, @l);
+    int64:h = raw mixed(raw mixed(raw hash_of(utf8, HASH_START), style), (ui.scale_120 * 64i64) + ((l.align =>! int64) * 16i64) + ((l.wrap =>! int64) * 4i64) + (l.overflow =>! int64));
+    h = raw mixed(h, (l.most_lines << 20i64) + l.line_factor) | 1i64;
+    if (ui.texts[t].hash != h) {
+        ParagraphStyle:ps = raw paragraph_style();
+        ps.align = l.align;
+        ps.wrap = l.wrap;
+        ps.overflow = l.overflow;
+        ps.most_lines = l.most_lines;
+        ps.line_factor = l.line_factor;
+        ps.scale_120 = ui.scale_120;
+        StyleSpan[1]:spans = [StyleSpan{ from: 0i64, style: style }];
+        drop set_text(@ui.texts[t].p, utf8, spans[0i64...1i64], ps);
+        ui.texts[t].hash = h;
+        ui.texts[t].least = -1i64;
+        ui.texts[t].most = -1i64;
+    }
+    int64:c = ui.contents.count;
+    drop list_push(@ui.contents, Content{ kind: ContentKind.Text, text: t, width: 0i64, height: 0i64 });
+    int64:n = raw put_node(ui, l.look, c, false);
+    ui.nodes[n].text = t;
+    ui.nodes[n].color = is (l.color == 0u32) : ui.theme.text : l.color;
+    if (l.look.role == Role.None) { ui.nodes[n].role = Role.Label; }
+    drop name_node(ui, n, utf8);
+    pass n;
+};
+
+// --- Layers: what lies above the window and isn't held by its boxes. Menus, dialogs, hints
+pub func:open_layer = int64(Ui->:ui, Look:l, UiLayer:place) never fails {
+    int64:n = raw put_node(ui, l, -1i64, true);
+    UiLayer:own = place;
+    own.node = n;
+    own.key = ui.nodes[n].key;
+    drop list_push(@ui.layers, own);
+    ui.nodes[n].layer = ui.layers.count - 1i64;
+    drop list_push(@ui.open, Opened{ node: n, children: 0i64, key: own.key });
+    pass own.key;
+};
+pub func:beside = UiLayer(int64:node, Side:side) pure never fails { pass UiLayer{ node: 0i64, key: 0i64, side: side, at: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, at_node: node, modal: false, gap: 256i64 }; };
+pub func:at_place = UiLayer(BoxQ6:at, Side:side) pure never fails { pass UiLayer{ node: 0i64, key: 0i64, side: side, at: at, at_node: -1i64, modal: false, gap: 0i64 }; };
+
+// --- What has happened
+pub func:is_under = bool(Ui->:ui, int64:key) never fails {
+    int64:i = 0i64;
+    while (i < ui.under.count) decreases (ui.under.count - i) { if (ui.under[i] == key) { pass true; } i = i + 1i64; }
+    pass false;
+};
+// Under the pointer, and nothing else is being pressed
+pub func:is_hovered = bool(Ui->:ui, int64:key) never fails { pass ((ui.pressed == 0i64) || (ui.pressed == key)) && (ui.bar < 0i64) && (ui.drag == 0i64) && (raw is_under(ui, key)); };
+pub func:is_pressed = bool(Ui->:ui, int64:key) never fails { pass (ui.pressed == key) && (ui.press_button == BUTTON_LEFT) && (raw is_under(ui, key)); };
+pub func:is_held = bool(Ui->:ui, int64:key) never fails { pass ui.pressed == key; };
+pub func:was_clicked = bool(Ui->:ui, int64:key) never fails { if ((ui.clicked == key) && (ui.clicked_button == BUTTON_LEFT)) { ui.again = true; pass true; } pass false; };
+// The moment that a button goes down on it
+pub func:went_down_on = bool(Ui->:ui, int64:key) never fails { if (ui.went_down == key) { ui.again = true; pass true; } pass false; };
+pub func:has_focus = bool(Ui->:ui, int64:key) never fails { pass ui.focus == key; };
+pub func:give_focus = NIL(Ui->:ui, int64:key) never fails { if (ui.focus != key) { ui.focus = key; ui.again = true; } pass NIL; };
+// The right button on it or on something in it, or the menu key while it has the focus
+pub func:menu_asked = bool(Ui->:ui, int64:key) never fails {
+    bool:key_asks = ui.key_there && (ui.focus == key) && (((raw plain_key(ui.event.key)) == KEY_MENU) || ((ui.event.key == KEY_F1 + 9i64) && ((ui.event.mods & MOD_ALL) == MOD_SHIFT)));
+    if (key_asks) { ui.key_there = false; }
+    if (key_asks || ((ui.event.kind == UiEventKind.ButtonDown) && (ui.event.button == BUTTON_RIGHT) && (raw is_under(ui, key)))) { ui.again = true; pass true; }
+    pass false;
+};
+// A key for who has the focus
+pub func:key_pressed = bool(Ui->:ui, int64:key, int64:which, int64:mods) never fails {
+    if (!ui.key_there || (ui.focus != key)) { pass false; }
+    if (((raw plain_key(ui.event.key)) != which) || ((ui.event.mods & MOD_ALL) != mods)) { pass false; }
+    ui.key_there = false;
+    ui.again = true;
+    pass true;
+};
+func:letter_of = int64(int64:k) pure never fails { pass (is ((k >= 65i64) && (k <= 90i64)) : k + 32i64 : k); };
+// What belongs to somebody who types, before any shortcut of the program
+func:is_for_text = bool(Ui->:ui, UiEvent->:e) never fails {
+    int64:f = raw node_of_key(ui, ui.focus);
+    if (f < 0i64) { pass false; }
+    if ((ui.nodes[f].flags & TAKES_TEXT) == 0i64) { pass false; }
+    int64:mods = e.mods & MOD_ALL;
+    int64:k = raw plain_key(e.key);
+    if ((mods & ~MOD_SHIFT) == 0i64) { pass !((k >= KEY_F1) && (k <= KEY_F1 + 23i64)) && (k != KEY_ESCAPE); }
+    int64:b = raw letter_of(raw plain_key(e.base_key));
+    if (mods == MOD_CTRL) { pass (b == 97i64) || (b == 99i64) || (b == 118i64) || (b == 120i64) || (b == 122i64) || (b == 121i64) || ((k >= KEY_HOME) && (k <= KEY_END)) || (k == KEY_BACKSPACE) || (k == KEY_DELETE); }
+    pass (mods == (MOD_CTRL | MOD_SHIFT)) && (((k >= KEY_HOME) && (k <= KEY_END)) || (b == 122i64));
+};
+// "Ctrl+S", or "Ctrl+K Ctrl+S": wherever the focus is, unless somebody types there and the keys are for that
+pub func:shortcut = bool(Ui->:ui, string:keys) never fails {
+    if (!ui.key_there) { pass false; }
+    KeyChords:c = raw key_chords(string_bytes(keys));
+    UiEvent:e = ui.event;
+    if (!c.ok) { pass false; }
+    if (ui.chord.key == 0i64) {
+        if (!(raw is_chord(@e, c.first)) || (raw is_for_text(ui, @e))) { pass false; }
+        ui.again = true;
+        if (c.second.key != 0i64) { ui.next_chord = c.first; pass false; }
+        ui.key_there = false;
+        pass true;
+    }
+    if ((c.second.key == 0i64) || (ui.chord.key != c.first.key) || (ui.chord.mods != c.first.mods) || !(raw is_chord(@e, c.second))) { pass false; }
+    ui.key_there = false;
+    ui.again = true;
+    pass true;
+};
+pub func:node_of_key = int64(Ui->:ui, int64:key) never fails {
+    if (key == 0i64) { pass -1i64; }
+    int64:i = 0i64;
+    while (i < ui.nodes.count) decreases (ui.nodes.count - i) { if (ui.nodes[i].key == key) { pass i; } i = i + 1i64; }
+    pass -1i64;
+};
+pub func:wish = NIL(Ui->:ui, WishKind:kind, fixed uint8[]:bytes, int64:n) never fails {
+    int64:from = ui.wish_bytes.count;
+    drop add_all(@ui.wish_bytes, bytes);
+    drop list_push(@ui.wishes, UiWish{ kind: kind, from: from, to: ui.wish_bytes.count, n: n });
+    pass NIL;
+};
+
+// --- Scrolling
+fixed int64:BAR_ROOM = 640i64;                  // ten pixels at the edge belong to the bar
+fixed int64:WHEEL_TIME = 130000000i64;
+#[derive(Copy)]
+pub struct:BarPlace = { bool:there; BoxQ6:groove; BoxQ6:thumb; };
+// Where the bar of a box is, from what was laid out last
+pub func:bar_of = BarPlace(Ui->:ui, int64:n, bool:across) never fails {
+    BoxQ6:none = BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 };
+    UiNode:q = ui.nodes[n];
+    if (((q.flags & SCROLLS) == 0i64) || (q.memo < 0i64)) { pass BarPlace{ there: false, groove: none, thumb: none }; }
+    Memo:m = ui.memos[q.memo];
+    int64:inner = is (across) : m.inner_w : m.inner_h;
+    int64:room = is (across) : m.room_w : m.room_h;
+    if ((inner <= room + 32i64) || (room < 1280i64)) { pass BarPlace{ there: false, groove: none, thumb: none }; }
+    Sides:b = ui.tree.nodes[n].style.border;
+    BoxQ6:g = is (across) : BoxQ6{ x0: q.x + b.left, y0: q.y + q.height - b.bottom - BAR_ROOM, x1: q.x + q.width - b.right, y1: q.y + q.height - b.bottom } : BoxQ6{ x0: q.x + q.width - b.right - BAR_ROOM, y0: q.y + b.top, x1: q.x + q.width - b.right, y1: q.y + q.height - b.bottom };
+    int64:long = is (across) : g.x1 - g.x0 : g.y1 - g.y0;
+    int64:size = raw higher((long * room) / inner, raw lower(1792i64, long));
+    MotionNow:at = raw motion_at(is (across) : @m.scroll_x : @m.scroll_y, ui.now);
+    int64:offset = ((long - size) * (raw lower(raw higher(at.value, 0i64), inner - room))) / (raw higher(inner - room, 1i64));
+    BoxQ6:t = is (across) : BoxQ6{ x0: g.x0 + offset, y0: g.y0, x1: g.x0 + offset + size, y1: g.y1 } : BoxQ6{ x0: g.x0, y0: g.y0 + offset, x1: g.x1, y1: g.y0 + offset + size };
+    pass BarPlace{ there: true, groove: g, thumb: t };
+};
+func:scroll_range = int64(Memo->:m, bool:across) never fails { pass (is (across) : raw higher(m.inner_w - m.room_w, 0i64) : raw higher(m.inner_h - m.room_h, 0i64)); };
+// Moves what is in a box to a place. Softly, when there is time for it
+pub func:scroll_to = NIL(Ui->:ui, int64:key, bool:across, int64:to, int64:time_ns) never fails {
+    int64:i = raw memo_of(ui, key);
+    int64:most = raw scroll_range(@ui.memos[i], across);
+    int64:goal = raw higher(raw lower(to, most), 0i64);
+    Motion:m = is (across) : ui.memos[i].scroll_x : ui.memos[i].scroll_y;
+    Motion:next = is ((time_ns > 0i64) && !ui.theme.still) : raw send_to(@m, goal, MotionKind.Ease, time_ns, ui.now) : raw at_rest(goal);
+    if (across) { ui.memos[i].scroll_x = next; } else { ui.memos[i].scroll_y = next; }
+    pass NIL;
+};
+// So that a part of what is in it can be seen: from `from` to `to`, measured from its beginning
+pub func:scroll_into_view = NIL(Ui->:ui, int64:key, bool:across, int64:from, int64:to, int64:margin) never fails {
+    Placed:p = raw place_of(ui, key);
+    int64:room = is (across) : p.room_w : p.room_h;
+    int64:i = raw memo_of(ui, key);
+    int64:at = is (across) : ui.memos[i].scroll_x.to : ui.memos[i].scroll_y.to;
+    if (room <= 0i64) { pass NIL; }
+    if (from - margin < at) { drop scroll_to(ui, key, across, from - margin, 0i64); }
+    else if (to + margin > at + room) { drop scroll_to(ui, key, across, raw lower(to + margin - room, from), 0i64); }
+    pass NIL;
+};
+func:wheel_moves = bool(Ui->:ui, int64:n, bool:across, int64:by, bool:fine) never fails {
+    if (by == 0i64) { pass false; }
+    UiNode:q = ui.nodes[n];
+    if (q.memo < 0i64) { pass false; }
+    Memo:m = ui.memos[q.memo];
+    int64:most = raw scroll_range(@m, across);
+    Motion:s = is (across) : m.scroll_x : m.scroll_y;
+    if ((most == 0i64) || ((by > 0i64) && (s.to <= 0i64)) || ((by < 0i64) && (s.to >= most))) { pass false; }
+    drop scroll_to(ui, q.key, across, s.to - by, is (fine) : 0i64 : WHEEL_TIME);
+    pass true;
+};
+
+// --- Taking an event: what it means is found with what the window looks like just now
+func:find_under = NIL(Ui->:ui, int64:x, int64:y) never fails {
+    drop list_clear(@ui.under);
+    if (!ui.pointer_in) { pass NIL; }
+    // Layers are above each other in the order in which they were opened, and in each of them later things above earlier ones
+    int64:l = ui.layers.count - 1i64;
+    while (l >= 0i64) decreases (l + 1i64) {
+        int64:i = ui.nodes.count - 1i64;
+        while (i >= 0i64) decreases (i + 1i64) {
+            UiNode:n = ui.nodes[i];
+            if ((n.layer == l) && ((n.flags & (NO_HITS | HIDES)) == 0i64) && (raw is_in(raw box_of(@n), x, y)) && (raw is_in(n.seen, x, y))) {
+                int64:k = i;
+                while (k >= 0i64) decreases (k + 1i64) { drop list_push(@ui.under, ui.nodes[k].key); k = ui.nodes[k].parent; }
+                pass NIL;
+            }
+            i = i - 1i64;
+        }
+        if (ui.layers[l].modal) { pass NIL; }
+        l = l - 1i64;
+    }
+    pass NIL;
+};
+// The first from the front that has one of these properties
+func:first_under = int64(Ui->:ui, int64:flags) never fails {
+    int64:i = 0i64;
+    while (i < ui.under.count) decreases (ui.under.count - i) {
+        int64:n = raw node_of_key(ui, ui.under[i]);
+        if (n >= 0i64) { if (((ui.nodes[n].flags & flags) != 0i64) && ((ui.nodes[n].flags & OFF) == 0i64)) { pass n; } }
+        i = i + 1i64;
+    }
+    pass -1i64;
+};
+func:is_inside_layer = bool(Ui->:ui, int64:n, int64:l) never fails {
+    int64:k = n;
+    while (k >= 0i64) decreases (k + 1i64) { if (ui.nodes[k].layer == l) { pass true; } k = ui.nodes[k].parent; }
+    pass false;
+};
+func:top_layer = int64(Ui->:ui) never fails {
+    int64:l = ui.layers.count - 1i64;
+    while (l > 0i64) decreases l { if (((raw flags_at(ui, ui.layers[l].node)) & NO_HITS) == 0i64) { pass l; } l = l - 1i64; }
+    pass 0i64;
+};
+func:take_press = NIL(Ui->:ui, UiEvent->:e) never fails {
+    bool:near = (raw near_to(e.x, ui.press_x)) && (raw near_to(e.y, ui.press_y));
+    ui.presses = is (near && (e.time_ns - ui.press_time < 450000000i64) && (ui.press_button == e.button)) : ui.presses + 1i64 : 1i64;
+    ui.press_time = e.time_ns;
+    ui.press_x = e.x;
+    ui.press_y = e.y;
+    ui.press_button = e.button;
+    ui.press_mods = e.mods;
+    // Outside of a menu: it is shut, and nothing else happens
+    int64:l = raw top_layer(ui);
+    int64:front = is (ui.under.count > 0i64) : raw node_of_key(ui, ui.under[0i64]) : -1i64;
+    if ((l > 0i64) && !ui.layers[l].modal && !(raw is_inside_layer(ui, front, l))) {
+        // The outermost that isn't around what was pressed
+        int64:o = l;
+        while (o > 1i64) decreases o { if (ui.layers[o - 1i64].modal || (raw is_inside_layer(ui, front, o - 1i64))) { break; } o = o - 1i64; }
+        ui.shut = ui.layers[o].key;
+        ui.pressed = 0i64;
+        pass NIL;
+    }
+    // A scroll bar
+    if (e.button == BUTTON_LEFT) {
+        int64:i = 0i64;
+        while (i < ui.under.count) decreases (ui.under.count - i) {
+            int64:n = raw node_of_key(ui, ui.under[i]);
+            if (n >= 0i64) {
+                BarPlace:down = raw bar_of(ui, n, false);
+                BarPlace:across = raw bar_of(ui, n, true);
+                bool:on_down = down.there && (raw is_in(down.groove, e.x, e.y));
+                bool:on_across = across.there && !on_down && (raw is_in(across.groove, e.x, e.y));
+                if (on_down || on_across) {
+                    BarPlace:b = is (on_down) : down : across;
+                    Memo:m = ui.memos[ui.nodes[n].memo];
+                    if (!(raw is_in(b.thumb, e.x, e.y))) {
+                        // Beside it: it comes here
+                        int64:long = is (on_across) : (b.groove.x1 - b.groove.x0) - (b.thumb.x1 - b.thumb.x0) : (b.groove.y1 - b.groove.y0) - (b.thumb.y1 - b.thumb.y0);
+                        int64:at = is (on_across) : e.x - b.groove.x0 - ((b.thumb.x1 - b.thumb.x0) / 2i64) : e.y - b.groove.y0 - ((b.thumb.y1 - b.thumb.y0) / 2i64);
+                        drop scroll_to(ui, ui.nodes[n].key, on_across, (at * (raw scroll_range(@m, on_across))) / (raw higher(long, 1i64)), 0i64);
+                        m = ui.memos[ui.nodes[n].memo];
+                    }
+                    ui.bar = ui.nodes[n].memo;
+                    ui.bar_across = on_across;
+                    ui.bar_from = is (on_across) : m.scroll_x.to : m.scroll_y.to;
+                    pass NIL;
+                }
+            }
+            i = i + 1i64;
+        }
+    }
+    int64:n = raw first_under(ui, CLICKS | DRAGS);
+    ui.pressed = is (n >= 0i64) : ui.nodes[n].key : 0i64;
+    ui.went_down = ui.pressed;
+    int64:f = raw first_under(ui, FOCUSES | KEEPS_FOCUS);
+    if (f < 0i64) { if (l == 0i64) { ui.focus = 0i64; } }
+    else if ((ui.nodes[f].flags & KEEPS_FOCUS) == 0i64) { ui.focus = ui.nodes[f].key; }
+    ui.ring = false;
+    if ((n < 0i64) && (e.button == BUTTON_LEFT)) {
+        int64:t = raw first_under(ui, TITLE_BAR);
+        if (t >= 0i64) { drop wish(ui, is (ui.presses == 2i64) : WishKind.Maximize : WishKind.Move, ui.words[0i64...0i64], 0i64); }
+    }
+    pass NIL;
+};
+func:near_to = bool(int64:a, int64:b) pure never fails { pass (a - b < 320i64) && (b - a < 320i64); };
+// The next or the one before in the order in which one reads, round and round, in the layer in front
+pub func:move_focus = NIL(Ui->:ui, bool:back) never fails {
+    int64:l = raw top_layer(ui);
+    int64:here = raw node_of_key(ui, ui.focus);
+    int64:count = ui.nodes.count;
+    int64:i = is (here >= 0i64) : here : (is (back) : count : -1i64);
+    int64:left = count;
+    while (left > 0i64) decreases left {
+        i = is (back) : i - 1i64 : i + 1i64;
+        if (i >= count) { i = 0i64; }
+        if (i < 0i64) { i = count - 1i64; }
+        UiNode:n = ui.nodes[i];
+        if (((n.flags & FOCUSES) != 0i64) && ((n.flags & (OFF | HIDES | NO_STOP)) == 0i64) && (n.width > 0i64) && (raw is_inside_layer(ui, i, l))) {
+            ui.focus = n.key;
+            ui.ring = true;
+            drop show_node(ui, i);
+            pass NIL;
+        }
+        left = left - 1i64;
+    }
+    pass NIL;
+};
+// Scrolls everything around a box so that it can be seen
+pub func:show_node = NIL(Ui->:ui, int64:n) never fails {
+    UiNode:q = ui.nodes[n];
+    int64:k = q.parent;
+    while (k >= 0i64) decreases (k + 1i64) {
+        UiNode:a = ui.nodes[k];
+        if ((a.flags & SCROLLS) != 0i64) {
+            Placed:p = raw place_of(ui, a.key);
+            Sides:b = ui.tree.nodes[k].style.border;
+            drop scroll_into_view(ui, a.key, false, q.y - a.y - b.top + p.scroll_y, q.y - a.y - b.top + p.scroll_y + q.height, 256i64);
+            drop scroll_into_view(ui, a.key, true, q.x - a.x - b.left + p.scroll_x, q.x - a.x - b.left + p.scroll_x + q.width, 256i64);
+        }
+        k = a.parent;
+    }
+    pass NIL;
+};
+func:take_key = NIL(Ui->:ui, UiEvent->:e) never fails {
+    int64:k = raw plain_key(e.key);
+    int64:mods = e.mods & MOD_ALL;
+    // Keys that only change what others mean
+    if (((e.key >= 65505i64) && (e.key <= 65518i64)) || (e.key == 65027i64) || (e.key == 65407i64)) { pass NIL; }
+    ui.key_there = true;
+    int64:f = raw node_of_key(ui, ui.focus);
+    int64:flags = is (f >= 0i64) : raw flags_at(ui, f) : 0i64;
+    if ((k == KEY_TAB) && ((mods & ~MOD_SHIFT) == 0i64) && ((flags & TAKES_TAB) == 0i64)) { ui.key_there = false; drop move_focus(ui, (mods == MOD_SHIFT) || (e.key == 65056i64)); pass NIL; }
+    int64:l = raw top_layer(ui);
+    if ((k == KEY_ESCAPE) && (mods == 0i64) && (ui.drag != 0i64)) { ui.drag = 0i64; ui.pressed = 0i64; ui.key_there = false; pass NIL; }
+    if ((k == KEY_ESCAPE) && (mods == 0i64) && (l > 0i64)) { ui.shut = ui.layers[l].key; ui.key_there = false; pass NIL; }
+    if (((k == KEY_ENTER) || (k == KEY_SPACE)) && (mods == 0i64) && ((flags & CLICKS) != 0i64) && ((flags & (TAKES_TEXT | TAKES_ENTER | OFF)) == 0i64) && !e.repeat) { ui.clicked = ui.focus; ui.clicked_button = BUTTON_LEFT; ui.key_there = false; ui.ring = true; }
+    pass NIL;
+};
+// An event is noted, and the next view sees what it has done. Says whether anything can be different after it
+pub func:feed = bool(Ui->:ui, UiEvents->:q, UiEvent:e) never fails {
+    ui.event = e;
+    drop list_clear(@ui.event_text);
+    drop add_all(@ui.event_text, q.bytes[e.text_from...e.text_to]);
+    bool:was_in = ui.pointer_in;
+    bool:moves = false;
+    pick (e.kind) {
+        (UiEventKind.PointerMove) { moves = true; },
+        (UiEventKind.ButtonDown) { moves = true; },
+        (UiEventKind.ButtonUp) { moves = true; },
+        (UiEventKind.Wheel) { moves = true; },
+        (UiEventKind.DragOver) { moves = true; },
+        (UiEventKind.Dropped) { moves = true; },
+        (*) { }
+    }
+    if (moves) {
+        if (!(raw near_to(e.x, ui.pointer_x)) || !(raw near_to(e.y, ui.pointer_y)) || !was_in) { ui.hover_since = e.time_ns; }
+        ui.pointer_x = e.x;
+        ui.pointer_y = e.y;
+        ui.pointer_in = true;
+        drop find_under(ui, e.x, e.y);
+    }
+    pick (e.kind) {
+        (UiEventKind.PointerLeave) { ui.pointer_in = false; drop list_clear(@ui.under); },
+        (UiEventKind.ButtonDown) { ui.hover_since = e.time_ns + 86400000000000i64; drop take_press(ui, @e); },
+        (UiEventKind.ButtonUp) {
+            if (ui.bar >= 0i64) { ui.bar = -1i64; }
+            else if (ui.press_button == e.button) {
+                if (ui.drag != 0i64) { ui.dropped = true; }
+                else if ((ui.pressed != 0i64) && (raw is_under(ui, ui.pressed))) { ui.clicked = ui.pressed; ui.clicked_button = e.button; }
+                ui.pressed = 0i64;
+            }
+        },
+        (UiEventKind.Wheel) {
+            bool:down_done = false;
+            bool:across_done = false;
+            int64:i = 0i64;
+            bool:shifted = (e.mods & MOD_SHIFT) != 0i64;
+            int64:dx = is (shifted && (e.dx == 0i64)) : e.dy : e.dx;
+            int64:dy = is (shifted) : 0i64 : e.dy;
+            while ((i < ui.under.count) && ((e.mods & MOD_CTRL) == 0i64)) decreases (ui.under.count - i) {
+                int64:n = raw node_of_key(ui, ui.under[i]);
+                if (n >= 0i64) {
+                    if ((ui.nodes[n].flags & SCROLLS) != 0i64) {
+                        if (!down_done) { down_done = raw wheel_moves(ui, n, false, dy, e.fine); }
+                        if (!across_done) { across_done = raw wheel_moves(ui, n, true, dx, e.fine); }
+                    }
+                }
+                i = i + 1i64;
+            }
+        },
+        (UiEventKind.PointerMove) {
+            if (ui.bar >= 0i64) {
+                int64:n = raw node_of_key(ui, ui.memos[ui.bar].key);
+                if (n >= 0i64) {
+                    BarPlace:b = raw bar_of(ui, n, ui.bar_across);
+                    int64:long = is (ui.bar_across) : (b.groove.x1 - b.groove.x0) - (b.thumb.x1 - b.thumb.x0) : (b.groove.y1 - b.groove.y0) - (b.thumb.y1 - b.thumb.y0);
+                    int64:by = is (ui.bar_across) : e.x - ui.press_x : e.y - ui.press_y;
+                    if (b.there) { drop scroll_to(ui, ui.nodes[n].key, ui.bar_across, ui.bar_from + ((by * (raw scroll_range(@ui.memos[ui.bar], ui.bar_across))) / (raw higher(long, 1i64))), 0i64); }
+                }
+            }
+        },
+        (UiEventKind.KeyDown) { drop take_key(ui, @e); },
+        (UiEventKind.Preedit) { drop list_clear(@ui.preedit); drop add_all(@ui.preedit, ui.event_text[0i64...ui.event_text.count]); ui.preedit_from = e.from; ui.preedit_to = e.to; },
+        (UiEventKind.Text) { drop list_clear(@ui.preedit); },
+        (UiEventKind.FocusIn) { ui.active = true; },
+        (UiEventKind.FocusOut) { ui.active = false; drop list_clear(@ui.preedit); ui.pressed = 0i64; ui.bar = -1i64; ui.drag = 0i64; },
+        (*) { }
+    }
+    pass true;
+};
+
+// --- One view
+pub func:begin_view = NIL(Ui->:ui) never fails {
+    ui.view = ui.view + 1i64;
+    drop clear_tree(@ui.tree);
+    drop list_clear(@ui.nodes);
+    drop list_clear(@ui.words);
+    drop list_clear(@ui.drawn);
+    drop list_clear(@ui.contents);
+    drop list_clear(@ui.layers);
+    drop list_clear(@ui.open);
+    ui.again = false;
+    ui.wake_at = -1i64;
+    ui.caret_since = -1i64;
+    ui.typing = false;
+    ui.pointer = Pointer.Arrow;
+    Look:l = raw look(raw column_style(0i64));
+    l.back = ui.theme.page;
+    l.role = Role.Window;
+    int64:n = raw put_node(ui, l, -1i64, true);
+    UiLayer:window = raw at_place(BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, Side.Over);
+    window.node = n;
+    window.key = ui.nodes[n].key;
+    drop list_push(@ui.layers, window);
+    ui.nodes[n].layer = 0i64;
+    drop list_push(@ui.open, Opened{ node: n, children: 0i64, key: window.key });
+    pass NIL;
+};
+// A paragraph of the list, and the lists themselves: nothing is added to them while somebody works with one, and the borrow checker would let an address of theirs into no call that writes
+pub func:paragraph_at = wild Paragraph->(List<KeptText>->:l, int64:i) never fails { pass ((@(<-l)[i].p) =>! wild Paragraph->); };
+func:texts_of = wild List<KeptText>->(Ui->:ui) never fails { pass ((@ui.texts) =>! wild List<KeptText>->); };
+func:contents_of = wild List<Content>->(Ui->:ui) never fails { pass ((@ui.contents) =>! wild List<Content>->); };
+// What the layout asks of texts
+struct:Measured = { UiTools:tools; wild List<KeptText>->:texts; wild List<Content>->:contents; };
+func:content_at = Content(Measured->:m, int64:c) never fails { List<Content>->:l = m.contents =>! List<Content>->; pass (<-l)[c]; };
+func:find_widths = NIL(TextEngine->:e, ShapeSession->:s, List<KeptText>->:l, int64:i) never fails {
+    if ((<-l)[i].most < 0i64) { NaturalWidths:w = raw natural_widths(e, s, (raw paragraph_at(l, i)) =>! Paragraph->); (<-l)[i].least = w.least; (<-l)[i].most = w.most; }
+    pass NIL;
+};
+func:width_of_text = int64(Measured->:m, int64:i, bool:least) never fails {
+    List<KeptText>->:l = m.texts =>! List<KeptText>->;
+    drop find_widths((#wild_ptr<TextEngine>(m.tools.engine)) =>! TextEngine->, (#wild_ptr<ShapeSession>(m.tools.session)) =>! ShapeSession->, l, i);
+    if (!least) { pass (<-l)[i].most; }
+    // A text that is cut off can be as narrow as one likes
+    pass (is ((<-l)[i].p.style.overflow == TextOverflow.Shown) : (<-l)[i].least : 0i64);
+};
+// Its height at a width, or where its first line stands
+func:height_of_text = int64(Measured->:m, int64:i, int64:width, bool:first) never fails {
+    List<KeptText>->:l = m.texts =>! List<KeptText>->;
+    drop lay_out((#wild_ptr<TextEngine>(m.tools.engine)) =>! TextEngine->, (#wild_ptr<ShapeSession>(m.tools.session)) =>! ShapeSession->, (raw paragraph_at(l, i)) =>! Paragraph->, width);
+    if (!first) { pass (<-l)[i].p.height; }
+    pass (is ((<-l)[i].p.lines.count > 0i64) : (<-l)[i].p.lines[0i64].baseline : NO_LENGTH);
+};
+impl:Measured:Measure = {
+    func:least_width = int64(Measured->:self, int64:c) never fails { Content:k = raw content_at(self, c); pass (is (k.kind == ContentKind.Fixed) : k.width : raw width_of_text(self, k.text, true)); };
+    func:most_width = int64(Measured->:self, int64:c) never fails { Content:k = raw content_at(self, c); pass (is (k.kind == ContentKind.Fixed) : k.width : raw width_of_text(self, k.text, false)); };
+    func:height_at = int64(Measured->:self, int64:c, int64:width) never fails { Content:k = raw content_at(self, c); pass (is (k.kind == ContentKind.Fixed) : k.height : raw height_of_text(self, k.text, width, false)); };
+    func:baseline_at = int64(Measured->:self, int64:c, int64:width) never fails { Content:k = raw content_at(self, c); pass (is (k.kind == ContentKind.Fixed) : NO_LENGTH : raw height_of_text(self, k.text, width, true)); };
+};
+func:within = int64(int64:v, int64:low, int64:high) pure never fails { pass (is (v > high) : raw higher(low, high) : raw higher(v, low)); };
+// Where a layer goes: where it should, on the other side when there is no room, and always into the window
+func:place_layer = PointQ6(Ui->:ui, UiLayer->:l, int64:w, int64:h) never fails {
+    BoxQ6:a = l.at;
+    if (l.at_node >= 0i64) { UiNode:n = ui.nodes[l.at_node]; a = raw box_of(@n); }
+    int64:edge = is (l.side == Side.Over) : 0i64 : 256i64;
+    int64:x = a.x0;
+    int64:y = a.y0;
+    pick (l.side) {
+        (Side.Below) { y = a.y1 + l.gap; if ((y + h > ui.height - edge) && (a.y0 - l.gap - h >= edge)) { y = a.y0 - l.gap - h; } },
+        (Side.Above) { y = a.y0 - l.gap - h; if ((y < edge) && (a.y1 + l.gap + h <= ui.height - edge)) { y = a.y1 + l.gap; } },
+        (Side.Right) { x = a.x1 + l.gap; if ((x + w > ui.width - edge) && (a.x0 - l.gap - w >= edge)) { x = a.x0 - l.gap - w; } },
+        (Side.Left) { x = a.x0 - l.gap - w; if ((x < edge) && (a.x1 + l.gap + w <= ui.width - edge)) { x = a.x1 + l.gap; } },
+        (Side.Middle) { x = (ui.width - w) / 2i64; y = (ui.height - h) / 2i64; },
+        (Side.Over) { }
+    }
+    pass PointQ6{ x: raw within(x, edge, ui.width - w - edge), y: raw within(y, edge, ui.height - h - edge) };
+};
+// Lays everything out, and finds where it is in the window. Says whether the window has to be described once more, because something was used
+pub func:end_view = bool(Ui->:ui) never fails {
+    Measured:m = Measured{ tools: ui.tools, texts: raw texts_of(ui), contents: raw contents_of(ui) };
+    ui.tree.steps = 0i64;
+    int64:l = 0i64;
+    while (l < ui.layers.count) decreases (ui.layers.count - l) {
+        int64:n = ui.layers[l].node;
+        if (l == 0i64) { drop lay_out_tree(@ui.tree, @m, n, ui.width, ui.height); }
+        else {
+            int64:w = raw lower(raw natural_width(@ui.tree, @m, n), ui.width - 512i64);
+            drop lay_out_tree(@ui.tree, @m, n, w, raw lower(raw natural_height(@ui.tree, @m, n, w), ui.height - 512i64));
+        }
+        l = l + 1i64;
+    }
+    ui.steps = ui.tree.steps;
+    BoxQ6:all = BoxQ6{ x0: 0i64, y0: 0i64, x1: ui.width, y1: ui.height };
+    int64:i = 0i64;
+    while (i < ui.nodes.count) decreases (ui.nodes.count - i) {
+        UiNode:n = ui.nodes[i];
+        LayoutNode->:t = @ui.tree.nodes[i];
+        n.width = t.width;
+        n.height = t.height;
+        if (t.parent < 0i64) {
+            UiLayer:y = ui.layers[n.layer];
+            PointQ6:at = raw place_layer(ui, @y, t.width, t.height);
+            n.x = at.x;
+            n.y = at.y;
+            n.seen = all;
+        }
+        else {
+            UiNode:p = ui.nodes[n.parent];
+            n.x = p.x + t.x;
+            n.y = p.y + t.y;
+            n.seen = p.seen;
+            if (((p.flags & SCROLLS) != 0i64) && (p.memo >= 0i64)) {
+                Memo:k = ui.memos[p.memo];
+                MotionNow:sx = raw motion_at(@k.scroll_x, ui.now);
+                MotionNow:sy = raw motion_at(@k.scroll_y, ui.now);
+                n.x = n.x - (sx.value & ~63i64);
+                n.y = n.y - (sy.value & ~63i64);
+            }
+            if ((p.flags & (CUTS | SCROLLS)) != 0i64) {
+                Sides:b = ui.tree.nodes[n.parent].style.border;
+                n.seen = raw common(p.seen, BoxQ6{ x0: p.x + b.left, y0: p.y + b.top, x1: p.x + p.width - b.right, y1: p.y + p.height - b.bottom });
+            }
+        }
+        if (n.memo < 0i64) { n.memo = raw find_memo(ui, n.key); }
+        if (n.memo >= 0i64) {
+            Memo:k = ui.memos[n.memo];
+            bool:sized = (k.width == n.width) && (k.height == n.height);
+            k.x = n.x;
+            k.y = n.y;
+            k.width = n.width;
+            k.height = n.height;
+            k.used = ui.view;
+            if ((n.flags & SCROLLS) != 0i64) {
+                Sides:b = ui.tree.nodes[i].style.border;
+                k.inner_w = t.inner_w;
+                k.inner_h = t.inner_h;
+                k.room_w = n.width - b.left - b.right;
+                k.room_h = n.height - b.top - b.bottom;
+                // It may be shorter than it was
+                int64:most_x = raw scroll_range(@k, true);
+                int64:most_y = raw scroll_range(@k, false);
+                if (k.scroll_x.to > most_x) { k.scroll_x = raw at_rest(most_x); }
+                if (k.scroll_y.to > most_y) { k.scroll_y = raw at_rest(most_y); }
+                MotionNow:sx = raw motion_at(@k.scroll_x, ui.now);
+                MotionNow:sy = raw motion_at(@k.scroll_y, ui.now);
+                if (!sx.done || !sy.done) { ui.wake_at = ui.now; }
+            }
+            if (!sized && ((n.flags & WATCHES_SIZE) != 0i64)) { ui.again = true; }
+            ui.memos[n.memo] = k;
+        }
+        ui.nodes[i] = n;
+        i = i + 1i64;
+    }
+    drop list_clear(@ui.focus_layers);
+    int64:f = raw node_of_key(ui, ui.focus);
+    while (f >= 0i64) decreases (f + 1i64) { if (ui.tree.nodes[f].parent < 0i64) { drop list_push(@ui.focus_layers, ui.nodes[f].key); } f = ui.nodes[f].parent; }
+    if (!ui.again) { ui.menu_step = 0i64; }
+    // What has happened is over
+    bool:more = ui.again;
+    if (ui.event.kind == UiEventKind.KeyDown) {
+        if (ui.next_chord.key != 0i64) { ui.chord = ui.next_chord; }
+        else if (!((ui.event.key >= 65505i64) && (ui.event.key <= 65518i64))) { ui.chord = KeyChord{ key: 0i64, mods: 0i64 }; }
+    }
+    ui.next_chord = KeyChord{ key: 0i64, mods: 0i64 };
+    ui.event = raw ui_event(UiEventKind.None);
+    ui.key_there = false;
+    ui.clicked = 0i64;
+    ui.went_down = 0i64;
+    ui.shut = 0i64;
+    if (ui.dropped) { ui.dropped = false; ui.drag = 0i64; more = true; }
+    if (ui.pointer_in && (ui.bar < 0i64)) { drop find_under(ui, ui.pointer_x, ui.pointer_y); }
+    int64:over = is (ui.pressed != 0i64) : raw node_of_key(ui, ui.pressed) : (is (ui.under.count > 0i64) : raw node_of_key(ui, ui.under[0i64]) : -1i64);
+    while (over >= 0i64) decreases (over + 1i64) { if (ui.nodes[over].pointer != Pointer.Arrow) { ui.pointer = ui.nodes[over].pointer; break; } over = ui.nodes[over].parent; }
+    if (((ui.view % 300i64) == 0i64) && ((ui.memos.count > 256i64) || (ui.texts.count > 256i64))) { drop tidy(ui); }
+    pass more;
+};
+// A widget that draws by itself, and has to know how large it is: when that changes the window is described once more
+pub fixed int64:WATCHES_SIZE = 65536i64;

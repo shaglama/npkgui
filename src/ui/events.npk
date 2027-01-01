@@ -1,0 +1,186 @@
+mod:events;
+
+// What happens to a window, in one form for every kind of host. Places are in logical pixels with 6 fractional bits, from the upper left corner of the window's content.
+#[derive(Copy)]
+pub enum:UiEventKind = {
+    None;
+    PointerMove; PointerLeave;
+    ButtonDown; ButtonUp;                       // `button`: 1 left, 2 middle, 3 right, 8 back, 9 forward
+    Wheel;                                      // `dx`, `dy`: how far what is under the pointer should move, in the same unit; `fine` when it is a touchpad that says so exactly
+    KeyDown; KeyUp;                             // `key` is a keysym of X11, and the text is what it writes
+    Text;                                       // what an input method has made
+    Preedit;                                    // what it is still working on, in the text; `from` and `to` are the caret in it, or both -1
+    DeleteAround;                               // it wants `from` bytes before the caret and `to` bytes behind it gone
+    FocusIn; FocusOut;
+    Paste;                                      // the clipboard, as the text
+    DragOver; DragLeft; Dropped;                // files or text from somewhere else; the last with its text
+    ThemeChanged;
+    Wake;                                       // nothing but time has passed, or something outside is different
+};
+pub fixed int64:MOD_SHIFT = 1i64;
+pub fixed int64:MOD_CTRL = 4i64;
+pub fixed int64:MOD_ALT = 8i64;
+pub fixed int64:MOD_SUPER = 64i64;
+pub fixed int64:MOD_ALL = 77i64;
+
+pub fixed int64:BUTTON_LEFT = 1i64;
+pub fixed int64:BUTTON_MIDDLE = 2i64;
+pub fixed int64:BUTTON_RIGHT = 3i64;
+
+#[derive(Copy)]
+pub struct:UiEvent = {
+    UiEventKind:kind;
+    int64:time_ns;
+    int64:x; int64:y; int64:dx; int64:dy; bool:fine;
+    int64:button; int64:key; int64:mods; bool:repeat;
+    int64:base_key;                             // what the key would be without modifiers and on a Latin layout, for shortcuts: Ctrl+C is also there where C writes с
+    int64:from; int64:to;
+    int64:text_from; int64:text_to;             // of the queue's bytes
+};
+pub func:ui_event = UiEvent(UiEventKind:kind) pure never fails {
+    pass UiEvent{ kind: kind, time_ns: 0i64, x: 0i64, y: 0i64, dx: 0i64, dy: 0i64, fine: false, button: 0i64, key: 0i64, mods: 0i64, repeat: false, base_key: 0i64, from: 0i64, to: 0i64, text_from: 0i64, text_to: 0i64 };
+};
+pub struct:UiEvents = { List<UiEvent>:list; List<uint8>:bytes; int64:next; };
+pub func:ui_events = UiEvents() never fails { pass UiEvents{ list: raw list_init::<UiEvent>(16i64), bytes: raw list_init::<uint8>(64i64), next: 0i64 }; };
+pub func:put_event = NIL(UiEvents->:q, UiEvent:e, fixed uint8[]:text) never fails {
+    if (q.next >= q.list.count) { drop list_clear(@q.list); drop list_clear(@q.bytes); q.next = 0i64; }
+    UiEvent:own = e;
+    own.text_from = q.bytes.count;
+    int64:i = 0i64;
+    while (i < text.len) decreases (text.len - i) { drop list_push(@q.bytes, text[i]); i = i + 1i64; }
+    own.text_to = q.bytes.count;
+    // Many moves of the pointer in a row are one
+    int64:last = q.list.count - 1i64;
+    if ((e.kind == UiEventKind.PointerMove) && (last >= q.next)) { if ((raw kind_at(q, last)) == UiEventKind.PointerMove) { q.list[last] = own; pass NIL; } }
+    drop list_push(@q.list, own);
+    pass NIL;
+};
+func:kind_at = UiEventKind(UiEvents->:q, int64:i) never fails { pass q.list[i].kind; };
+pub func:has_events = bool(UiEvents->:q) never fails { pass q.next < q.list.count; };
+pub func:take_event = UiEvent(UiEvents->:q) never fails {
+    if (q.next >= q.list.count) { pass (raw ui_event(UiEventKind.None)); }
+    UiEvent:e = q.list[q.next];
+    q.next = q.next + 1i64;
+    pass e;
+};
+
+// --- Keys, by their keysyms
+pub fixed int64:KEY_BACKSPACE = 65288i64;
+pub fixed int64:KEY_TAB = 65289i64;
+pub fixed int64:KEY_ENTER = 65293i64;
+pub fixed int64:KEY_ESCAPE = 65307i64;
+pub fixed int64:KEY_HOME = 65360i64;
+pub fixed int64:KEY_LEFT = 65361i64;
+pub fixed int64:KEY_UP = 65362i64;
+pub fixed int64:KEY_RIGHT = 65363i64;
+pub fixed int64:KEY_DOWN = 65364i64;
+pub fixed int64:KEY_PAGE_UP = 65365i64;
+pub fixed int64:KEY_PAGE_DOWN = 65366i64;
+pub fixed int64:KEY_END = 65367i64;
+pub fixed int64:KEY_INSERT = 65379i64;
+pub fixed int64:KEY_MENU = 65383i64;
+pub fixed int64:KEY_F1 = 65470i64;
+pub fixed int64:KEY_DELETE = 65535i64;
+pub fixed int64:KEY_SPACE = 32i64;
+// A key of the number block as the one that does the same elsewhere, and Shift+Tab as Tab
+pub func:plain_key = int64(int64:k) pure never fails {
+    if (k == 65056i64) { pass KEY_TAB; }
+    if (k == 65421i64) { pass KEY_ENTER; }
+    if (k == 65408i64) { pass KEY_SPACE; }
+    if ((k >= 65429i64) && (k <= 65436i64)) { fixed int64[8]:AS = [KEY_HOME, KEY_LEFT, KEY_UP, KEY_RIGHT, KEY_DOWN, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_END]; pass AS[k - 65429i64]; }
+    if (k == 65438i64) { pass KEY_INSERT; }
+    if (k == 65439i64) { pass KEY_DELETE; }
+    if ((k >= 65450i64) && (k <= 65465i64)) { pass k - 65408i64; }               // * + , - . / 0..9
+    pass k;
+};
+func:small_letter = int64(int64:k) pure never fails { pass (is ((k >= 65i64) && (k <= 90i64)) : k + 32i64 : k); };
+
+// --- Shortcuts: "Ctrl+Shift+P", "F5", "Alt+Left", and "Ctrl+K Ctrl+S" for two in a row
+#[derive(Copy)]
+pub struct:KeyChord = { int64:key; int64:mods; };        // key 0 for none
+#[derive(Copy)]
+pub struct:KeyChords = { KeyChord:first; KeyChord:second; bool:ok; };
+func:same_word = bool(fixed uint8[]:t, fixed uint8[]:name) never fails {
+    if (t.len != name.len) { pass false; }
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) { if ((raw small_letter(t[i] => int64)) != (raw small_letter(name[i] => int64))) { pass false; } i = i + 1i64; }
+    pass true;
+};
+func:key_named = int64(fixed uint8[]:t) never fails {
+    if (t.len == 0i64) { pass 0i64; }
+    if (t.len == 1i64) { pass (raw small_letter(t[0i64] => int64)); }
+    if (raw same_word(t, string_bytes("Left"))) { pass KEY_LEFT; }
+    if (raw same_word(t, string_bytes("Right"))) { pass KEY_RIGHT; }
+    if (raw same_word(t, string_bytes("Up"))) { pass KEY_UP; }
+    if (raw same_word(t, string_bytes("Down"))) { pass KEY_DOWN; }
+    if (raw same_word(t, string_bytes("Home"))) { pass KEY_HOME; }
+    if (raw same_word(t, string_bytes("End"))) { pass KEY_END; }
+    if (raw same_word(t, string_bytes("PageUp"))) { pass KEY_PAGE_UP; }
+    if (raw same_word(t, string_bytes("PageDown"))) { pass KEY_PAGE_DOWN; }
+    if (raw same_word(t, string_bytes("Enter"))) { pass KEY_ENTER; }
+    if (raw same_word(t, string_bytes("Escape"))) { pass KEY_ESCAPE; }
+    if (raw same_word(t, string_bytes("Tab"))) { pass KEY_TAB; }
+    if (raw same_word(t, string_bytes("Space"))) { pass KEY_SPACE; }
+    if (raw same_word(t, string_bytes("Backspace"))) { pass KEY_BACKSPACE; }
+    if (raw same_word(t, string_bytes("Delete"))) { pass KEY_DELETE; }
+    if (raw same_word(t, string_bytes("Insert"))) { pass KEY_INSERT; }
+    if (raw same_word(t, string_bytes("Menu"))) { pass KEY_MENU; }
+    if (raw same_word(t, string_bytes("Plus"))) { pass 43i64; }
+    if (((t[0i64] == 70u8) || (t[0i64] == 102u8)) && (t.len <= 3i64)) {
+        int64:n = 0i64;
+        int64:i = 1i64;
+        while (i < t.len) decreases (t.len - i) { int64:d = (t[i] => int64) - 48i64; if ((d < 0i64) || (d > 9i64)) { pass 0i64; } n = (10i64 * n) + d; i = i + 1i64; }
+        if ((n >= 1i64) && (n <= 24i64)) { pass KEY_F1 + n - 1i64; }
+    }
+    pass 0i64;
+};
+func:chord_in = KeyChord(fixed uint8[]:t) never fails {
+    KeyChord:c = KeyChord{ key: 0i64, mods: 0i64 };
+    int64:from = 0i64;
+    int64:i = 0i64;
+    while (i <= t.len) decreases (t.len + 1i64 - i) {
+        bool:cut = is (i == t.len) : true : (t[i] == 43u8) && (i > from);
+        if (cut) {
+            fixed uint8[]:w = t[from...i];
+            if (i == t.len) { c.key = raw key_named(w); pass c; }
+            if (raw same_word(w, string_bytes("Ctrl"))) { c.mods = c.mods | MOD_CTRL; }
+            else if (raw same_word(w, string_bytes("Shift"))) { c.mods = c.mods | MOD_SHIFT; }
+            else if (raw same_word(w, string_bytes("Alt"))) { c.mods = c.mods | MOD_ALT; }
+            else if (raw same_word(w, string_bytes("Super"))) { c.mods = c.mods | MOD_SUPER; }
+            else { pass KeyChord{ key: 0i64, mods: 0i64 }; }
+            from = i + 1i64;
+        }
+        i = i + 1i64;
+    }
+    pass c;
+};
+pub func:key_chords = KeyChords(fixed uint8[]:t) never fails {
+    int64:cut = 0i64;
+    while (cut < t.len) decreases (t.len - cut) { if (t[cut] == 32u8) { break; } cut = cut + 1i64; }
+    KeyChord:none = KeyChord{ key: 0i64, mods: 0i64 };
+    KeyChord:a = raw chord_in(t[0i64...cut]);
+    KeyChord:b = is (cut < t.len) : raw chord_in(t[(cut + 1i64)...t.len]) : none;
+    pass KeyChords{ first: a, second: b, ok: (a.key != 0i64) && ((b.key != 0i64) || (cut >= t.len)) };
+};
+// Whether a key that was pressed is this one. Shift only counts for letters and for keys that write nothing: "+" is "+", however one gets it
+pub func:is_chord = bool(UiEvent->:e, KeyChord:c) never fails {
+    if (c.key == 0i64) { pass false; }
+    int64:mods = e.mods & MOD_ALL;
+    int64:own = raw small_letter(raw plain_key(e.key));
+    int64:base = raw small_letter(raw plain_key(e.base_key));
+    if ((own == c.key) && (mods == c.mods)) { pass true; }
+    if ((own == c.key) && (c.key > 32i64) && (c.key < 127i64) && !((c.key >= 97i64) && (c.key <= 122i64)) && ((mods & ~MOD_SHIFT) == (c.mods & ~MOD_SHIFT))) { pass true; }
+    pass (base == c.key) && (mods == c.mods) && ((c.mods & ~MOD_SHIFT) != 0i64);
+};
+#[derive(Copy)]
+pub enum:Pointer = { Arrow; Hand; Text; Wait; Cross; Move; NotAllowed; Grab; Grabbing; ResizeX; ResizeY; ResizeDown; ResizeUp; Hidden; };        // ResizeDown: from upper left to lower right
+
+// What a screen reader is told that something is, by the names of the ARIA specification
+#[derive(Copy)]
+pub enum:Role = {
+    None; Window; Group; Label; Heading; Link; Image;
+    Button; ToggleButton; CheckBox; Switch; RadioGroup; RadioButton; Slider; SpinButton; ProgressBar; Meter;
+    TextBox; TextArea; SearchBox; ComboBox; ListBox; Option;
+    MenuBar; Menu; MenuItem; MenuItemCheckBox; ToolBar; TabList; Tab; TabPanel; Tree; TreeItem; Table; Row; Cell; ColumnHeader;
+    Dialog; Alert; Status; ToolTip; ScrollBar; Separator; Document; Code; Canvas;
+};

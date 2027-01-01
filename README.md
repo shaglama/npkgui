@@ -3,7 +3,7 @@
 [![CI](https://github.com/shaglama/npkgui/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shaglama/npkgui/actions/workflows/ci.yml)
 
 A GUI toolkit for Linux, in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick), without C libraries underneath: its own text, images, compositing, Vulkan binding and desktop
-services. **In development.** The libraries it stands on are done, its fonts and its text layout are here, and windows and widgets come next. This repository also holds the plan for all of them.
+services. **In development.** The libraries it stands on are done, its text, its layout and its widgets are here, and windows come next. This repository also holds the plan for all of them.
 
 What it's meant to be good at:
 
@@ -29,7 +29,8 @@ What it's meant to be good at:
 | [npkaudio](https://github.com/shaglama/npkaudio) | Sound: a mixer with PipeWire and ALSA, WAV, FLAC and Opus, and the clock for video | Done, but for AAC |
 | [npkvideo](https://github.com/shaglama/npkvideo) | Video | Planned |
 | **npkgui** | Fonts and text layout | Done |
-| | Windows, layout, widgets, input | Next |
+| | Layout, widgets, input, themes | Done |
+| | Windows, the code editor, screen readers | Next |
 | [npkterm](https://github.com/shaglama/npkterm), [npkdocview](https://github.com/shaglama/npkdocview), [npktest-ui](https://github.com/shaglama/npktest-ui), [npkforge](https://github.com/shaglama/npkforge) | Terminal, documents, UI tests, IDE parts | Planned |
 
 ## The plan
@@ -92,6 +93,9 @@ func:heading = int64(TextEngine->:text, SceneRenderer->:r, Scene->:s, PointQ6:at
 | Carets | 38,000 places next to the same model: where they stand, and where they go |
 | Fonts | 3,600 wishes next to CSS's rules; every font of a machine next to fontTools; 2,500 spoiled ones |
 | Pictures | Twelve, to the last bit, at `-O0` and `-O2` |
+| Boxes | 3,000 random trees of rows, columns and grids, where Chrome and Firefox have them |
+| Typing | 98,000 events in 3,000 fields next to a model in Python, and everything taken back again |
+| Use | A gallery of all controls with the pointer and with the keyboard alone, six pictures, and 30,000 random presses anywhere |
 | Proofs | NIKOS: what reads font files and text of strangers reads nothing outside of them |
 
 ```sh

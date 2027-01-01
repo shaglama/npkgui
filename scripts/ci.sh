@@ -48,6 +48,12 @@ if (( has_nikos )); then
 else
     step "Phase-0 seeds, without NIKOS (AT-GUI-01)" bash scripts/verify_seed.sh
 fi
+step "WP-TK-13, 15, 18..21, 38 the gallery is used (AT-TK-15, 17, 20, 21, 28)" python3 -B tests/tk19_use.py
+step "WP-TK-08..10, 12 boxes next to two browsers (AT-TK-10..12)" python3 -B tests/tk09_boxes.py
+step "WP-TK-22 a text of any size (AT-TK-22)" python3 -B tests/tk22_rope.py
+step "WP-TK-41 typing next to a model (AT-TK-32)" python3 -B tests/tk41_typing.py
+step "WP-TK-17, 33 colours and motion (AT-TK-19)" python3 -B tests/tk17_theme.py
+step "WP-TK-11 rows (AT-TK-13)" python3 -B tests/tk11_rows.py
 step "WP-29 pictures of text (AT-GUI-05, 19, 26)" python3 -B tests/wp29_paint.py
 step "WP-09 lines next to a model with HarfBuzz (AT-GUI-08, 09, 23)" python3 -B tests/wp09_lines.py
 step "WP-26 how lines stand in their box (AT-GUI-08, 23)" python3 -B tests/wp26_style.py

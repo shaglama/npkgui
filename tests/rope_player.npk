@@ -1,0 +1,70 @@
+mod:rope_player;
+
+// Plays edits on a rope for tests/tk22_rope.py. The bytes: first the text, n[0] of them, then rows of four numbers and bytes: 1 from to length: an edit; 2 from to: copies; 3 at: what is before it; 4 row: where it begins and ends; 5 unit: its byte;
+// 6 takes a snapshot; 7 k: copies that one; 8 k: gives it back; 9 from any_case length: finds; 10: how many nodes there are. n[1] 1: says how long the text took.
+use "./batch.npk".*;
+use "./words.npk".{Out, out_make, put64, get64};
+use "../src/ui/rope.npk".*;
+func:put_bytes = NIL(Out->:o, List<uint8>->:l) never fails { drop put64(o, (<-l).count); int64:i = 0i64; int64:n = (<-l).count; while (i < n) decreases (n - i) { drop put64(o, (<-l)[i] => int64); i = i + 1i64; } pass NIL; };
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    fixed uint8[]:all = file.bytes[0i64...file.bytes.len];
+    int64:at = 0i64;
+    while (at < all.len) decreases (all.len - at) {
+        Case:c = raw case_at(all, at);
+        at = c.to;
+        fixed uint8[]:b = all[c.from...c.to];
+        Rope:r = raw new_rope();
+        int64:began = mono_now();
+        discard(raw rope_append(@r, b[0i64...c.n[0i64]]));
+        int64:took = mono_now() - began;
+        List<Snapshot>:kept = raw list_init::<Snapshot>(4i64);
+        Out:o = raw out_make();
+        int64:i = c.n[0i64];
+        began = mono_now();
+        while (i + 32i64 <= b.len) decreases (b.len - i) {
+            int64:what = raw get64(b, i);
+            int64:x = raw get64(b, i + 8i64);
+            int64:y = raw get64(b, i + 16i64);
+            int64:n = raw get64(b, i + 24i64);
+            fixed uint8[]:w = b[(i + 32i64)...(i + 32i64 + n)];
+            i = i + 32i64 + n;
+            List<uint8>:l = raw list_init::<uint8>(64i64);
+            if (what == 1i64) { drop put64(@o, is (raw rope_edit(@r, x, y, w)) : 1i64 : 0i64); }
+            if (what == 2i64) { drop rope_copy(@r, x, y, @l); drop put_bytes(@o, @l); }
+            if (what == 3i64) { RopeSum:s = raw sum_before(@r, x); drop put64(@o, s.bytes); drop put64(@o, s.lines); drop put64(@o, s.units); drop put64(@o, s.controls); }
+            if (what == 4i64) { drop put64(@o, raw row_start(@r, x)); drop put64(@o, raw row_end(@r, x)); }
+            if (what == 5i64) { drop put64(@o, raw byte_of_unit(@r, x)); }
+            if (what == 6i64) { drop list_push(@kept, raw snapshot(@r)); }
+            if (what == 7i64) { drop snapshot_copy(@r, kept[x], 0i64, 1099511627776i64, @l); drop put_bytes(@o, @l); }
+            if (what == 8i64) { drop give_back(@r, kept[x]); kept[x] = Snapshot{ root: -1i64 }; }
+            if (what == 9i64) { drop put64(@o, raw rope_find(@r, w, x, y == 1i64)); }
+            if (what == 10i64) { drop put64(@o, raw rope_nodes(@r)); }
+        }
+        int64:edits = mono_now() - began;
+        RopeSum:s = raw rope_sum(@r);
+        drop answer(is (c.n[1i64] == 1i64) : took : 0i64, is (c.n[1i64] == 1i64) : edits : 0i64, s.lines, s.bytes, o.bytes[0i64...o.n]);
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

@@ -1,0 +1,127 @@
+mod:typing_player;
+
+// Types into a field for tests/tk41_typing.py. A case: n[0] 1 for a box with several lines; n[1] how wide it is, in logical pixels; n[2] how many bytes the text has at first. What follows is a row of events: what it is (1 a key, 2 text of an
+// input method, 3 a paste, 4 a click, 5 the same with the button held until the next one, 6 what an input method works on, 7 time), its key or x, modifiers or y, how long its text is, and the text. After each event the answer has:
+// where the caret is, the other end of what is chosen, how long the text is and a hash of it, and 1 when it asked for the clipboard. The last answer has the text.
+use "./batch.npk".*;
+use "./words.npk".{Out, out_make, put64, get64};
+use "../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS};
+use "../src/fonts/fonts.npk".{FontPolicy};
+use "../src/system/hash_index.npk".{hash_of, HASH_START};
+use "../src/text/paragraph.npk".{TextEngine, text_engine};
+use "../src/ui/icons.npk".{Icons, new_icons};
+use "../src/ui/theme.npk".{dark_theme};
+use "../src/ui/events.npk".*;
+use "../src/ui/ui.npk".*;
+use "../src/ui/text_edit.npk".*;
+use "../src/app/program.npk".*;
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+struct:Typist = { List<uint8>:text; FieldLook:look; int64:at; int64:anchor; int64:key; int64:changes; };
+impl:Typist:Program = {
+    func:view = NIL(Typist->:self, Ui->:ui) never fails {
+        drop named(ui, "typed");
+        self.key = raw coming_key(ui);
+        if (ui.view == 1i64) { ui.focus = self.key; }
+        FieldUsed:u = raw text_input(ui, "Typed", string_bytes(""), @self.text, self.look);
+        if (u.changed) { self.changes = self.changes + 1i64; }
+        self.at = raw kept(ui, self.key, 0i64);
+        self.anchor = raw kept(ui, self.key, 1i64);
+        pass NIL;
+    };
+};
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    fixed uint8[]:all = file.bytes[0i64...file.bytes.len];
+    SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
+    TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
+    Icons:icons = raw new_icons();
+    int64:at = 0i64;
+    while (at < all.len) decreases (all.len - at) {
+        Case:c = raw case_at(all, at);
+        at = c.to;
+        fixed uint8[]:b = all[c.from...c.to];
+        Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons) }, raw dark_theme());
+        ui.now = 1000000000i64;
+        ui.width = (c.n[1i64] + 40i64) << 6i64;
+        FieldLook:l = raw field_look();
+        l.lines = is (c.n[0i64] == 1i64) : 6i64 : 0i64;
+        l.width = c.n[1i64];
+        Typist:t = Typist{ text: raw list_init::<uint8>(64i64), look: l, at: 0i64, anchor: 0i64, key: 0i64, changes: 0i64 };
+        int64:i = 0i64;
+        while (i < c.n[2i64]) decreases (c.n[2i64] - i) { drop list_push(@t.text, b[i]); i = i + 1i64; }
+        discard(raw describe(@t, @ui));
+        UiEvents:q = raw ui_events();
+        Out:o = raw out_make();
+        while (i + 32i64 <= b.len) decreases (b.len - i) {
+            int64:what = raw get64(b, i);
+            int64:x = raw get64(b, i + 8i64);
+            int64:y = raw get64(b, i + 16i64);
+            int64:n = raw get64(b, i + 24i64);
+            fixed uint8[]:w = b[(i + 32i64)...(i + 32i64 + n)];
+            i = i + 32i64 + n;
+            UiEvent:e = raw ui_event(is (what == 1i64) : UiEventKind.KeyDown : (is (what == 2i64) : UiEventKind.Text : (is (what == 3i64) : UiEventKind.Paste : (is (what == 6i64) : UiEventKind.Preedit : UiEventKind.PointerMove))));
+            if (what == 7i64) { ui.now = ui.now + x; }
+            e.time_ns = ui.now;
+            e.key = x;
+            e.base_key = x;
+            e.mods = y;
+            if (what == 6i64) { e.from = n; e.to = n; }
+            drop list_clear(@ui.wishes);
+            if ((what == 4i64) || (what == 5i64)) {
+                Placed:p = raw place_of(@ui, t.key);
+                e.x = p.x + (x << 6i64);
+                e.y = p.y + (y << 6i64);
+                drop put_event(@q, e, w);
+                if (what == 4i64) { UiEvent:d = e; d.kind = UiEventKind.ButtonDown; d.button = 1i64; d.key = 0i64; d.mods = 0i64; drop put_event(@q, d, w); }
+                if (what == 4i64) { UiEvent:d = e; d.kind = UiEventKind.ButtonUp; d.button = 1i64; d.key = 0i64; d.mods = 0i64; if (n == 0i64) { drop put_event(@q, d, w); } }
+            }
+            else if (what != 7i64) { drop put_event(@q, e, w); }
+            drop take_events(@t, @ui, @q);
+            drop put64(@o, t.at);
+            drop put64(@o, t.anchor);
+            drop put64(@o, t.text.count);
+            drop put64(@o, raw hash_of(t.text[0i64...t.text.count], HASH_START));
+            int64:asked = 0i64;
+            int64:k = 0i64;
+            while (k < ui.wishes.count) decreases (ui.wishes.count - k) { if ((ui.wishes[k].kind == WishKind.Copy) || (ui.wishes[k].kind == WishKind.Paste)) { asked = 1i64 + (ui.wishes[k].to - ui.wishes[k].from); } k = k + 1i64; }
+            drop put64(@o, asked);
+        }
+        drop answer(o.n, t.changes, 0i64, 0i64, o.bytes[0i64...o.n]);
+        drop answer(t.text.count, 0i64, 0i64, 0i64, t.text[0i64...t.text.count]);
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

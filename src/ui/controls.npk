@@ -1,0 +1,345 @@
+mod:controls;
+
+// What one presses, ticks and pulls. Each function puts a control where it is called and says whether somebody has used it. What it shows belongs to the program: it gives a pointer to it, and it is changed there.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6};
+use "../system/os_files.npk".{add_all};
+use "../text/paragraph.npk".{TextAlign, TextWrap, TextOverflow};
+use "./box_style.npk".*;
+use "./theme.npk".*;
+use "./motion.npk".*;
+use "./events.npk".*;
+use "./icons.npk".*;
+use "./ui.npk".*;
+
+// --- Boxes that only hold others
+pub func:row = NIL(Ui->:ui, int64:gap) never fails { discard(raw open_box(ui, raw look(raw row_style(gap)))); pass NIL; };
+pub func:column = NIL(Ui->:ui, int64:gap) never fails { discard(raw open_box(ui, raw look(raw column_style(gap)))); pass NIL; };
+// What is left of a row or a column
+pub func:spring = NIL(Ui->:ui) never fails { Look:l = raw look(raw box_style()); l.box.grow = 65536i64; discard(raw put_box(ui, l)); pass NIL; };
+pub func:space = NIL(Ui->:ui, int64:n) never fails { Look:l = raw look(raw box_style()); l.box.basis = raw px(n); l.box.shrink = 0i64; discard(raw put_box(ui, l)); pass NIL; };
+pub func:fill_style = BoxStyle(BoxStyle:b) never fails { BoxStyle:r = b; r.grow = 65536i64; r.basis = raw px(0i64); r.least_w = raw px(0i64); r.least_h = raw px(0i64); pass r; };
+// A row or a column that takes what is left
+pub func:fill_row = NIL(Ui->:ui, int64:gap) never fails { Look:l = raw look(raw fill_style(raw row_style(gap))); l.box.across = Place.Stretch; discard(raw open_box(ui, l)); pass NIL; };
+pub func:fill_column = NIL(Ui->:ui, int64:gap) never fails { discard(raw open_box(ui, raw look(raw fill_style(raw column_style(gap))))); pass NIL; };
+pub func:panel = NIL(Ui->:ui, int64:gap, int64:inside) never fails { Look:l = raw look(raw column_style(gap)); l.back = ui.theme.panel; l.box.padding = raw all_sides(inside); discard(raw open_box(ui, l)); pass NIL; };
+pub func:card = NIL(Ui->:ui, int64:gap, int64:inside) never fails {
+    Look:l = raw look(raw column_style(gap));
+    l.back = ui.theme.raised;
+    l.line = ui.theme.line;
+    l.box.border = raw all_sides(1i64);
+    l.box.padding = raw all_sides(inside);
+    l.radius = ui.theme.radius + 4i64;
+    discard(raw open_box(ui, l));
+    pass NIL;
+};
+// What is in it may be longer than there is room. It takes what is left of the column around it. Says its key, for scroll_to
+pub func:scroll_area = int64(Ui->:ui, int64:gap, int64:inside) never fails {
+    Look:l = raw look(raw fill_style(raw column_style(gap)));
+    l.flags = SCROLLS;
+    l.box.padding = raw all_sides(inside);
+    l.box.overflow_x = Overflow.Hidden;
+    pass (raw open_box(ui, l));
+};
+pub func:divider = NIL(Ui->:ui) never fails {
+    int64:n = raw open_node(ui);
+    Look:l = raw look(raw box_style());
+    l.back = ui.theme.line;
+    l.role = Role.Separator;
+    l.box.own = Place.Stretch;
+    l.box.shrink = 0i64;
+    if (ui.tree.nodes[n].style.flow == Flow.Row) { l.box.width = raw px(1i64); } else { l.box.height = raw px(1i64); }
+    discard(raw put_box(ui, l));
+    pass NIL;
+};
+
+// --- Text
+pub func:label = NIL(Ui->:ui, string:text) never fails { discard(raw put_text(ui, string_bytes(text), raw text_look(ui))); pass NIL; };
+pub func:hint = NIL(Ui->:ui, string:text) never fails { TextLook:l = raw text_look(ui); l.color = ui.theme.soft; l.size = ui.theme.small_size; discard(raw put_text(ui, string_bytes(text), l)); pass NIL; };
+pub func:heading = NIL(Ui->:ui, string:text, int64:level) never fails {
+    TextLook:l = raw text_look(ui);
+    l.weight = 650i64;
+    l.size = is (level <= 1i64) : 24i64 : (is (level == 2i64) : 18i64 : 15i64);
+    l.look.role = Role.Heading;
+    int64:n = raw put_text(ui, string_bytes(text), l);
+    ui.nodes[n].level = level;
+    pass NIL;
+};
+// One line that is cut off with dots where there is no room
+func:short_look = TextLook(Ui->:ui) never fails { TextLook:l = raw text_look(ui); l.wrap = TextWrap.None; l.overflow = TextOverflow.EllipsisEnd; l.most_lines = 1i64; pass l; };
+pub func:short_label = NIL(Ui->:ui, string:text, uint32:color) never fails { TextLook:l = raw short_look(ui); l.color = color; l.look.box.least_w = raw px(0i64); discard(raw put_text(ui, string_bytes(text), l)); pass NIL; };
+pub func:icon = NIL(Ui->:ui, string:name, int64:size, uint32:color) never fails { discard(raw put_icon(ui, string_bytes(name), size, color)); pass NIL; };
+pub func:put_icon = int64(Ui->:ui, fixed uint8[]:name, int64:size, uint32:color) never fails {
+    Look:l = raw look(raw box_style());
+    l.box.shrink = 0i64;
+    int64:n = raw put_fixed(ui, l, size << 6i64, size << 6i64);
+    int64:k = raw icon_named(raw icons_of(ui), name);
+    ui.nodes[n].picture = k;
+    ui.nodes[n].color = color;
+    pass n;
+};
+
+// --- Buttons
+#[derive(Copy)]
+pub enum:ButtonKind = { Plain; Main; Danger; Quiet; };             // Main: what one most likely wants to do here. Quiet: only to be seen under the pointer
+// How far something has faded in under the pointer, of 256, and while it is pressed
+pub func:warmth = int64(Ui->:ui, int64:key) never fails { pass (raw glide(ui, key, 0i64, is (raw is_pressed(ui, key)) : 512i64 : (is (raw is_hovered(ui, key)) : 256i64 : 0i64), MotionKind.Ease, 110i64)); };
+pub func:warmed = uint32(uint32:cold, uint32:warm, uint32:hot, int64:share) pure never fails { pass (is (share <= 256i64) : raw mix(cold, warm, share) : raw mix(warm, hot, share - 256i64)); };
+// A button from its parts: an icon, a text, or both. `name` is what a screen reader says when there is no text
+pub func:button_of = bool(Ui->:ui, fixed uint8[]:picture, fixed uint8[]:text, fixed uint8[]:name, ButtonKind:kind, bool:can, bool:chosen) never fails {
+    int64:key = raw coming_key(ui);
+    int64:share = raw warmth(ui, key);
+    Look:l = raw look(raw row_style(8i64));
+    l.flags = CLICKS | FOCUSES | RING | BLOCKS | (is (can) : 0i64 : OFF);
+    l.role = Role.Button;
+    l.radius = ui.theme.radius;
+    l.box.along = Place.Center;
+    l.box.height = raw px(ui.theme.height);
+    l.box.shrink = 0i64;
+    l.box.padding = raw sides(is (text.len == 0i64) : 0i64 : 14i64, 0i64);
+    l.box.border = raw all_sides(1i64);
+    if (text.len == 0i64) { l.box.width = raw px(ui.theme.height); }
+    uint32:ink = ui.theme.text;
+    Theme:t = ui.theme;
+    pick (kind) {
+        (ButtonKind.Plain) { l.back = raw warmed(t.raised, t.hover, t.press, share); l.line = raw mix(t.line, t.line_strong, 96i64); },
+        (ButtonKind.Main) { l.back = raw warmed(t.accent, t.accent_hover, t.accent_press, share); ink = t.on_accent; },
+        (ButtonKind.Danger) { l.back = raw warmed(t.bad_fill, raw mix(t.bad_fill, 4278190080u32, 24i64), raw mix(t.bad_fill, 4278190080u32, 48i64), share); ink = is (t.kind == ThemeKind.Contrast) : 4278190080u32 : 4294967295u32; },
+        (ButtonKind.Quiet) { l.back = is (share > 0i64) : raw warmed(raw see_through(t.hover, 0i64), t.hover, t.press, share) : 0u32; ink = is (text.len == 0i64) : t.soft : t.text; }
+    }
+    if (chosen) { l.back = is (kind == ButtonKind.Quiet) : raw warmed(t.press, t.press, t.chosen, share) : t.chosen; l.role = Role.ToggleButton; l.state = STATE_CHECKED; ink = t.text; }
+    if (!can) { l.back = is (kind == ButtonKind.Quiet) : 0u32 : t.hover; l.line = 0u32; }
+    discard(raw open_box(ui, l));
+    drop name_node(ui, raw open_node(ui), is (text.len == 0i64) : name : text);
+    if (picture.len > 0i64) { discard(raw put_icon(ui, picture, 18i64, ink)); }
+    if (text.len > 0i64) { TextLook:x = raw short_look(ui); x.color = ink; x.weight = is ((kind == ButtonKind.Plain) || (kind == ButtonKind.Quiet)) : 450i64 : 550i64; x.look.role = Role.None; int64:n = raw put_text(ui, text, x); ui.nodes[n].role = Role.None; }
+    drop close_box(ui);
+    pass (raw was_clicked(ui, key)) && can;
+};
+pub func:button = bool(Ui->:ui, string:text) never fails { pass (raw button_of(ui, string_bytes(""), string_bytes(text), string_bytes(""), ButtonKind.Plain, true, false)); };
+pub func:main_button = bool(Ui->:ui, string:text) never fails { pass (raw button_of(ui, string_bytes(""), string_bytes(text), string_bytes(""), ButtonKind.Main, true, false)); };
+pub func:danger_button = bool(Ui->:ui, string:text) never fails { pass (raw button_of(ui, string_bytes(""), string_bytes(text), string_bytes(""), ButtonKind.Danger, true, false)); };
+pub func:icon_button = bool(Ui->:ui, string:picture, string:name) never fails {
+    int64:key = raw coming_key(ui);
+    bool:used = raw button_of(ui, string_bytes(picture), string_bytes(""), string_bytes(name), ButtonKind.Quiet, true, false);
+    drop tip(ui, key, string_bytes(name));
+    pass used;
+};
+pub func:link = bool(Ui->:ui, string:text) never fails {
+    int64:key = raw coming_key(ui);
+    TextLook:x = raw text_look(ui);
+    x.color = ui.theme.accent_text;
+    x.look.flags = CLICKS | FOCUSES | RING | BLOCKS;
+    x.look.role = Role.Link;
+    x.look.pointer = Pointer.Hand;
+    x.look.radius = 2i64;
+    int64:n = raw put_text(ui, string_bytes(text), x);
+    if (raw is_hovered(ui, key)) { ui.nodes[n].line = ui.theme.accent_text; ui.tree.nodes[n].style.border = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: 64i64 }; ui.tree.nodes[n].style.margin = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: -64i64 }; }
+    pass (raw was_clicked(ui, key));
+};
+
+// --- What is on or off
+// The box around a mark and its text, which are pressed together
+func:open_choice = int64(Ui->:ui, Role:role, int64:state, fixed uint8[]:name) never fails {
+    Look:l = raw look(raw row_style(10i64));
+    l.flags = CLICKS | FOCUSES | RING | BLOCKS;
+    l.role = role;
+    l.state = state;
+    l.radius = 4i64;
+    l.box.shrink = 0i64;
+    l.box.own = Place.Start;
+    l.box.least_h = raw px(24i64);
+    int64:key = raw open_box(ui, l);
+    drop name_node(ui, raw open_node(ui), name);
+    pass key;
+};
+func:close_choice = NIL(Ui->:ui, fixed uint8[]:text) never fails {
+    if (text.len > 0i64) { TextLook:x = raw text_look(ui); x.look.box.least_w = raw px(0i64); int64:n = raw put_text(ui, text, x); ui.nodes[n].role = Role.None; }
+    drop close_box(ui);
+    pass NIL;
+};
+pub func:check_box = bool(Ui->:ui, string:text, bool->:set) never fails {
+    int64:key = raw coming_key(ui);
+    bool:used = raw was_clicked(ui, key);
+    if (used) { <-set = !(<-set); }
+    discard(raw open_choice(ui, Role.CheckBox, is (<-set) : STATE_CHECKED : 0i64, string_bytes(text)));
+    int64:share = raw warmth(ui, key);
+    Look:m = raw look(raw row_style(0i64));
+    m.box.width = raw px(18i64);
+    m.box.height = raw px(18i64);
+    m.box.shrink = 0i64;
+    m.box.border = raw all_sides(1i64);
+    m.box.along = Place.Center;
+    m.radius = 4i64;
+    m.back = is (<-set) : raw warmed(ui.theme.accent, ui.theme.accent_hover, ui.theme.accent_press, share) : raw warmed(ui.theme.sunken, ui.theme.hover, ui.theme.press, share);
+    m.line = is (<-set) : 0u32 : ui.theme.line_strong;
+    discard(raw open_box(ui, m));
+    if (<-set) { discard(raw put_icon(ui, string_bytes("check"), 16i64, ui.theme.on_accent)); }
+    drop close_box(ui);
+    drop close_choice(ui, string_bytes(text));
+    pass used;
+};
+pub func:switch_box = bool(Ui->:ui, string:text, bool->:set) never fails {
+    int64:key = raw coming_key(ui);
+    bool:used = raw was_clicked(ui, key);
+    if (used) { <-set = !(<-set); }
+    discard(raw open_choice(ui, Role.Switch, is (<-set) : STATE_CHECKED : 0i64, string_bytes(text)));
+    int64:share = raw warmth(ui, key);
+    int64:way = raw glide(ui, key, 1i64, is (<-set) : 256i64 : 0i64, MotionKind.Spring, 220i64);
+    Look:m = raw look(raw box_style());
+    m.box.shrink = 0i64;
+    m.radius = 10i64;
+    Theme:t = ui.theme;
+    m.back = raw mix(raw warmed(t.sunken, t.hover, t.press, share), raw warmed(t.accent, t.accent_hover, t.accent_press, share), way);
+    m.line = raw mix(t.line_strong, t.accent, way);
+    m.box.border = raw all_sides(1i64);
+    int64:n = raw put_fixed(ui, m, 2176i64, 1152i64);
+    int64:x = 192i64 + ((way * 1024i64) >> 8i64);
+    drop draw_in(ui, n, Drawn{ kind: DrawnKind.Quad, node: n, box: BoxQ6{ x0: x, y0: 256i64, x1: x + 768i64, y1: 1024i64 }, color: raw mix(t.soft, t.on_accent, way), line: 0u32, radius: 6i64, text: 0i64, from: 0i64, to: 0i64, mark: 0u32, picture: 0i64, picture_kind: 0i64 });
+    drop close_choice(ui, string_bytes(text));
+    pass used;
+};
+// One of several that exclude each other: `mine` is the value of this one
+pub func:radio_button = bool(Ui->:ui, string:text, int64->:value, int64:mine) never fails {
+    int64:key = raw coming_key(ui);
+    bool:used = (raw was_clicked(ui, key)) && ((<-value) != mine);
+    if (used) { <-value = mine; }
+    bool:mine_is = (<-value) == mine;
+    discard(raw open_choice(ui, Role.RadioButton, is (mine_is) : STATE_CHECKED : 0i64, string_bytes(text)));
+    int64:share = raw warmth(ui, key);
+    Theme:t = ui.theme;
+    Look:m = raw look(raw box_style());
+    m.box.shrink = 0i64;
+    m.radius = 9i64;
+    m.back = is (mine_is) : raw warmed(t.accent, t.accent_hover, t.accent_press, share) : raw warmed(t.sunken, t.hover, t.press, share);
+    m.line = is (mine_is) : 0u32 : t.line_strong;
+    m.box.border = raw all_sides(1i64);
+    int64:n = raw put_fixed(ui, m, 1152i64, 1152i64);
+    if (mine_is) { drop draw_in(ui, n, Drawn{ kind: DrawnKind.Quad, node: n, box: BoxQ6{ x0: 384i64, y0: 384i64, x1: 896i64, y1: 896i64 }, color: t.on_accent, line: 0u32, radius: 4i64, text: 0i64, from: 0i64, to: 0i64, mark: 0u32, picture: 0i64, picture_kind: 0i64 }); }
+    drop close_choice(ui, string_bytes(text));
+    pass used;
+};
+// Something that a box draws by itself. All of one box come after each other
+pub func:draw_in = NIL(Ui->:ui, int64:n, Drawn:d) never fails {
+    if (ui.nodes[n].ops == 0i64) { ui.nodes[n].first_op = ui.drawn.count; }
+    Drawn:own = d;
+    own.node = n;
+    drop list_push(@ui.drawn, own);
+    ui.nodes[n].ops = ui.nodes[n].ops + 1i64;
+    pass NIL;
+};
+pub func:drawn_quad = Drawn(BoxQ6:b, uint32:color, int64:radius) pure never fails { pass Drawn{ kind: DrawnKind.Quad, node: 0i64, box: b, color: color, line: 0u32, radius: radius, text: 0i64, from: 0i64, to: 0i64, mark: 0u32, picture: 0i64, picture_kind: 0i64 }; };
+
+// --- How much
+func:number_text = List<uint8>(int64:v) never fails {
+    List<uint8>:o = raw list_init::<uint8>(20i64);
+    string:s = `&{v}`;
+    drop add_all(@o, string_bytes(s));
+    pass move(o);
+};
+pub func:slider = bool(Ui->:ui, string:name, int64->:value, int64:least, int64:most, int64:step) never fails {
+    drop known_as(ui, name);
+    int64:key = raw coming_key(ui);
+    int64:was = <-value;
+    int64:by = is (step < 1i64) : 1i64 : step;
+    Placed:p = raw place_of(ui, key);
+    int64:long = p.width - 1024i64;             // the middle of the knob goes from 8 to 8 pixels before the end
+    if ((raw is_held(ui, key)) && (long > 0i64) && (ui.press_button == BUTTON_LEFT)) {
+        int64:at = ui.pointer_x - p.x - 512i64;
+        int64:part = is (at < 0i64) : 0i64 : (is (at > long) : long : at);
+        int64:v = least + (((((part * (most - least)) + (long / 2i64)) / long) + (by / 2i64)) / by * by);
+        <-value = is (v > most) : most : v;
+    }
+    if ((raw key_pressed(ui, key, KEY_LEFT, 0i64)) || (raw key_pressed(ui, key, KEY_DOWN, 0i64))) { <-value = (<-value) - by; }
+    if ((raw key_pressed(ui, key, KEY_RIGHT, 0i64)) || (raw key_pressed(ui, key, KEY_UP, 0i64))) { <-value = (<-value) + by; }
+    if (raw key_pressed(ui, key, KEY_PAGE_DOWN, 0i64)) { <-value = (<-value) - (10i64 * by); }
+    if (raw key_pressed(ui, key, KEY_PAGE_UP, 0i64)) { <-value = (<-value) + (10i64 * by); }
+    if (raw key_pressed(ui, key, KEY_HOME, 0i64)) { <-value = least; }
+    if (raw key_pressed(ui, key, KEY_END, 0i64)) { <-value = most; }
+    if ((<-value) < least) { <-value = least; }
+    if ((<-value) > most) { <-value = most; }
+    Theme:t = ui.theme;
+    int64:share = raw glide(ui, key, 0i64, is (raw is_held(ui, key)) : 512i64 : (is (raw is_hovered(ui, key)) : 256i64 : 0i64), MotionKind.Ease, 110i64);
+    Look:l = raw look(raw box_style());
+    l.flags = CLICKS | DRAGS | FOCUSES | RING | BLOCKS | TAKES_ENTER | WATCHES_SIZE;
+    l.role = Role.Slider;
+    l.radius = 6i64;
+    l.box.height = raw px(24i64);
+    l.box.least_w = raw px(80i64);
+    l.box.width = raw px(180i64);
+    int64:n = raw put_fixed(ui, l, 11520i64, 1536i64);
+    drop name_node(ui, n, string_bytes(name));
+    ui.nodes[n].number = <-value;
+    ui.nodes[n].least = least;
+    ui.nodes[n].most = most;
+    int64:span = is (most > least) : most - least : 1i64;
+    int64:x = 512i64 + (((is (long > 0i64) : long : 0i64) * ((<-value) - least)) / span);
+    int64:right = is (p.width > 0i64) : p.width : 11520i64;
+    drop draw_in(ui, n, raw drawn_quad(BoxQ6{ x0: 256i64, y0: 640i64, x1: right - 256i64, y1: 896i64 }, raw mix(t.line, t.line_strong, 128i64), 2i64));
+    drop draw_in(ui, n, raw drawn_quad(BoxQ6{ x0: 256i64, y0: 640i64, x1: x, y1: 896i64 }, raw warmed(t.accent, t.accent_hover, t.accent_press, share), 2i64));
+    int64:r = 448i64 + ((share * 64i64) >> 9i64);
+    Drawn:knob = raw drawn_quad(BoxQ6{ x0: x - r, y0: 768i64 - r, x1: x + r, y1: 768i64 + r }, is (t.kind == ThemeKind.Light) : 4294967295u32 : t.text, 8i64);
+    knob.line = t.line_strong;
+    drop draw_in(ui, n, knob);
+    pass (<-value) != was;
+};
+// How far something has come, of `all`; with `all` 0 nobody knows
+pub func:progress = NIL(Ui->:ui, string:name, int64:done, int64:all) never fails {
+    drop known_as(ui, name);
+    int64:key = raw coming_key(ui);
+    Placed:p = raw place_of(ui, key);
+    Theme:t = ui.theme;
+    Look:l = raw look(raw box_style());
+    l.flags = WATCHES_SIZE | CUTS;
+    l.role = Role.ProgressBar;
+    l.back = raw mix(t.line, t.line_strong, 64i64);
+    l.radius = 3i64;
+    l.box.height = raw px(6i64);
+    l.box.least_w = raw px(60i64);
+    l.box.own = Place.Stretch;
+    discard(raw memo_of(ui, key));
+    int64:n = raw put_fixed(ui, l, 11520i64, 384i64);
+    drop name_node(ui, n, string_bytes(name));
+    ui.nodes[n].number = done;
+    ui.nodes[n].most = all;
+    int64:w = is (p.width > 0i64) : p.width : 0i64;
+    if (all > 0i64) {
+        int64:part = raw glide(ui, key, 0i64, (is (done > all) : all : (is (done < 0i64) : 0i64 : done)) * 65536i64 / all, MotionKind.Ease, 200i64);
+        drop draw_in(ui, n, raw drawn_quad(BoxQ6{ x0: 0i64, y0: 0i64, x1: (w * part) >> 16i64, y1: 384i64 }, t.accent, 3i64));
+    }
+    else {
+        ui.nodes[n].state = STATE_BUSY;
+        int64:turn = is (t.still) : 500000000i64 : ui.now % 1600000000i64;
+        int64:x = ((w + (w / 3i64)) * (turn / 1000i64)) / 1600000i64;
+        drop draw_in(ui, n, raw drawn_quad(BoxQ6{ x0: x - (w / 3i64), y0: 0i64, x1: x, y1: 384i64 }, t.accent, 3i64));
+        if (!t.still) { drop wake_by(ui, ui.now); }
+    }
+    pass NIL;
+};
+
+// --- Hints that come when the pointer rests on something
+pub func:tip = NIL(Ui->:ui, int64:key, fixed uint8[]:text) never fails {
+    if ((text.len == 0i64) || (ui.pressed != 0i64) || !(raw is_hovered(ui, key))) { pass NIL; }
+    int64:at = ui.hover_since + 550000000i64;
+    if (ui.now < at) { drop wake_by(ui, at); pass NIL; }
+    int64:n = raw node_of_key(ui, key);
+    if (n < 0i64) { pass NIL; }
+    ui.given_key = 104729i64;
+    Look:l = raw look(raw row_style(0i64));
+    l.flags = NO_HITS;
+    l.role = Role.ToolTip;
+    l.back = raw mix(ui.theme.raised, ui.theme.text, 16i64);
+    l.line = ui.theme.line;
+    l.radius = 5i64;
+    l.raise = 1i64;
+    l.box.border = raw all_sides(1i64);
+    l.box.padding = raw sides(8i64, 5i64);
+    l.box.most_w = raw px(320i64);
+    UiLayer:y = raw beside(n, Side.Below);
+    y.gap = 384i64;
+    discard(raw open_layer(ui, l, y));
+    TextLook:x = raw text_look(ui);
+    x.size = ui.theme.small_size;
+    discard(raw put_text(ui, text, x));
+    drop close_box(ui);
+    pass NIL;
+};

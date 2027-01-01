@@ -1,0 +1,102 @@
+mod:tk_numbers;
+
+// Small functions of the toolkit for tests/tk*.py. What n[0] says: 1 the colours of theme n[1], with the accent n[2] when that isn't 0; 2 the contrast of pairs of colours; 3 where a motion is at many moments; 4 heights of rows; 5 keys by their names; 6 how well texts answer.
+use "./batch.npk".*;
+use "./words.npk".*;
+use "../src/ui/theme.npk".*;
+use "../src/ui/motion.npk".*;
+use "../src/ui/events.npk".*;
+use "../src/ui/row_heights.npk".*;
+use "../src/ui/views.npk".{match_score};
+use "../src/contracts/ui_errors.npk".*;
+use "../src/contracts/render_errors.npk".*;
+
+func:n_at = int64(fixed uint8[]:b, int64:i) never fails { pass (raw get64(b, 8i64 * i)); };
+func:put_theme = NIL(Out->:o, Theme->:t) never fails {
+    uint32[21]:all = [t.page, t.panel, t.raised, t.sunken, t.hover, t.press, t.chosen, t.mark, t.text, t.soft, t.faint, t.line_strong, t.accent, t.accent_hover, t.accent_press, t.on_accent, t.accent_text, t.good, t.warn, t.bad, t.bad_fill];
+    int64:i = 0i64;
+    while (i < 21i64) decreases (21i64 - i) { drop put64(o, all[i] => int64); i = i + 1i64; }
+    i = 0i64;
+    while (i < 12i64) decreases (12i64 - i) { drop put64(o, t.code[i] => int64); i = i + 1i64; }
+    pass NIL;
+};
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    fixed uint8[]:all = file.bytes[0i64...file.bytes.len];
+    int64:at = 0i64;
+    while (at < all.len) decreases (all.len - at) {
+        Case:c = raw case_at(all, at);
+        at = c.to;
+        fixed uint8[]:b = all[c.from...c.to];
+        int64:count = b.len / 8i64;
+        Out:o = raw out_make();
+        int64:took = 0i64;
+        int64:changed = 0i64;
+        if (c.n[0i64] == 1i64) {
+            Theme:t = is (c.n[1i64] == 0i64) : raw dark_theme() : (is (c.n[1i64] == 1i64) : raw light_theme() : raw contrast_theme());
+            if (c.n[2i64] != 0i64) { t = raw with_accent(t, c.n[2i64] =>! uint32); }
+            drop put_theme(@o, @t);
+        }
+        else if (c.n[0i64] == 2i64) { int64:i = 0i64; while (i + 1i64 < count) decreases (count - i) { drop put64(@o, raw contrast_of((raw n_at(b, i)) =>! uint32, (raw n_at(b, i + 1i64)) =>! uint32)); i = i + 2i64; } }
+        else if (c.n[0i64] == 3i64) {
+            Motion:m = Motion{ kind: is (c.n[1i64] == 0i64) : MotionKind.Ease : MotionKind.Spring, from: c.n[2i64], to: c.n[3i64], speed: c.n[4i64], began: 0i64, time_ns: c.n[5i64] };
+            int64:i = 0i64;
+            while (i < count) decreases (count - i) { MotionNow:n = raw motion_at(@m, raw n_at(b, i)); drop put64(@o, n.value); drop put64(@o, n.speed); i = i + 1i64; }
+        }
+        else if (c.n[0i64] == 4i64) {
+            // n[1] rows of n[2]; then 1 row height, 2 row, 3 y, 4 row gone come: three numbers each
+            int64:began = mono_now();
+            RowHeights:h = raw row_heights(c.n[1i64], c.n[2i64]);
+            if (c.n[3i64] == 1i64) { took = mono_now() - began; }
+            began = mono_now();
+            int64:i = 0i64;
+            while (i + 3i64 < count) decreases (count - i) {
+                int64:what = raw n_at(b, i);
+                int64:x = raw n_at(b, i + 1i64);
+                int64:y = raw n_at(b, i + 2i64);
+                if (what == 1i64) { drop set_height(@h, x, y); }
+                if (what == 2i64) { drop put64(@o, raw top_of(@h, x)); }
+                if (what == 3i64) { drop put64(@o, raw row_at(@h, x)); }
+                if (what == 4i64) { drop change_rows(@h, x, y, raw n_at(b, i + 3i64)); drop put64(@o, raw rows_in(@h)); }
+                i = i + 4i64;
+            }
+            if (c.n[3i64] == 1i64) { changed = mono_now() - began; }
+        }
+        else if (c.n[0i64] == 5i64) { KeyChords:k = raw key_chords(b); drop put64(@o, k.first.key); drop put64(@o, k.first.mods); drop put64(@o, k.second.key); drop put64(@o, k.second.mods); drop put64(@o, is (k.ok) : 1i64 : 0i64); }
+        else if (c.n[0i64] == 6i64) { drop put64(@o, raw match_score(b[0i64...c.n[1i64]], b[c.n[1i64]...b.len])); }
+        drop answer(took, changed, 0i64, 0i64, o.bytes[0i64...o.n]);
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (ShapeStaleHandle)  { exit 120i32; },
+        (ShapeBadRange)     { exit 121i32; },
+        (ShapeNoSlot)       { exit 122i32; },
+        (ShapeBadFont)      { exit 123i32; },
+        (ShapeTooLarge)     { exit 124i32; },
+        (BidiParaTooLong)   { exit 126i32; },
+        (BidiNoSlot)        { exit 127i32; },
+        (BidiStaleHandle)   { exit 128i32; },
+        (BidiBadRange)      { exit 129i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 101i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 102i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

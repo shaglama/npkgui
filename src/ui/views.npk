@@ -1,0 +1,469 @@
+mod:views;
+
+// Lists of any length, tables, trees, tabs, and how a window is divided. Of a list only the rows are described that can be seen: the program is told which.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6};
+use "../system/hash_index.npk".*;
+use "../system/os_files.npk".{add_all};
+use "../text/paragraph.npk".{TextAlign, TextWrap, TextOverflow};
+use "./box_style.npk".*;
+use "./theme.npk".*;
+use "./motion.npk".*;
+use "./events.npk".*;
+use "./ui.npk".*;
+use "./controls.npk".*;
+use "./menus.npk".{line_of, TextLines};
+use "./row_heights.npk".*;
+
+func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
+
+// --- Rows
+#[derive(Copy)]
+pub struct:RowsSeen = { int64:key; int64:first; int64:last; };          // from the first to before the last
+fixed int64:MORE_ROWS = 4i64;                   // above and below what is seen, so that a quick turn of the wheel finds them
+func:rows_look = Look(Role:role, int64:flags) never fails {
+    Look:l = raw look(raw fill_style(raw column_style(0i64)));
+    l.flags = SCROLLS | BLOCKS | WATCHES_SIZE | flags;
+    l.role = role;
+    l.box.overflow_x = Overflow.Hidden;
+    l.radius = 4i64;
+    pass l;
+};
+func:gap_of_rows = NIL(Ui->:ui, int64:height) never fails {
+    Look:l = raw look(raw box_style());
+    l.box.height = raw q6(1i64) & 0i64;
+    l.box.shrink = 0i64;
+    discard(raw put_fixed(ui, l, 0i64, height));
+    pass NIL;
+};
+// Opens a list of `count` rows that are all as high, in logical pixels. The program describes the rows from `first` to before `last`, each with open_row, and then calls close_rows
+pub func:open_rows = RowsSeen(Ui->:ui, string:name, int64:count, int64:row_height, Role:role) never fails {
+    drop known_as(ui, name);
+    int64:key = raw coming_key(ui);
+    Placed:p = raw place_of(ui, key);
+    int64:h = row_height << 6i64;
+    int64:room = is (p.room_h > 0i64) : p.room_h : ui.height;
+    int64:first = raw higher((p.scroll_y / h) - MORE_ROWS, 0i64);
+    int64:last = raw lower(((p.scroll_y + room) / h) + 1i64 + MORE_ROWS, count);
+    first = raw lower(first, raw higher(last, 0i64));
+    discard(raw open_box(ui, raw rows_look(role, FOCUSES | TAKES_ENTER)));
+    drop name_node(ui, raw open_node(ui), string_bytes(name));
+    drop keep(ui, key, 0i64, count);
+    drop keep(ui, key, 1i64, last);
+    drop keep(ui, key, 2i64, h);
+    ui.given_key = 3i64;
+    drop gap_of_rows(ui, first * h);
+    pass RowsSeen{ key: key, first: first, last: last };
+};
+pub func:close_rows = NIL(Ui->:ui) never fails {
+    int64:key = ui.nodes[raw open_node(ui)].key;
+    ui.given_key = 5i64;
+    drop gap_of_rows(ui, raw higher((raw kept(ui, key, 0i64)) - (raw kept(ui, key, 1i64)), 0i64) * (raw kept(ui, key, 2i64)));
+    drop close_box(ui);
+    pass NIL;
+};
+// So that a row can be seen
+pub func:show_row = NIL(Ui->:ui, int64:key, int64:row) never fails { int64:h = raw kept(ui, key, 2i64); drop scroll_into_view(ui, key, false, row * h, (row + 1i64) * h, 0i64); pass NIL; };
+// The keys of a list: where the one that is chosen goes. Says whether that is another one now
+pub func:row_keys = bool(Ui->:ui, int64:key, int64:count, int64->:chosen) never fails {
+    int64:was = <-chosen;
+    Placed:p = raw place_of(ui, key);
+    int64:page = raw higher((p.room_h / (raw higher(raw kept(ui, key, 2i64), 64i64))) - 1i64, 1i64);
+    if (raw key_pressed(ui, key, KEY_DOWN, 0i64)) { <-chosen = (<-chosen) + 1i64; }
+    if (raw key_pressed(ui, key, KEY_UP, 0i64)) { <-chosen = is ((<-chosen) < 0i64) : count - 1i64 : (<-chosen) - 1i64; }
+    if (raw key_pressed(ui, key, KEY_PAGE_DOWN, 0i64)) { <-chosen = (<-chosen) + page; }
+    if (raw key_pressed(ui, key, KEY_PAGE_UP, 0i64)) { <-chosen = (<-chosen) - page; }
+    if (raw key_pressed(ui, key, KEY_HOME, 0i64)) { <-chosen = 0i64; }
+    if (raw key_pressed(ui, key, KEY_END, 0i64)) { <-chosen = count - 1i64; }
+    if ((<-chosen) != was) { <-chosen = raw higher(raw lower(<-chosen, count - 1i64), is (was < 0i64) : 0i64 : raw lower(0i64, count - 1i64)); drop show_row(ui, key, raw higher(<-chosen, 0i64)); }
+    pass (<-chosen) != was;
+};
+#[derive(Copy)]
+pub struct:RowUsed = { bool:clicked; bool:twice; bool:hovered; int64:key; };
+// One row, with its number in the list. What is in it follows, and close_box
+pub func:open_row = RowUsed(Ui->:ui, int64:i, bool:chosen, Role:role) never fails {
+    int64:list = raw open_node(ui);
+    int64:list_key = ui.nodes[list].key;
+    int64:h = raw kept(ui, list_key, 2i64);
+    drop numbered(ui, i);
+    int64:key = raw coming_key(ui);
+    bool:hovered = raw is_hovered(ui, key);
+    bool:here = ui.focus == list_key;
+    Theme:t = ui.theme;
+    Look:l = raw look(raw row_style(6i64));
+    l.flags = CLICKS | BLOCKS;
+    l.role = role;
+    l.state = is (chosen) : STATE_CHOSEN : 0i64;
+    l.radius = 4i64;
+    l.back = is (chosen) : (is (here && ui.active) : t.chosen : t.press) : (is (hovered) : t.hover : 0u32);
+    l.box.height = raw q6(h);
+    l.box.shrink = 0i64;
+    l.box.padding = raw sides(8i64, 0i64);
+    discard(raw open_box(ui, l));
+    int64:n = raw open_node(ui);
+    ui.nodes[n].place_in = i + 1i64;
+    int64:all = raw kept(ui, list_key, 0i64);
+    ui.nodes[n].of_all = all;
+    bool:clicked = raw went_down_on(ui, key);
+    if (clicked) { ui.focus = list_key; }
+    pass RowUsed{ clicked: clicked && (ui.press_button == BUTTON_LEFT), twice: clicked && (ui.press_button == BUTTON_LEFT) && (ui.presses == 2i64), hovered: hovered, key: key };
+};
+// The same for rows that are as high as what is in them: `heights` keeps what is known of them, and what was guessed is put right when a row is seen
+pub func:open_tall_rows = RowsSeen(Ui->:ui, string:name, RowHeights->:heights) never fails {
+    drop known_as(ui, name);
+    int64:key = raw coming_key(ui);
+    Placed:p = raw place_of(ui, key);
+    int64:count = raw rows_in(heights);
+    int64:room = is (p.room_h > 0i64) : p.room_h : ui.height;
+    int64:was = raw kept(ui, key, 3i64) - 1i64;
+    int64:until = raw kept(ui, key, 1i64);
+    // What was seen the last time has its real height now. What is above the first row that is seen doesn't move it
+    int64:i = raw higher(was, 0i64);
+    int64:anchor = raw row_at(heights, p.scroll_y);
+    int64:shift = 0i64;
+    while ((was >= 0i64) && (i < raw lower(until, count))) decreases (count - i) {
+        int64:m = raw find_memo(ui, raw mixed(key, raw mixed(7919i64, i)));
+        if (m >= 0i64) {
+            int64:h = ui.memos[m].height;
+            if (h > 0i64) { int64:before = raw height_of(heights, i); if (h != before) { drop set_height(heights, i, h); if (i < anchor) { shift = shift + h - before; } ui.again = true; } }
+        }
+        i = i + 1i64;
+    }
+    int64:y = p.scroll_y + shift;
+    if (shift != 0i64) { int64:m = raw memo_of(ui, key); ui.memos[m].scroll_y.from = ui.memos[m].scroll_y.from + shift; ui.memos[m].scroll_y.to = ui.memos[m].scroll_y.to + shift; }
+    int64:first = raw higher((raw row_at(heights, y)) - MORE_ROWS, 0i64);
+    int64:last = raw lower((raw row_at(heights, y + room)) + 1i64 + MORE_ROWS, count);
+    discard(raw open_box(ui, raw rows_look(Role.ListBox, FOCUSES | TAKES_ENTER)));
+    drop name_node(ui, raw open_node(ui), string_bytes(name));
+    drop keep(ui, key, 0i64, count);
+    drop keep(ui, key, 1i64, last);
+    drop keep(ui, key, 3i64, first + 1i64);
+    drop keep(ui, key, 4i64, (raw top_of(heights, count)) - (raw top_of(heights, last)));
+    ui.given_key = 3i64;
+    drop gap_of_rows(ui, raw top_of(heights, first));
+    pass RowsSeen{ key: key, first: first, last: last };
+};
+pub func:close_tall_rows = NIL(Ui->:ui) never fails {
+    int64:key = ui.nodes[raw open_node(ui)].key;
+    ui.given_key = 5i64;
+    drop gap_of_rows(ui, raw kept(ui, key, 4i64));
+    drop close_box(ui);
+    pass NIL;
+};
+// The box of a row in such a list
+pub func:open_tall_row = int64(Ui->:ui, int64:i) never fails {
+    drop numbered(ui, i);
+    Look:l = raw look(raw column_style(4i64));
+    l.flags = BLOCKS;
+    l.box.shrink = 0i64;
+    l.role = Role.Option;
+    int64:key = raw open_box(ui, l);
+    int64:n = raw open_node(ui);
+    ui.nodes[n].place_in = i + 1i64;
+    pass key;
+};
+
+// --- Trees: the program has a list of what can be seen of it, with how deep each entry is
+#[derive(Copy)]
+pub struct:TreeEntry = { int64:depth; bool:can_open; bool:is_open; };
+#[derive(Copy)]
+pub struct:TreeUsed = { bool:clicked; bool:twice; bool:turned; int64:key; };      // `turned`: it should be opened or shut
+// One entry with its text and icon. `i` is its number in the list that open_rows has opened
+pub func:tree_row = TreeUsed(Ui->:ui, int64:i, TreeEntry:e, string:picture, fixed uint8[]:text, bool:chosen) never fails {
+    int64:list_key = ui.nodes[raw open_node(ui)].key;
+    Theme:t = ui.theme;
+    RowUsed:r = raw open_row(ui, i, chosen, Role.TreeItem);
+    int64:n = raw open_node(ui);
+    drop name_node(ui, n, text);
+    ui.nodes[n].level = e.depth + 1i64;
+    ui.nodes[n].state = ui.nodes[n].state | (is (e.can_open) : STATE_CAN_OPEN : 0i64) | (is (e.is_open) : STATE_OPEN : 0i64);
+    int64:d = 0i64;
+    while (d < raw lower(e.depth, 40i64)) decreases (e.depth - d) {
+        // Lines that show what belongs to what
+        Look:l = raw look(raw box_style());
+        l.box.width = raw px(1i64);
+        l.box.height = raw percent(100i64);
+        l.box.shrink = 0i64;
+        l.box.margin = Sides{ left: 448i64, top: 0i64, right: 192i64, bottom: 0i64 };
+        l.back = t.line;
+        discard(raw put_box(ui, l));
+        d = d + 1i64;
+    }
+    bool:turned = false;
+    if (e.can_open) {
+        Look:a = raw look(raw row_style(0i64));
+        a.flags = CLICKS | BLOCKS | KEEPS_FOCUS;
+        a.box.shrink = 0i64;
+        int64:own = raw open_box(ui, a);
+        drop icon(ui, is (e.is_open) : "chevron-down" : "chevron-right", 16i64, t.soft);
+        drop close_box(ui);
+        turned = raw went_down_on(ui, own);
+    }
+    else { drop space(ui, 16i64); }
+    if (string_bytes(picture).len > 0i64) { drop icon(ui, picture, 16i64, t.soft); }
+    TextLook:x = raw text_look(ui);
+    x.wrap = TextWrap.None;
+    x.overflow = TextOverflow.EllipsisEnd;
+    x.most_lines = 1i64;
+    x.look.box.least_w = raw px(0i64);
+    int64:k = raw put_text(ui, text, x);
+    ui.nodes[k].role = Role.None;
+    drop close_box(ui);
+    if (chosen && e.can_open) {
+        if (!e.is_open && (raw key_pressed(ui, list_key, KEY_RIGHT, 0i64))) { turned = true; }
+        if (e.is_open && (raw key_pressed(ui, list_key, KEY_LEFT, 0i64))) { turned = true; }
+    }
+    bool:entered = chosen && ((raw key_pressed(ui, list_key, KEY_ENTER, 0i64)) || (raw key_pressed(ui, list_key, KEY_SPACE, 0i64)));
+    pass TreeUsed{ clicked: r.clicked, twice: r.twice || entered, turned: turned, key: r.key };
+};
+
+// --- Tables: a header whose columns can be made wider, and rows with cells as wide
+#[derive(Copy)]
+pub struct:TableUsed = { int64:key; int64:sorted_by; };      // `sorted_by`: the column whose title was clicked, or -1
+// `columns` are lines "Title|width". Cells have the same width as the title above them
+pub func:table_header = TableUsed(Ui->:ui, string:name, string:columns, int64:sorted, bool:down) never fails {
+    drop known_as(ui, name);
+    Theme:t = ui.theme;
+    Look:l = raw look(raw row_style(0i64));
+    l.role = Role.Row;
+    l.back = t.panel;
+    l.line = t.line;
+    l.box.border = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: 64i64 };
+    l.box.padding = raw sides(8i64, 0i64);
+    l.box.height = raw px(30i64);
+    l.box.shrink = 0i64;
+    int64:key = raw open_box(ui, l);
+    drop name_node(ui, raw open_node(ui), string_bytes(name));
+    fixed uint8[]:all = string_bytes(columns);
+    int64:used = -1i64;
+    int64:at = 0i64;
+    int64:c = 0i64;
+    while (at < all.len) decreases (all.len - at) {
+        TextLines:w = raw line_of(all, at);
+        int64:bar = w.from;
+        while (bar < w.to) decreases (w.to - bar) { if (all[bar] == 124u8) { break; } bar = bar + 1i64; }
+        int64:width = 0i64;
+        int64:i = bar + 1i64;
+        while (i < w.to) decreases (w.to - i) { width = (width * 10i64) + (all[i] => int64) - 48i64; i = i + 1i64; }
+        int64:mine = raw width_key(key, c);
+        int64:now = raw kept(ui, mine, 0i64);
+        if (now == 0i64) { now = raw higher(width, 24i64); drop keep(ui, mine, 0i64, now); }
+        drop numbered(ui, c);
+        Look:h = raw look(raw row_style(4i64));
+        h.flags = CLICKS | BLOCKS;
+        h.role = Role.ColumnHeader;
+        h.box.width = raw px(now - 7i64);
+        h.box.shrink = 0i64;
+        h.box.height = raw px(29i64);
+        int64:own = raw open_box(ui, h);
+        drop name_node(ui, raw open_node(ui), all[w.from...bar]);
+        TextLook:x = raw text_look(ui);
+        x.size = t.small_size;
+        x.weight = 600i64;
+        x.color = is (raw is_hovered(ui, own)) : t.text : t.soft;
+        x.wrap = TextWrap.None;
+        x.overflow = TextOverflow.EllipsisEnd;
+        x.most_lines = 1i64;
+        x.look.box.least_w = raw px(0i64);
+        int64:k = raw put_text(ui, all[w.from...bar], x);
+        ui.nodes[k].role = Role.None;
+        if (sorted == c) { drop icon(ui, is (down) : "chevron-down" : "chevron-up", 14i64, t.soft); }
+        drop close_box(ui);
+        if (raw was_clicked(ui, own)) { used = c; }
+        // Between two columns: pulled, it makes the left one wider
+        drop numbered(ui, c + 1000i64);
+        int64:grip = raw coming_key(ui);
+        Look:g = raw look(raw row_style(0i64));
+        g.flags = DRAGS | BLOCKS;
+        g.pointer = Pointer.ResizeX;
+        g.box.width = raw px(7i64);
+        g.box.height = raw px(29i64);
+        g.box.shrink = 0i64;
+        g.box.along = Place.Center;
+        if (raw went_down_on(ui, grip)) { drop keep(ui, mine, 1i64, now); }
+        if ((raw is_held(ui, grip)) && (ui.event.kind == UiEventKind.PointerMove)) { drop keep(ui, mine, 0i64, raw higher((raw kept(ui, mine, 1i64)) + ((ui.pointer_x - ui.press_x) / 64i64), 24i64)); ui.again = true; }
+        discard(raw open_box(ui, g));
+        Look:s = raw look(raw box_style());
+        s.box.width = raw px(1i64);
+        s.box.height = raw px(15i64);
+        s.back = is ((raw is_hovered(ui, grip)) || (raw is_held(ui, grip))) : t.accent : t.line;
+        discard(raw put_box(ui, s));
+        drop close_box(ui);
+        c = c + 1i64;
+        at = w.next;
+        if (w.next <= w.from) { break; }
+    }
+    drop close_box(ui);
+    pass TableUsed{ key: key, sorted_by: used };
+};
+func:width_key = int64(int64:table, int64:column) pure never fails { pass (raw mixed(table, 67867967i64 + column)) | 1i64; };
+// One cell of a row that open_row has opened, in the column of the table with this key
+pub func:table_cell = NIL(Ui->:ui, int64:table, int64:column, fixed uint8[]:text, TextAlign:align, uint32:color) never fails {
+    TextLook:x = raw text_look(ui);
+    x.color = color;
+    x.align = align;
+    x.wrap = TextWrap.None;
+    x.overflow = TextOverflow.EllipsisEnd;
+    x.most_lines = 1i64;
+    x.look.role = Role.Cell;
+    x.look.box.width = raw px(raw kept(ui, raw width_key(table, column), 0i64));
+    x.look.box.margin = Sides{ left: 0i64, top: 0i64, right: -384i64, bottom: 0i64 };
+    x.look.box.padding = Sides{ left: 0i64, top: 0i64, right: 448i64, bottom: 0i64 };
+    x.look.box.shrink = 0i64;
+    discard(raw put_text(ui, text, x));
+    pass NIL;
+};
+
+// --- Tabs. `names` are lines of text. Says whether another one was chosen
+pub func:tabs = bool(Ui->:ui, string:names, int64->:value) never fails {
+    Theme:t = ui.theme;
+    Look:l = raw look(raw row_style(2i64));
+    l.role = Role.TabList;
+    l.flags = FOCUSES | TAKES_ENTER | RING;
+    l.radius = 4i64;
+    l.line = t.line;
+    l.box.border = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: 64i64 };
+    l.box.shrink = 0i64;
+    int64:key = raw open_box(ui, l);
+    fixed uint8[]:all = string_bytes(names);
+    int64:was = <-value;
+    int64:count = 0i64;
+    int64:at = 0i64;
+    while (at < all.len) decreases (all.len - at) {
+        TextLines:w = raw line_of(all, at);
+        drop numbered(ui, count);
+        int64:own = raw coming_key(ui);
+        bool:mine = (<-value) == count;
+        int64:share = raw glide(ui, own, 1i64, is (mine) : 256i64 : 0i64, MotionKind.Ease, 140i64);
+        Look:b = raw look(raw row_style(0i64));
+        b.flags = CLICKS | BLOCKS;
+        b.role = Role.Tab;
+        b.state = is (mine) : STATE_CHOSEN : 0i64;
+        b.box.padding = Sides{ left: 768i64, top: 448i64, right: 768i64, bottom: 320i64 };
+        b.box.border = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: 128i64 };
+        b.line = raw see_through(t.accent_text, share);
+        discard(raw open_box(ui, b));
+        drop name_node(ui, raw open_node(ui), all[w.from...w.to]);
+        TextLook:x = raw text_look(ui);
+        x.wrap = TextWrap.None;
+        x.weight = 500i64;
+        x.color = raw mix(is (raw is_hovered(ui, own)) : t.text : t.soft, t.text, share);
+        int64:k = raw put_text(ui, all[w.from...w.to], x);
+        ui.nodes[k].role = Role.None;
+        drop close_box(ui);
+        if (raw was_clicked(ui, own)) { <-value = count; }
+        count = count + 1i64;
+        at = w.next;
+        if (w.next <= w.from) { break; }
+    }
+    if ((raw key_pressed(ui, key, KEY_RIGHT, 0i64)) && ((<-value) + 1i64 < count)) { <-value = (<-value) + 1i64; }
+    if ((raw key_pressed(ui, key, KEY_LEFT, 0i64)) && ((<-value) > 0i64)) { <-value = (<-value) - 1i64; }
+    drop close_box(ui);
+    pass (<-value) != was;
+};
+
+// --- What lies between two parts of a window: pulled, it makes the one before it larger. `size` is how large that is, in logical pixels; with `behind` it belongs to the part behind
+pub func:splitter = bool(Ui->:ui, string:name, int64->:size, int64:least, int64:most, bool:behind) never fails {
+    drop known_as(ui, name);
+    int64:around = raw open_node(ui);
+    bool:across = ui.tree.nodes[around].style.flow == Flow.Row;
+    int64:key = raw coming_key(ui);
+    int64:was = <-size;
+    int64:sign = is (behind) : -1i64 : 1i64;
+    if (raw went_down_on(ui, key)) { drop keep(ui, key, 0i64, <-size); }
+    if ((raw is_held(ui, key)) && (ui.event.kind == UiEventKind.PointerMove)) { int64:by = is (across) : ui.pointer_x - ui.press_x : ui.pointer_y - ui.press_y; <-size = (raw kept(ui, key, 0i64)) + (sign * (by / 64i64)); ui.again = true; }
+    if (raw key_pressed(ui, key, is (across) : KEY_LEFT : KEY_UP, 0i64)) { <-size = (<-size) - (16i64 * sign); }
+    if (raw key_pressed(ui, key, is (across) : KEY_RIGHT : KEY_DOWN, 0i64)) { <-size = (<-size) + (16i64 * sign); }
+    <-size = raw higher(raw lower(<-size, most), least);
+    Theme:t = ui.theme;
+    int64:share = raw glide(ui, key, 0i64, is ((raw is_held(ui, key)) || (raw is_hovered(ui, key))) : 256i64 : 0i64, MotionKind.Ease, 120i64);
+    // One pixel is seen, and seven can be caught
+    Look:l = raw look(raw box_style());
+    l.flags = DRAGS | FOCUSES | BLOCKS;
+    l.role = Role.Separator;
+    l.pointer = is (across) : Pointer.ResizeX : Pointer.ResizeY;
+    l.box.shrink = 0i64;
+    l.box.own = Place.Stretch;
+    l.box.basis = raw px(7i64);
+    l.box.margin = is (across) : Sides{ left: -192i64, top: 0i64, right: -192i64, bottom: 0i64 } : Sides{ left: 0i64, top: -192i64, right: 0i64, bottom: -192i64 };
+    discard(raw put_box(ui, l));
+    int64:n = raw last_node(ui);
+    drop name_node(ui, n, string_bytes(name));
+    ui.nodes[n].number = <-size;
+    ui.nodes[n].least = least;
+    ui.nodes[n].most = most;
+    Placed:p = raw place_of(ui, key);
+    bool:ringed = ui.ring && (ui.focus == key);
+    int64:grow = is (ringed) : 64i64 : (share * 32i64) >> 8i64;
+    BoxQ6:b = is (across) : BoxQ6{ x0: 192i64 - grow, y0: 0i64, x1: 256i64 + grow, y1: p.height } : BoxQ6{ x0: 0i64, y0: 192i64 - grow, x1: p.width, y1: 256i64 + grow };
+    ui.nodes[n].flags = ui.nodes[n].flags | WATCHES_SIZE;
+    drop draw_in(ui, n, raw drawn_quad(b, raw mix(t.line, t.accent, is (ringed) : 256i64 : share), 0i64));
+    pass (<-size) != was;
+};
+
+// --- Finding by a few letters
+// How well `text` answers to `asked`: 0 not at all. All letters have to be there in this order; at the beginning of words and next to each other they count more
+pub func:match_score = int64(fixed uint8[]:text, fixed uint8[]:asked) never fails {
+    if (asked.len == 0i64) { pass 1i64; }
+    int64:best = 0i64;
+    int64:start = 0i64;
+    while (start < text.len) decreases (text.len - start) {
+        if ((raw small(text[start])) == (raw small(asked[0i64]))) {
+            // From here as far on as it takes
+            int64:score = 1i64;
+            int64:k = 0i64;
+            int64:i = start;
+            int64:before = -2i64;
+            while ((i < text.len) && (k < asked.len)) decreases (text.len - i) {
+                if ((raw small(text[i])) == (raw small(asked[k]))) {
+                    score = score + 10i64;
+                    if (i == before + 1i64) { score = score + 15i64; }
+                    if (raw begins_word(text, i)) { score = score + 20i64; }
+                    if (i == 0i64) { score = score + 10i64; }
+                    if (text[i] == asked[k]) { score = score + 1i64; }
+                    before = i;
+                    k = k + 1i64;
+                }
+                i = i + 1i64;
+            }
+            if (k == asked.len) { score = (score * 16i64) - (raw lower(text.len, 200i64)) - (raw lower(start, 100i64)); if (score > best) { best = raw higher(score, 1i64); } }
+            else { break; }                     // and from no later place either
+        }
+        start = start + 1i64;
+    }
+    pass best;
+};
+func:small = uint8(uint8:c) pure never fails { pass (is ((c >= 65u8) && (c <= 90u8)) : c + 32u8 : c); };
+func:begins_word = bool(fixed uint8[]:t, int64:i) never fails {
+    if (i == 0i64) { pass true; }
+    uint8:b = t[i - 1i64];
+    if ((b == 32u8) || (b == 95u8) || (b == 45u8) || (b == 47u8) || (b == 46u8) || (b == 58u8)) { pass true; }
+    pass (b >= 97u8) && (b <= 122u8) && (t[i] >= 65u8) && (t[i] <= 90u8);
+};
+#[derive(Copy)]
+pub struct:Ranked = { int64:score; int64:line; int64:from; int64:to; };
+// The lines that answer to what is asked, the best ones first
+pub func:rank_lines = List<Ranked>(fixed uint8[]:all, fixed uint8[]:asked, int64:most) never fails {
+    List<Ranked>:out = raw list_init::<Ranked>(16i64);
+    int64:at = 0i64;
+    int64:n = 0i64;
+    while (at < all.len) decreases (all.len - at) {
+        TextLines:w = raw line_of(all, at);
+        int64:bar = w.from;
+        while (bar < w.to) decreases (w.to - bar) { if (all[bar] == 9u8) { break; } bar = bar + 1i64; }
+        int64:s = raw match_score(all[w.from...bar], asked);
+        if (s > 0i64) {
+            // In its place among the best
+            int64:i = out.count;
+            if (i < most) { drop list_push(@out, Ranked{ score: s, line: n, from: w.from, to: w.to }); } else { i = most - 1i64; if (out[i].score >= s) { i = most; } }
+            if (i < most) {
+                while (i > 0i64) decreases i { if (out[i - 1i64].score >= s) { break; } out[i] = out[i - 1i64]; i = i - 1i64; }
+                out[i] = Ranked{ score: s, line: n, from: w.from, to: w.to };
+            }
+        }
+        n = n + 1i64;
+        at = w.next;
+        if (w.next <= w.from) { break; }
+    }
+    pass move(out);
+};

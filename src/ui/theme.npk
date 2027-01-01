@@ -1,0 +1,136 @@
+mod:theme;
+
+// Colours by what they are for, 0xAARRGGBB, and the few lengths that all widgets share. In each of the three themes everything that is read is at least 4.5 : 1 from what it can stand on, and 7 : 1 in the one with high contrast; edges that
+// show where something can be used are at least 3 : 1. tests/wp33_theme.py looks at every pair.
+#[derive(Copy)]
+pub enum:ThemeKind = { Dark; Light; Contrast; };
+#[derive(Copy)]
+pub enum:Scheme = { System; Dark; Light; Contrast; };        // what somebody wants: System is what the desktop says
+#[derive(Copy)]
+pub struct:Theme = {
+    ThemeKind:kind;
+    uint32:page;                                // behind everything
+    uint32:panel;                               // bars and side panes
+    uint32:raised;                              // menus, cards, dialogs
+    uint32:sunken;                              // where one can type
+    uint32:hover; uint32:press;                 // under the pointer, and while it is pressed
+    uint32:chosen;                              // rows that are chosen
+    uint32:mark;                                // text that is chosen
+    uint32:text; uint32:soft; uint32:faint;     // the last is for hints
+    uint32:line; uint32:line_strong;            // between things, and around what can be used
+    uint32:accent; uint32:accent_hover; uint32:accent_press; uint32:on_accent;
+    uint32:accent_text;                         // links
+    uint32:good; uint32:warn; uint32:bad; uint32:bad_fill;
+    uint32:shade;                               // over a window that waits for a dialog
+    uint32:shadow;
+    uint32[12]:code;                            // what source code is made of: see CodeInk
+    int64:radius;                               // of buttons and fields; lengths from here on in logical pixels
+    int64:text_size; int64:small_size; int64:code_size;
+    int64:height;                               // of a button or a field
+    bool:still;                                 // nothing moves by itself
+};
+// What the twelve colours of source code are for
+pub fixed int64:INK_KEYWORD = 0i64;
+pub fixed int64:INK_TYPE = 1i64;
+pub fixed int64:INK_FUNCTION = 2i64;
+pub fixed int64:INK_STRING = 3i64;
+pub fixed int64:INK_NUMBER = 4i64;
+pub fixed int64:INK_COMMENT = 5i64;
+pub fixed int64:INK_CONSTANT = 6i64;
+pub fixed int64:INK_FIELD = 7i64;
+pub fixed int64:INK_PARAMETER = 8i64;
+pub fixed int64:INK_OPERATOR = 9i64;
+pub fixed int64:INK_MACRO = 10i64;
+pub fixed int64:INK_BRACKET = 11i64;
+
+func:rgb = uint32(uint32:v) pure never fails { pass v | 4278190080u32; };
+pub func:dark_theme = Theme() never fails {
+    pass Theme{ kind: ThemeKind.Dark, page: raw rgb(1382172u32), panel: raw rgb(1777189u32), raised: raw rgb(2303791u32), sunken: raw rgb(1053206u32), hover: raw rgb(2764601u32), press: raw rgb(3291204u32), chosen: raw rgb(2506859u32), mark: raw rgb(2837376u32),
+        text: raw rgb(15264753u32), soft: raw rgb(12173517u32), faint: raw rgb(10726588u32), line: raw rgb(3027774u32), line_strong: raw rgb(7634578u32), accent: raw rgb(3108836u32), accent_hover: raw rgb(2647251u32), accent_press: raw rgb(2185664u32), on_accent: raw rgb(16777215u32),
+        accent_text: raw rgb(9419263u32), good: raw rgb(6015370u32), warn: raw rgb(15053908u32), bad: raw rgb(16747136u32), bad_fill: raw rgb(13187642u32), shade: 2566914048u32, shadow: 1879048192u32,
+        code: [raw rgb(12820991u32), raw rgb(8376808u32), raw rgb(9419263u32), raw rgb(10868362u32), raw rgb(15905402u32), raw rgb(10134709u32), raw rgb(15905402u32), raw rgb(15264753u32), raw rgb(15452580u32), raw rgb(12173517u32), raw rgb(16228292u32), raw rgb(12173517u32)],
+        radius: 6i64, text_size: 14i64, small_size: 12i64, code_size: 13i64, height: 32i64, still: false };
+};
+pub func:light_theme = Theme() never fails {
+    pass Theme{ kind: ThemeKind.Light, page: raw rgb(16777215u32), panel: raw rgb(16119544u32), raised: raw rgb(16777215u32), sunken: raw rgb(16777215u32), hover: raw rgb(15527666u32), press: raw rgb(14738409u32), chosen: raw rgb(14214911u32), mark: raw rgb(12178431u32),
+        text: raw rgb(1777447u32), soft: raw rgb(4673374u32), faint: raw rgb(5857648u32), line: raw rgb(14475237u32), line_strong: raw rgb(8620954u32), accent: raw rgb(2056150u32), accent_hover: raw rgb(1725634u32), accent_press: raw rgb(1395117u32), on_accent: raw rgb(16777215u32),
+        accent_text: raw rgb(1791942u32), good: raw rgb(1206074u32), warn: raw rgb(8213760u32), bad: raw rgb(11740702u32), bad_fill: raw rgb(12857387u32), shade: 1711276032u32, shadow: 771751936u32,
+        code: [raw rgb(8007615u32), raw rgb(746615u32), raw rgb(1791942u32), raw rgb(3042071u32), raw rgb(9914122u32), raw rgb(5923698u32), raw rgb(9914122u32), raw rgb(1777447u32), raw rgb(8014358u32), raw rgb(4673374u32), raw rgb(11018340u32), raw rgb(4673374u32)],
+        radius: 6i64, text_size: 14i64, small_size: 12i64, code_size: 13i64, height: 32i64, still: false };
+};
+pub func:contrast_theme = Theme() never fails {
+    pass Theme{ kind: ThemeKind.Contrast, page: raw rgb(0u32), panel: raw rgb(0u32), raised: raw rgb(657930u32), sunken: raw rgb(0u32), hover: raw rgb(2500134u32), press: raw rgb(3355443u32), chosen: raw rgb(14960u32), mark: raw rgb(19087u32),
+        text: raw rgb(16777215u32), soft: raw rgb(15790320u32), faint: raw rgb(13816530u32), line: raw rgb(11579568u32), line_strong: raw rgb(16777215u32), accent: raw rgb(16766976u32), accent_hover: raw rgb(16769869u32), accent_press: raw rgb(15122944u32), on_accent: raw rgb(0u32),
+        accent_text: raw rgb(16769357u32), good: raw rgb(7139482u32), warn: raw rgb(16765517u32), bad: raw rgb(16761531u32), bad_fill: raw rgb(16761531u32), shade: 3221225472u32, shadow: 0u32,
+        code: [raw rgb(14928127u32), raw rgb(10874623u32), raw rgb(12573183u32), raw rgb(12776873u32), raw rgb(16765088u32), raw rgb(13816530u32), raw rgb(16765088u32), raw rgb(16777215u32), raw rgb(16769986u32), raw rgb(15790320u32), raw rgb(16761565u32), raw rgb(15790320u32)],
+        radius: 4i64, text_size: 15i64, small_size: 13i64, code_size: 14i64, height: 34i64, still: false };
+};
+
+// --- How far two colours are from each other (WCAG 2.2: relative luminance), times 1000
+// Light of the 256 values of sRGB, with 16 fractional bits
+fixed uint32[256]:LIGHT = [0u32, 20u32, 40u32, 60u32, 80u32, 99u32, 119u32, 139u32, 159u32, 179u32, 199u32, 219u32, 241u32, 264u32, 288u32, 313u32, 340u32, 367u32, 396u32, 427u32, 458u32, 491u32, 526u32, 562u32, 599u32, 637u32, 677u32, 718u32, 761u32, 805u32, 851u32, 898u32, 947u32, 997u32, 1048u32, 1101u32, 1156u32, 1212u32, 1270u32, 1330u32, 1391u32, 1453u32, 1517u32, 1583u32, 1651u32, 1720u32, 1791u32, 1863u32, 1937u32, 2013u32, 2090u32, 2170u32, 2250u32, 2333u32, 2418u32, 2504u32, 2592u32, 2681u32, 2773u32, 2866u32, 2961u32, 3058u32, 3157u32, 3258u32, 3360u32, 3464u32, 3570u32, 3678u32, 3788u32, 3900u32, 4014u32, 4129u32, 4247u32, 4366u32, 4488u32, 4611u32, 4736u32, 4864u32, 4993u32, 5124u32, 5257u32, 5392u32, 5530u32, 5669u32, 5810u32, 5953u32, 6099u32, 6246u32, 6395u32, 6547u32, 6701u32, 6856u32, 7014u32, 7174u32, 7336u32, 7500u32, 7666u32, 7834u32, 8004u32, 8177u32, 8352u32, 8529u32, 8708u32, 8889u32, 9072u32, 9258u32, 9446u32, 9636u32, 9828u32, 10022u32, 10219u32, 10418u32, 10619u32, 10822u32, 11028u32, 11236u32, 11446u32, 11658u32, 11873u32, 12090u32, 12309u32, 12531u32, 12754u32, 12981u32, 13209u32, 13440u32, 13673u32, 13909u32, 14147u32, 14387u32, 14629u32, 14874u32, 15122u32, 15372u32, 15624u32, 15878u32, 16135u32, 16394u32, 16656u32, 16920u32, 17187u32, 17456u32, 17727u32, 18001u32, 18278u32, 18556u32, 18838u32, 19121u32, 19408u32, 19696u32, 19988u32, 20281u32, 20578u32, 20876u32, 21178u32, 21481u32, 21788u32, 22096u32, 22408u32, 22722u32, 23038u32, 23357u32, 23679u32, 24003u32, 24329u32, 24659u32, 24991u32, 25325u32, 25662u32, 26002u32, 26344u32, 26689u32, 27036u32, 27387u32, 27739u32, 28095u32, 28453u32, 28813u32, 29177u32, 29543u32, 29911u32, 30283u32, 30657u32, 31033u32, 31413u32, 31795u32, 32180u32, 32567u32, 32957u32, 33350u32, 33746u32, 34144u32, 34545u32, 34949u32, 35355u32, 35765u32, 36177u32, 36591u32, 37009u32, 37429u32, 37852u32, 38278u32, 38707u32, 39138u32, 39572u32, 40009u32, 40449u32, 40892u32, 41337u32, 41786u32, 42237u32, 42691u32, 43147u32, 43607u32, 44069u32, 44534u32, 45003u32, 45474u32, 45947u32, 46424u32, 46904u32, 47386u32, 47871u32, 48360u32, 48851u32, 49345u32, 49842u32, 50342u32, 50844u32, 51350u32, 51859u32, 52370u32, 52884u32, 53402u32, 53922u32, 54445u32, 54972u32, 55501u32, 56033u32, 56568u32, 57106u32, 57647u32, 58191u32, 58738u32, 59288u32, 59841u32, 60397u32, 60956u32, 61518u32, 62083u32, 62651u32, 63222u32, 63796u32, 64373u32, 64953u32, 65536u32];
+// 0 to 65536
+pub func:luminance = int64(uint32:c) pure never fails {
+    int64:r = LIGHT[((c >> 16u32) & 255u32) => int64] => int64;
+    int64:g = LIGHT[((c >> 8u32) & 255u32) => int64] => int64;
+    int64:b = LIGHT[(c & 255u32) => int64] => int64;
+    pass ((r * 13933i64) + (g * 46871i64) + (b * 4732i64) + 32768i64) >> 16i64;
+};
+pub func:contrast_of = int64(uint32:a, uint32:b) pure never fails {
+    int64:x = raw luminance(a);
+    int64:y = raw luminance(b);
+    int64:high = is (x > y) : x : y;
+    int64:low = is (x > y) : y : x;
+    pass ((high + 3277i64) * 1000i64) / (low + 3277i64);
+};
+// From `a` to `b`: `share` of 256 is b's. Of what one sees, not of light: for what fades
+pub func:mix = uint32(uint32:a, uint32:b, int64:share) pure never fails {
+    int64:s = is (share < 0i64) : 0i64 : (is (share > 256i64) : 256i64 : share);
+    uint32:r = 0u32;
+    uint32:at = 0u32;
+    while (at < 32u32) decreases ((32u32 - at) => int64) {
+        int64:x = ((a >> at) & 255u32) => int64;
+        int64:y = ((b >> at) & 255u32) => int64;
+        r = r | ((((x * (256i64 - s)) + (y * s) + 128i64) >> 8i64) =>! uint32) << at;
+        at = at + 8u32;
+    }
+    pass r;
+};
+pub func:see_through = uint32(uint32:c, int64:share) pure never fails { int64:a = ((((c >> 24u32) => int64) * share) + 128i64) >> 8i64; pass (c & 16777215u32) | (((is (a > 255i64) : 255i64 : (is (a < 0i64) : 0i64 : a)) =>! uint32) << 24u32); };
+// A colour like `c`, as far from `c` towards black or white as it takes to stand out from all four grounds of a theme
+func:until_seen = uint32(Theme->:t, uint32:c, int64:least) never fails {
+    uint32:to = is ((raw luminance(t.page)) > 20000i64) : 4278190080u32 : 4294967295u32;
+    int64:share = 0i64;
+    while (share < 256i64) decreases (256i64 - share) {
+        uint32:m = raw mix(c, to, share);
+        if (((raw contrast_of(m, t.page)) >= least) && ((raw contrast_of(m, t.panel)) >= least) && ((raw contrast_of(m, t.raised)) >= least) && ((raw contrast_of(m, t.chosen)) >= least) && ((raw contrast_of(m, t.press)) >= least)) { pass m; }
+        share = share + 4i64;
+    }
+    pass to;
+};
+// A theme with the accent colour that somebody has chosen for the desktop: as it is where something is filled with it, and made readable where it is text
+pub func:with_accent = Theme(Theme:t, uint32:c) never fails {
+    Theme:r = t;
+    uint32:own = c | 4278190080u32;
+    uint32:white = 4294967295u32;
+    uint32:black = 4278190080u32;
+    int64:least = is (t.kind == ThemeKind.Contrast) : 7000i64 : 4500i64;
+    r.on_accent = is ((raw contrast_of(own, white)) >= (raw contrast_of(own, black))) : white : black;
+    uint32:away = is (r.on_accent == white) : black : white;
+    // Whatever the colour is, what stands on it has to be read, also while it is pressed
+    int64:share = 0i64;
+    while (share < 256i64) decreases (256i64 - share) { if ((raw contrast_of(raw mix(own, away, share), r.on_accent)) >= least) { break; } share = share + 4i64; }
+    r.accent = raw mix(own, away, share);
+    r.accent_hover = raw mix(r.accent, away, 24i64);
+    r.accent_press = raw mix(r.accent, away, 48i64);
+    r.accent_text = raw until_seen(@t, own, least);
+    pass r;
+};
+pub func:theme_of = Theme(Scheme:wanted, bool:system_dark, bool:system_contrast) never fails {
+    pick (wanted) {
+        (Scheme.Dark) { pass (raw dark_theme()); },
+        (Scheme.Light) { pass (raw light_theme()); },
+        (Scheme.Contrast) { pass (raw contrast_theme()); },
+        (Scheme.System) { if (system_contrast) { pass (raw contrast_theme()); } pass (is (system_dark) : raw dark_theme() : raw light_theme()); }
+    }
+};

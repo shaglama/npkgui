@@ -1,0 +1,107 @@
+mod:layout_trees;
+
+use "./batch.npk".*;
+use "./words.npk".*;
+use "../src/ui/box_style.npk".*;
+use "../src/ui/flex_layout.npk".*;
+
+// Lays out trees of boxes. A case is a list of numbers of 8 bytes: how many there are for each box, then the box's parent and what its style has, as tests/boxes.py writes it. Leaves have a content: so many words, each as wide as it says and as high. The answer: for
+// each box where it is, from the corner of the tree, and how large.
+struct:Words = { List<int64>:counts; List<int64>:widths; List<int64>:heights; };
+impl:Words:Measure = {
+    func:least_width = int64(Words->:self, int64:c) never fails { pass self.widths[c]; };
+    func:most_width = int64(Words->:self, int64:c) never fails { pass self.widths[c] * self.counts[c]; };
+    func:height_at = int64(Words->:self, int64:c, int64:width) never fails { int64:each = is (self.widths[c] > 0i64) : width / self.widths[c] : self.counts[c]; if (each < 1i64) { each = 1i64; } pass ((self.counts[c] + each - 1i64) / each) * self.heights[c]; };
+    func:baseline_at = int64(Words->:self, int64:c, int64:_~width) never fails { pass self.heights[c]; };
+};
+fixed int64:EACH = 64i64;
+func:place_at = Place(int64:n) never fails { pick (n) { (1i64) { pass Place.End; }, (2i64) { pass Place.Center; }, (3i64) { pass Place.Between; }, (4i64) { pass Place.Around; }, (5i64) { pass Place.Evenly; }, (6i64) { pass Place.Stretch; }, (7i64) { pass Place.Baseline; }, (8i64) { pass Place.Auto; }, (*) { pass Place.Start; } } };
+func:flow_at = Flow(int64:n) never fails { pick (n) { (1i64) { pass Flow.Column; }, (2i64) { pass Flow.Grid; }, (*) { pass Flow.Row; } } };
+func:overflow_at = Overflow(int64:n) never fails { pick (n) { (1i64) { pass Overflow.Hidden; }, (2i64) { pass Overflow.Scroll; }, (*) { pass Overflow.Visible; } } };
+func:n_at = int64(fixed uint8[]:b, int64:from, int64:i) never fails { pass (raw get64(b, from + (8i64 * i))); };
+func:sides_at = Sides(fixed uint8[]:b, int64:from, int64:i) never fails { pass Sides{ left: raw n_at(b, from, i), top: raw n_at(b, from, i + 1i64), right: raw n_at(b, from, i + 2i64), bottom: raw n_at(b, from, i + 3i64) }; };
+func:main = int32(cstring[]:argv) {
+    if (argv.len < 2i64) { exit 0i32; }
+    FileBytes:file = raw load_file(string_from_bytes(argv[1i64].ptr, argv[1i64].len));
+    fixed uint8[]:all = file.bytes[0i64...file.bytes.len];
+    LayoutTree:t = raw layout_tree();
+    int64:at = 0i64;
+    while (at < all.len) decreases (all.len - at) {
+        Case:c = raw case_at(all, at);
+        at = c.to;
+        fixed uint8[]:b = all[c.from...c.to];
+        drop clear_tree(@t);
+        Words:w = Words{ counts: raw list_init::<int64>(8i64), widths: raw list_init::<int64>(8i64), heights: raw list_init::<int64>(8i64) };
+        int64:i = 0i64;
+        // Tracks come first: how many, and then two numbers for each
+        int64:tracks = raw n_at(b, 0i64, 0i64);
+        while (i < tracks) decreases (tracks - i) { discard(raw add_track(@t, raw n_at(b, 8i64, 2i64 * i), raw n_at(b, 8i64, (2i64 * i) + 1i64))); i = i + 1i64; }
+        int64:f = 8i64 + (16i64 * tracks);
+        while (f + (8i64 * EACH) <= b.len) decreases (b.len - f) {
+            BoxStyle:s = raw box_style();
+            s.flow = raw flow_at(raw n_at(b, f, 1i64));
+            s.turned = (raw n_at(b, f, 2i64)) == 1i64;
+            s.wrap = (raw n_at(b, f, 3i64)) == 1i64;
+            s.along = raw place_at(raw n_at(b, f, 4i64));
+            s.across = raw place_at(raw n_at(b, f, 5i64));
+            s.lines = raw place_at(raw n_at(b, f, 6i64));
+            s.own = raw place_at(raw n_at(b, f, 7i64));
+            s.own_x = raw place_at(raw n_at(b, f, 8i64));
+            s.gap_x = raw n_at(b, f, 9i64);
+            s.gap_y = raw n_at(b, f, 10i64);
+            s.width = raw n_at(b, f, 11i64); s.height = raw n_at(b, f, 12i64);
+            s.least_w = raw n_at(b, f, 13i64); s.least_h = raw n_at(b, f, 14i64);
+            s.most_w = raw n_at(b, f, 15i64); s.most_h = raw n_at(b, f, 16i64);
+            s.basis = raw n_at(b, f, 17i64); s.grow = raw n_at(b, f, 18i64); s.shrink = raw n_at(b, f, 19i64); s.aspect = raw n_at(b, f, 20i64);
+            s.margin = raw sides_at(b, f, 21i64); s.auto_margin = raw sides_at(b, f, 25i64); s.padding = raw sides_at(b, f, 29i64); s.border = raw sides_at(b, f, 33i64);
+            s.overflow_x = raw overflow_at(raw n_at(b, f, 37i64)); s.overflow_y = raw overflow_at(raw n_at(b, f, 37i64));
+            s.floats = (raw n_at(b, f, 38i64)) == 1i64;
+            s.inset = raw sides_at(b, f, 39i64); s.has_inset = raw sides_at(b, f, 43i64);
+            s.gone = (raw n_at(b, f, 47i64)) == 1i64;
+            s.columns = raw n_at(b, f, 48i64); s.column_count = raw n_at(b, f, 49i64); s.rows = raw n_at(b, f, 50i64); s.row_count = raw n_at(b, f, 51i64); s.auto_row = raw n_at(b, f, 52i64);
+            s.column = raw n_at(b, f, 53i64); s.column_span = raw n_at(b, f, 54i64); s.row = raw n_at(b, f, 55i64); s.row_span = raw n_at(b, f, 56i64);
+            int64:content = -1i64;
+            if ((raw n_at(b, f, 57i64)) > 0i64) { content = w.counts.count; drop list_push(@w.counts, raw n_at(b, f, 57i64)); drop list_push(@w.widths, raw n_at(b, f, 58i64)); drop list_push(@w.heights, raw n_at(b, f, 59i64)); }
+            int64:n = raw add_node(@t, raw n_at(b, f, 0i64), s, content);
+            if ((raw n_at(b, f, 60i64)) == 1i64) { t.nodes[n].rtl = true; }
+            f = f + (8i64 * EACH);
+        }
+        int64:began = mono_now();
+        t.steps = 0i64;
+        drop lay_out_tree(@t, @w, 0i64, c.n[0i64], c.n[1i64]);
+        int64:took = mono_now() - began;
+        Out:o = raw out_make();
+        i = 0i64;
+        while (i < t.nodes.count) decreases (t.nodes.count - i) {
+            int64:p = t.nodes[i].parent;
+            if (p >= 0i64) { t.nodes[i].x = t.nodes[i].x + t.nodes[p].x; t.nodes[i].y = t.nodes[i].y + t.nodes[p].y; }
+            drop put64(@o, t.nodes[i].x);
+            drop put64(@o, t.nodes[i].y);
+            drop put64(@o, t.nodes[i].width);
+            drop put64(@o, t.nodes[i].height);
+            i = i + 1i64;
+        }
+        drop answer(is (c.n[2i64] == 1i64) : took : 0i64, t.steps, t.items.count + t.cells.count + t.sizes.count, 0i64, o.bytes[0i64...o.n]);
+    }
+    exit 0i32;
+};
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds)       { exit 94i32; },
+        (IntOverflow)       { exit 93i32; },
+        (DivByZero)         { exit 97i32; },
+        (DivOverflow)       { exit 98i32; },
+        (ShiftRange)        { exit 115i32; },
+        (LimitViolated)     { exit 109i32; },
+        (DecreasesViolated) { exit 108i32; },
+        (HeapOom)           { exit 92i32; },
+        (HeapBadRequest)    { exit 91i32; },
+        (StackExhausted)    { exit 106i32; },
+        (MachineFault)      { exit 107i32; },
+        (Unreachable)       { exit 95i32; },
+        (WildLeak)          { exit 96i32; },
+        (DriverLeak)        { exit 103i32; },
+        (*)                 { exit 99i32; }
+    }
+    exit 9i32;
+};

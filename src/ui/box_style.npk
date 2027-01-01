@@ -1,0 +1,71 @@
+mod:box_style;
+
+// How a box asks for its place, in the words of CSS Flexbox and Grid. Lengths are in 1/64 of a logical pixel.
+
+// A length with its kind in the lowest 3 bits, so that a style stays small
+fixed int64:KIND_AUTO = 0i64;
+fixed int64:KIND_PX = 1i64;
+fixed int64:KIND_PART = 2i64;                   // of what it is in, with 16 fractional bits
+fixed int64:KIND_FR = 3i64;                     // a share of what is left in a grid, with 16 fractional bits
+fixed int64:KIND_LEAST = 4i64;                  // as narrow as its content can be
+fixed int64:KIND_MOST = 5i64;                   // as wide as its content wants to be
+pub fixed int64:AUTO = 0i64;
+pub fixed int64:LEAST_CONTENT = 4i64;
+pub fixed int64:MOST_CONTENT = 5i64;
+pub fixed int64:NO_LENGTH = -1i64;              // what isn't known
+pub fixed int64:LONGEST = 1099511627776i64;     // nothing is longer, whatever a style says: 2^34 pixels
+func:tame = int64(int64:v) pure never fails { pass (is (v > LONGEST) : LONGEST : (is (v < -LONGEST) : -LONGEST : v)); };
+pub func:px = int64(int64:n) pure never fails { pass ((raw tame(n << 6i64)) << 3i64) | KIND_PX; };
+pub func:q6 = int64(int64:n) pure never fails { pass ((raw tame(n)) << 3i64) | KIND_PX; };
+pub func:percent = int64(int64:n) pure never fails { int64:v = is (n > 6400i64) : 6400i64 : (is (n < -6400i64) : -6400i64 : n); pass ((v * 65536i64 / 100i64) << 3i64) | KIND_PART; };
+pub func:fr = int64(int64:n) pure never fails { pass ((is (n > 65536i64) : 65536i64 : (is (n < 0i64) : 0i64 : n)) << 19i64) | KIND_FR; };
+pub func:is_auto = bool(int64:l) pure never fails { pass l == AUTO; };
+pub func:is_fr = bool(int64:l) pure never fails { pass (l & 7i64) == KIND_FR; };
+pub func:amount_of = int64(int64:l) pure never fails { pass l >> 3i64; };
+// How long it is in something of `whole`, or NO_LENGTH when that depends on what nobody knows yet
+pub func:resolved = int64(int64:l, int64:whole) pure never fails {
+    int64:k = l & 7i64;
+    if (k == KIND_PX) { pass l >> 3i64; }
+    if ((k == KIND_PART) && (whole >= 0i64)) { pass ((((((l >> 3i64) => int128) * (whole => int128)) + 32768i128) >> 16i128) =>! int64); }
+    pass NO_LENGTH;
+};
+
+#[derive(Copy)]
+pub enum:Flow = { Row; Column; Grid; };
+#[derive(Copy)]
+pub enum:Place = { Start; End; Center; Between; Around; Evenly; Stretch; Baseline; Auto; };      // along a line, or across it. Auto: as the box around it says
+#[derive(Copy)]
+pub enum:Overflow = { Visible; Hidden; Scroll; };
+#[derive(Copy)]
+pub struct:Sides = { int64:left; int64:top; int64:right; int64:bottom; };
+pub fixed Sides:NO_SIDES = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: 0i64 };
+pub func:all_sides = Sides(int64:n) pure never fails { int64:v = n << 6i64; pass Sides{ left: v, top: v, right: v, bottom: v }; };
+pub func:sides = Sides(int64:across, int64:down) pure never fails { pass Sides{ left: across << 6i64, top: down << 6i64, right: across << 6i64, bottom: down << 6i64 }; };
+
+#[derive(Copy)]
+pub struct:BoxStyle = {
+    Flow:flow; bool:turned; bool:wrap;          // turned: from the end to the start
+    Place:along; Place:across; Place:lines;     // justify-content, align-items, align-content
+    Place:own;                                  // align-self; in a grid also justify-self, through own_x
+    Place:own_x;
+    int64:gap_x; int64:gap_y;
+    int64:width; int64:height; int64:least_w; int64:least_h; int64:most_w; int64:most_h;       // lengths; the last two AUTO for no limit
+    int64:basis; int64:grow; int64:shrink;      // the last two with 16 fractional bits
+    int64:aspect;                               // width by height, with 16 fractional bits; 0 for none
+    Sides:margin; Sides:auto_margin;            // the second: 1 for each side that takes what is left
+    Sides:padding; Sides:border;
+    Overflow:overflow_x; Overflow:overflow_y;
+    bool:floats; Sides:inset; Sides:has_inset;  // out of the flow, held at these sides of the box around it where the second is 1
+    bool:gone;                                  // takes no place
+    int64:columns; int64:column_count;          // of a grid: where its tracks are in the tree, and how many
+    int64:rows; int64:row_count;
+    int64:auto_row;                             // how high rows are that nobody has named
+    int64:column; int64:column_span; int64:row; int64:row_span;       // in a grid: from 1 on, 0 for the next free place
+};
+pub func:box_style = BoxStyle() never fails {
+    pass BoxStyle{ flow: Flow.Row, turned: false, wrap: false, along: Place.Start, across: Place.Stretch, lines: Place.Stretch, own: Place.Auto, own_x: Place.Auto, gap_x: 0i64, gap_y: 0i64, width: AUTO, height: AUTO, least_w: AUTO, least_h: AUTO, most_w: AUTO, most_h: AUTO,
+        basis: AUTO, grow: 0i64, shrink: 65536i64, aspect: 0i64, margin: NO_SIDES, auto_margin: NO_SIDES, padding: NO_SIDES, border: NO_SIDES, overflow_x: Overflow.Visible, overflow_y: Overflow.Visible, floats: false, inset: NO_SIDES, has_inset: NO_SIDES, gone: false,
+        columns: 0i64, column_count: 0i64, rows: 0i64, row_count: 0i64, auto_row: AUTO, column: 0i64, column_span: 1i64, row: 0i64, row_span: 1i64 };
+};
+pub func:row_style = BoxStyle(int64:gap) never fails { BoxStyle:s = raw box_style(); s.gap_x = gap << 6i64; s.gap_y = gap << 6i64; s.across = Place.Center; pass s; };
+pub func:column_style = BoxStyle(int64:gap) never fails { BoxStyle:s = raw box_style(); s.flow = Flow.Column; s.gap_x = gap << 6i64; s.gap_y = gap << 6i64; pass s; };

@@ -1,0 +1,164 @@
+mod:script_player;
+
+// Plays a program without a window: a script says what somebody does, a clock of its own says when, and pictures and what a screen reader would be told go to files. The same script gives the same pictures on every machine.
+//
+//     size 800 600 120        logical pixels, and how many pixels of the screen for 120 of them
+//     theme dark              or light, contrast
+//     move 20 30              the pointer
+//     down 1 / up 1           a button
+//     click 20 30             or: click "Save", what is named so and can be used
+//     wheel 0 -120            how far what is there should move
+//     key Ctrl+S
+//     type Hello              the rest of the line
+//     wait 250                milliseconds
+//     shot out.png            a picture
+//     tree out.txt            what a screen reader would be told
+use "../../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, scene_renderer, RendererPolicy, DEFAULT_ASSET_LIMITS, Scene, new_scene, end_scene, SurfaceId, SurfaceKind, surface_desc, open_surface, close_surface, draw_scene, surface_as_file, end_renderer, PictureFile, FileKind};
+use "../../../npkrender-scene/src/contracts/geometry.npk".{higher_of, lower_of};
+use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
+use "../fonts/fonts.npk".{FontPolicy};
+use "../system/os_files.npk".{add_all, write_whole, same_text};
+use "../text/paragraph.npk".{TextEngine, text_engine};
+use "../text/utf8.npk".*;
+use "../ui/theme.npk".*;
+use "../ui/events.npk".*;
+use "../ui/icons.npk".*;
+use "../ui/ui.npk".*;
+use "../ui/ui_paint.npk".*;
+use "../ui/access_tree.npk".*;
+use "./program.npk".*;
+
+func:number_in = int64(fixed uint8[]:l, int64:which) never fails {
+    int64:word = 0i64;
+    int64:i = 0i64;
+    while ((i < l.len) && (word < which)) decreases (l.len - i) { if (l[i] == 32u8) { word = word + 1i64; } i = i + 1i64; }
+    int64:v = 0i64;
+    bool:below = false;
+    while (i < l.len) decreases (l.len - i) {
+        if (l[i] == 45u8) { below = true; } else if ((l[i] < 48u8) || (l[i] > 57u8)) { break; } else { v = (v * 10i64) + (l[i] => int64) - 48i64; }
+        if (v > 1000000000i64) { break; }
+        i = i + 1i64;
+    }
+    pass (is (below) : -v : v);
+};
+func:begins = bool(fixed uint8[]:l, string:w) never fails { fixed uint8[]:b = string_bytes(w); if (l.len < b.len) { pass false; } pass (raw same_text(l[0i64...b.len], b)); };
+func:rest_of = int64(fixed uint8[]:l) never fails { int64:i = 0i64; while (i < l.len) decreases (l.len - i) { if (l[i] == 32u8) { pass i + 1i64; } i = i + 1i64; } pass l.len; };
+func:button_event = UiEvent(Ui->:ui, UiEventKind:kind, int64:button) never fails { UiEvent:e = raw ui_event(kind); e.x = ui.pointer_x; e.y = ui.pointer_y; e.button = button; e.time_ns = ui.now; pass e; };
+// Where something can be used that has this name
+func:find_named = int64(Ui->:ui, fixed uint8[]:name) never fails {
+    int64:i = ui.nodes.count;
+    while (i > 0i64) decreases i {
+        i = i - 1i64;
+        UiNode:n = ui.nodes[i];
+        if (((n.flags & (CLICKS | FOCUSES | DRAGS)) != 0i64) && ((n.flags & OFF) == 0i64) && (raw same_text(ui.words[n.name_from...n.name_to], name))) { pass i; }
+    }
+    pass -1i64;
+};
+pub struct:Played = { int64:lines; int64:wrong; int64:views; int64:frames; };      // `wrong`: the first line that couldn't be done, from 1, or 0
+pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
+    SceneRenderer:r = raw scene_renderer(RendererPolicy.OnlyProcessor, DEFAULT_ASSET_LIMITS);
+    TextEngine:engine = raw text_engine(FontPolicy.BundledOnly);
+    Icons:icons = raw new_icons();
+    Ui:ui = raw new_ui(UiTools{ engine: raw number_of_engine(@engine), session: raw number_of_session(@r.assets.fonts), icons: raw number_of_icons(@icons) }, raw dark_theme());
+    UiEvents:q = raw ui_events();
+    Scene:s = raw new_scene();
+    int64:wide = 800i64;
+    int64:high = 600i64;
+    ui.now = 1000000000i64;
+    Played:so_far = Played{ lines: 0i64, wrong: 0i64, views: 0i64, frames: 0i64 };
+    int64:from = 0i64;
+    bool:dirty = true;
+    while (from < script.len) decreases (script.len - from) {
+        int64:to = from;
+        while (to < script.len) decreases (script.len - to) { if (script[to] == 10u8) { break; } to = to + 1i64; }
+        fixed uint8[]:l = script[from...to];
+        from = to + 1i64;
+        so_far.lines = so_far.lines + 1i64;
+        fixed uint8[]:rest = l[(raw rest_of(l))...l.len];
+        if (l.len == 0i64) { continue; }
+        bool:good = true;
+        if (raw begins(l, "size ")) {
+            wide = raw number_in(l, 1i64);
+            high = raw number_in(l, 2i64);
+            ui.width = wide << 6i64;
+            ui.height = high << 6i64;
+            int64:scale = raw number_in(l, 3i64);
+            if (scale > 0i64) { ui.scale_120 = scale; }
+            dirty = true;
+        }
+        else if (raw begins(l, "theme ")) { ui.theme = is (raw begins(rest, "light")) : raw light_theme() : (is (raw begins(rest, "contrast")) : raw contrast_theme() : raw dark_theme()); dirty = true; }
+        else {
+            if (dirty) { so_far.views = so_far.views + (raw describe(p, @ui)); dirty = false; }
+            if (raw begins(l, "move ")) { UiEvent:e = raw ui_event(UiEventKind.PointerMove); e.x = (raw number_in(l, 1i64)) << 6i64; e.y = (raw number_in(l, 2i64)) << 6i64; e.time_ns = ui.now; drop put_event(@q, e, string_bytes("")); }
+            else if (raw begins(l, "down")) { drop put_event(@q, raw button_event(@ui, UiEventKind.ButtonDown, raw higher_of(raw number_in(l, 1i64), 1i64)), string_bytes("")); }
+            else if (raw begins(l, "up")) { drop put_event(@q, raw button_event(@ui, UiEventKind.ButtonUp, raw higher_of(raw number_in(l, 1i64), 1i64)), string_bytes("")); }
+            else if (raw begins(l, "click ")) {
+                int64:x = (raw number_in(l, 1i64)) << 6i64;
+                int64:y = (raw number_in(l, 2i64)) << 6i64;
+                if (rest[0i64] == 34u8) {
+                    int64:n = raw find_named(@ui, rest[1i64...(raw higher_of(rest.len - 1i64, 1i64))]);
+                    if (n < 0i64) { good = false; } else { x = ui.nodes[n].x + (ui.nodes[n].width / 2i64); y = ui.nodes[n].y + (ui.nodes[n].height / 2i64); }
+                }
+                if (good) {
+                    UiEvent:e = raw ui_event(UiEventKind.PointerMove);
+                    e.x = x; e.y = y; e.time_ns = ui.now;
+                    drop put_event(@q, e, string_bytes(""));
+                    drop take_events(p, @ui, @q);
+                    drop put_event(@q, raw button_event(@ui, UiEventKind.ButtonDown, 1i64), string_bytes(""));
+                    drop take_events(p, @ui, @q);
+                    ui.now = ui.now + 60000000i64;
+                    drop put_event(@q, raw button_event(@ui, UiEventKind.ButtonUp, 1i64), string_bytes(""));
+                }
+            }
+            else if (raw begins(l, "wheel ")) { UiEvent:e = raw button_event(@ui, UiEventKind.Wheel, 0i64); e.dx = (raw number_in(l, 1i64)) << 6i64; e.dy = (raw number_in(l, 2i64)) << 6i64; drop put_event(@q, e, string_bytes("")); }
+            else if (raw begins(l, "key ")) {
+                KeyChords:c = raw key_chords(rest);
+                UiEvent:e = raw ui_event(UiEventKind.KeyDown);
+                e.key = c.first.key; e.base_key = c.first.key; e.mods = c.first.mods; e.time_ns = ui.now;
+                good = c.ok;
+                if (good) { drop put_event(@q, e, string_bytes("")); }
+            }
+            else if (raw begins(l, "type ")) {
+                // One key for each character
+                int64:at = 0i64;
+                while (at < rest.len) decreases (rest.len - at) {
+                    Char:c = raw char_at(rest, at);
+                    int64:next = raw lower_of(at + c.size, rest.len);
+                    UiEvent:e = raw ui_event(UiEventKind.KeyDown);
+                    e.key = is (c.c < 128u32) : c.c => int64 : 16777216i64 + (c.c => int64);
+                    e.base_key = e.key;
+                    e.time_ns = ui.now;
+                    drop put_event(@q, e, rest[at...next]);
+                    at = next;
+                }
+            }
+            else if (raw begins(l, "wait ")) {
+                // Frames come as they would on a screen
+                int64:goal = ui.now + ((raw number_in(l, 1i64)) * 1000000i64);
+                while (ui.now < goal) decreases (goal - ui.now) {
+                    int64:step = is ((ui.wake_at >= 0i64) && (ui.wake_at <= ui.now)) : 16000000i64 : (is (ui.wake_at > ui.now) : ui.wake_at - ui.now : goal - ui.now);
+                    ui.now = raw lower_of(ui.now + step, goal);
+                    so_far.views = so_far.views + (raw describe(p, @ui));
+                }
+            }
+            else if (raw begins(l, "shot ")) {
+                int64:w = ((wide * ui.scale_120) + 119i64) / 120i64;
+                int64:h = ((high * ui.scale_120) + 119i64) / 120i64;
+                drop paint_ui(@ui, @s, w, h);
+                discard(raw end_scene(@s));
+                SurfaceId:window = relay (await open_surface(@r, raw surface_desc(SurfaceKind.Memory, w, h)));
+                discard(relay (await draw_scene(@r, window, @s, ui.now)));
+                PictureFile:png = relay (await surface_as_file(@r, window, FileKind.Png));
+                good = raw write_whole(rest, png.bytes[0i64...png.length], false);
+                relay (await close_surface(@r, window));
+                so_far.frames = so_far.frames + 1i64;
+            }
+            else if (raw begins(l, "tree ")) { List<uint8>:t = raw access_text(@ui); good = raw write_whole(rest, t[0i64...t.count], false); }
+            else if (!(raw begins(l, "#"))) { good = false; }
+            drop take_events(p, @ui, @q);
+        }
+        if (!good) { so_far.wrong = so_far.lines; break; }
+    }
+    relay (await end_renderer(@r));
+    pass so_far;
+};

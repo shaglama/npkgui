@@ -1,0 +1,295 @@
+mod:gallery;
+
+// Every control on a few pages: what they look like, and how a program uses them.
+use "../ui/box_style.npk".*;
+use "../ui/theme.npk".*;
+use "../ui/events.npk".*;
+use "../ui/ui.npk".*;
+use "../ui/controls.npk".*;
+use "../ui/text_edit.npk".*;
+use "../ui/menus.npk".*;
+use "../ui/views.npk".*;
+use "../ui/shell.npk".*;
+use "../ui/row_heights.npk".*;
+use "../text/paragraph.npk".{TextAlign};
+use "../system/os_files.npk".{add_all};
+use "./program.npk".*;
+
+// A tree of made-up files: three folders deep, with eight things in each
+struct:Shelf = { List<int64>:entries; List<int64>:open; };         // what can be seen, and which folders are open. An entry is its path in octal digits, with a 1 in front
+pub struct:Gallery = {
+    int64:page; int64:pressed; bool:wrap; bool:spell; bool:sync; int64:size; int64:volume;
+    List<uint8>:name; List<uint8>:word; List<uint8>:notes; List<uint8>:mail; bool:about; int64:font;
+    int64:row; int64:sorted; bool:down; int64:side; int64:entry; Shelf:shelf; int64:list_tab;
+    bool:palette; List<uint8>:asked; FrameState:frame;
+};
+func:text_of = List<uint8>(string:s) never fails { List<uint8>:l = raw list_init::<uint8>(64i64); drop add_all(@l, string_bytes(s)); pass move(l); };
+pub func:new_gallery = Gallery() never fails {
+    Gallery:g = Gallery{ page: 0i64, pressed: 0i64, wrap: true, spell: false, sync: true, size: 2i64, volume: 40i64, name: raw text_of("Ada Lovelace"), word: raw text_of("sesame"),
+        notes: raw text_of("The engine weaves algebraic patterns.\nIt does so wherever there is room for them."), mail: raw text_of(""), about: false, font: 1i64, row: 3i64, sorted: 0i64, down: true, side: 200i64, entry: 0i64,
+        shelf: Shelf{ entries: raw list_init::<int64>(16i64), open: raw list_init::<int64>(4i64) }, list_tab: 0i64, palette: false, asked: raw text_of(""), frame: FrameState{ own: true, maximized: false, can_minimize: true, can_maximize: true } };
+    drop list_push(@g.shelf.open, 8i64);
+    drop list_push(@g.shelf.open, 65i64);
+    drop fill_shelf(@g.shelf);
+    pass move(g);
+};
+func:is_open_entry = bool(Shelf->:s, int64:e) never fails { int64:i = 0i64; while (i < s.open.count) decreases (s.open.count - i) { if (s.open[i] == e) { pass true; } i = i + 1i64; } pass false; };
+func:depth_of = int64(int64:e) pure never fails { pass (is (e < 64i64) : 0i64 : (is (e < 512i64) : 1i64 : 2i64)); };
+func:put_entries = NIL(Shelf->:s, int64:above) never fails {
+    int64:i = 0i64;
+    while (i < 8i64) decreases (8i64 - i) {
+        int64:e = (above * 8i64) + i;
+        drop list_push(@s.entries, e);
+        if ((raw depth_of(e) < 2i64) && (raw is_open_entry(s, e))) { drop put_entries(s, e); }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+func:fill_shelf = NIL(Shelf->:s) never fails { drop list_clear(@s.entries); drop put_entries(s, 1i64); pass NIL; };
+func:turn_entry = NIL(Shelf->:s, int64:e) never fails {
+    int64:i = 0i64;
+    bool:was = false;
+    while (i < s.open.count) decreases (s.open.count - i) { if (s.open[i] == e) { s.open[i] = 0i64; was = true; } i = i + 1i64; }
+    if (!was) { drop list_push(@s.open, e); }
+    drop fill_shelf(s);
+    pass NIL;
+};
+impl:Gallery:Program = {
+    func:view = NIL(Gallery->:self, Ui->:ui) never fails {
+        drop title_bar(ui, "npkgui gallery", self.frame);
+        drop menu_bar(ui);
+            if (raw open_menu(ui, "File")) {
+                if (raw menu_item(ui, "file", "New", "Ctrl+N")) { self.pressed = 1000i64; }
+                if (raw menu_item(ui, "folder-open", "Open...", "Ctrl+O")) { self.pressed = 1001i64; }
+                if (raw open_submenu(ui, "clock", "Open recent")) {
+                    if (raw menu_item(ui, "", "notes.txt", "")) { self.pressed = 1002i64; }
+                    if (raw menu_item(ui, "", "engine.npk", "")) { self.pressed = 1003i64; }
+                    drop close_menu(ui);
+                }
+                drop menu_line(ui);
+                discard(raw menu_item_if(ui, "save", "Save", "Ctrl+S", false));
+                if (raw menu_item(ui, "", "Quit", "Ctrl+Q")) { drop wish(ui, WishKind.Close, string_bytes(""), 0i64); }
+                drop close_menu(ui);
+            }
+            if (raw open_menu(ui, "View")) {
+                discard(raw menu_check(ui, "Wrap long lines", "Alt+Z", @self.wrap));
+                discard(raw menu_check(ui, "Check spelling", "", @self.spell));
+                drop close_menu(ui);
+            }
+            if (raw open_menu(ui, "Help")) {
+                if (raw menu_item(ui, "info", "About", "F1")) { self.about = true; }
+                drop close_menu(ui);
+            }
+        drop close_box(ui);
+        if (raw shortcut(ui, "Alt+Z")) { self.wrap = !self.wrap; }
+        if (raw shortcut(ui, "F1")) { self.about = true; }
+        if (raw shortcut(ui, "Ctrl+Shift+P")) { self.palette = true; }
+        drop divider(ui);
+        drop fill_row(ui, 0i64);
+            drop pages(self, ui);
+            discard(raw splitter(ui, "Width of the list of pages", @self.side, 120i64, 400i64, false));
+            drop fill_column(ui, 0i64);
+                if (self.page == 0i64) { drop controls_page(self, ui); } else if (self.page == 1i64) { drop lists_page(self, ui); } else { drop colours_page(self, ui); }
+            drop close_box(ui);
+        drop close_box(ui);
+        int64:what = raw command_palette(ui, "Type a command", "Show controls\nShow lists\nShow colours\nWrap long lines\tAlt+Z\nAbout this gallery\tF1", @self.asked, @self.palette);
+        if ((what >= 0i64) && (what < 3i64)) { self.page = what; }
+        if (what == 3i64) { self.wrap = !self.wrap; }
+        if (what == 4i64) { self.about = true; }
+        drop show_notes(ui);
+        pass NIL;
+    };
+};
+func:pages = NIL(Gallery->:self, Ui->:ui) never fails {
+    Look:l = raw look(raw column_style(2i64));
+    l.back = ui.theme.panel;
+    l.box.width = raw px(self.side);
+    l.box.shrink = 0i64;
+    l.box.padding = raw all_sides(8i64);
+    discard(raw open_box(ui, l));
+    fixed uint8[]:all = string_bytes("Controls\nLists\nColours");
+    int64:at = 0i64;
+    int64:i = 0i64;
+    while (at < all.len) decreases (all.len - at) {
+        TextLines:w = raw line_of(all, at);
+        int64:own = raw coming_key(ui);
+        Look:r = raw look(raw row_style(8i64));
+        r.flags = CLICKS | FOCUSES | BLOCKS | RING;
+        r.role = Role.Tab;
+        r.state = is (self.page == i) : STATE_CHOSEN : 0i64;
+        r.radius = 6i64;
+        r.box.height = raw px(32i64);
+        r.box.padding = raw sides(10i64, 0i64);
+        r.back = is (self.page == i) : ui.theme.chosen : raw warmed(ui.theme.panel, ui.theme.hover, ui.theme.press, raw warmth(ui, own));
+        discard(raw open_box(ui, r));
+        drop name_node(ui, raw open_node(ui), all[w.from...w.to]);
+        drop icon(ui, is (i == 0i64) : "settings" : (is (i == 1i64) : "list" : "palette"), 18i64, ui.theme.soft);
+        int64:n = raw put_text(ui, all[w.from...w.to], raw text_look(ui));
+        ui.nodes[n].role = Role.None;
+        drop close_box(ui);
+        if (raw was_clicked(ui, own)) { self.page = i; }
+        i = i + 1i64;
+        at = w.next;
+        if (w.next <= w.from) { break; }
+    }
+    drop close_box(ui);
+    pass NIL;
+};
+func:controls_page = NIL(Gallery->:self, Ui->:ui) never fails {
+    int64:body = raw scroll_area(ui, 20i64, 24i64);
+    if (raw context_menu(ui, body)) {
+        if (raw menu_item(ui, "refresh", "Start again", "")) { self.pressed = 0i64; drop notify(ui, "Everything is as it was", NOTE_GOOD); }
+        drop close_menu(ui);
+    }
+    if (raw open_dialog(ui, "About this gallery", 380i64, @self.about)) {
+        drop label(ui, "Every control that a program can use, with what it takes to use them.");
+        drop dialog_buttons(ui);
+            if (raw button(ui, "Copy details")) { drop notify(ui, "Copied", NOTE_PLAIN); }
+            if (raw main_button(ui, "Done")) { self.about = false; }
+        drop close_box(ui);
+        drop close_dialog(ui);
+    }
+    drop heading(ui, "Controls", 1i64);
+    drop hint(ui, "Each of these is one call, and what it shows belongs to the program.");
+    drop row(ui, 10i64);
+        if (raw main_button(ui, "Save changes")) { self.pressed = self.pressed + 1i64; }
+        if (raw button(ui, "Preview")) { self.pressed = self.pressed + 1i64; }
+        if (raw danger_button(ui, "Delete")) { self.pressed = 0i64; }
+        discard(raw button_of(ui, string_bytes("download"), string_bytes("Export"), string_bytes(""), ButtonKind.Plain, true, false));
+        discard(raw button_of(ui, string_bytes(""), string_bytes("Not now"), string_bytes(""), ButtonKind.Plain, false, false));
+        discard(raw icon_button(ui, "settings", "Settings"));
+        discard(raw icon_button(ui, "search", "Search"));
+        drop label(ui, `Pressed &{self.pressed} times`);
+    drop close_box(ui);
+    drop row(ui, 32i64);
+        drop card(ui, 12i64, 16i64);
+            drop heading(ui, "Editing", 3i64);
+            discard(raw check_box(ui, "Wrap long lines", @self.wrap));
+            discard(raw check_box(ui, "Check spelling", @self.spell));
+            discard(raw switch_box(ui, "Sync between devices", @self.sync));
+        drop close_box(ui);
+        drop card(ui, 12i64, 16i64);
+            drop heading(ui, "Size", 3i64);
+            discard(raw radio_button(ui, "Small", @self.size, 1i64));
+            discard(raw radio_button(ui, "Medium", @self.size, 2i64));
+            discard(raw radio_button(ui, "Large", @self.size, 3i64));
+        drop close_box(ui);
+        drop card(ui, 12i64, 16i64);
+            drop heading(ui, "Sound", 3i64);
+            drop row(ui, 10i64);
+                drop icon(ui, "volume", 20i64, ui.theme.soft);
+                discard(raw slider(ui, "Volume", @self.volume, 0i64, 100i64, 1i64));
+                drop label(ui, `&{self.volume} %`);
+            drop close_box(ui);
+            drop progress(ui, "Copying", self.volume, 100i64);
+            drop progress(ui, "Searching", 0i64, 0i64);
+            if (raw link(ui, "More about sound")) { self.pressed = self.pressed + 100i64; }
+        drop close_box(ui);
+    drop close_box(ui);
+    drop row(ui, 20i64);
+        ui.tree.nodes[raw open_node(ui)].style.across = Place.Start;
+        drop column(ui, 10i64);
+            ui.tree.nodes[raw open_node(ui)].style.width = raw px(260i64);
+            discard(raw text_field(ui, "Name", "Your name", @self.name));
+            FieldLook:f = raw field_look();
+            f.secret = true;
+            discard(raw text_input(ui, "Password", string_bytes("Password"), @self.word, f));
+            discard(raw text_field(ui, "Mail", "you@example.org", @self.mail));
+            discard(raw choice(ui, "Font", "Inter\nJetBrains Mono\nNoto Sans\nA font with a rather long name", @self.font));
+        drop close_box(ui);
+        drop column(ui, 10i64);
+            ui.tree.nodes[raw open_node(ui)].style.width = raw px(360i64);
+            discard(raw text_area(ui, "Notes", "Write something", @self.notes, 4i64));
+        drop close_box(ui);
+    drop close_box(ui);
+    drop row(ui, 14i64);
+        int64:i = 0i64;
+        fixed uint8[]:names = string_bytes("check plus close chevron-down chevron-right arrow-left search menu more file folder folder-open settings info warning error help copy cut paste save undo redo trash edit link image play pause stop next previous volume mute star heart home user clock calendar eye eye-off lock unlock refresh download upload external terminal code bug branch split sidebar grid list filter pin bell moon sun maximize restore grip palette keyboard sound window ");
+        int64:names_row = raw open_node(ui);
+        ui.tree.nodes[names_row].style.wrap = true;
+        int64:from = 0i64;
+        while (i < names.len) decreases (names.len - i) { if (names[i] == 32u8) { discard(raw put_icon(ui, names[from...i], 24i64, ui.theme.text)); from = i + 1i64; } i = i + 1i64; }
+    drop close_box(ui);
+    drop close_box(ui);
+    pass NIL;
+};
+func:lists_page = NIL(Gallery->:self, Ui->:ui) never fails {
+    discard(raw tabs(ui, "A million rows\nA table\nA tree", @self.list_tab));
+    if (self.list_tab == 0i64) {
+        RowsSeen:r = raw open_rows(ui, "Numbers", 1000000i64, 26i64, Role.ListBox);
+        discard(raw row_keys(ui, r.key, 1000000i64, @self.row));
+        int64:i = r.first;
+        while (i < r.last) decreases (r.last - i) {
+            if ((raw open_row(ui, i, i == self.row, Role.Option)).clicked) { self.row = i; }
+            drop label(ui, `Row &{i + 1i64}`);
+            drop spring(ui);
+            drop short_label(ui, `&{i * i}`, ui.theme.faint);
+            drop close_box(ui);
+            i = i + 1i64;
+        }
+        drop close_rows(ui);
+    }
+    else if (self.list_tab == 1i64) {
+        TableUsed:t = raw table_header(ui, "Files", "Name|240\nSize|90\nChanged|140\nKind|120", self.sorted, self.down);
+        if (t.sorted_by >= 0i64) { self.down = is (self.sorted == t.sorted_by) : !self.down : true; self.sorted = t.sorted_by; }
+        RowsSeen:r = raw open_rows(ui, "Files", 5000i64, 26i64, Role.Table);
+        discard(raw row_keys(ui, r.key, 5000i64, @self.row));
+        int64:k = r.first;
+        while (k < r.last) decreases (r.last - k) {
+            int64:i = is (self.down) : k : 4999i64 - k;
+            if ((raw open_row(ui, k, k == self.row, Role.Row)).clicked) { self.row = k; }
+            string:a = `engine-&{i}.npk`;
+            drop table_cell(ui, t.key, 0i64, string_bytes(a), TextAlign.Start, ui.theme.text);
+            string:b = `&{((i * 7919i64) % 900i64) + 12i64} kB`;
+            drop table_cell(ui, t.key, 1i64, string_bytes(b), TextAlign.End, ui.theme.soft);
+            string:c = `2026-&{10i64 + (i % 3i64)}-&{10i64 + (i % 20i64)}`;
+            drop table_cell(ui, t.key, 2i64, string_bytes(c), TextAlign.Start, ui.theme.soft);
+            drop table_cell(ui, t.key, 3i64, string_bytes("Source"), TextAlign.Start, ui.theme.soft);
+            drop close_box(ui);
+            k = k + 1i64;
+        }
+        drop close_rows(ui);
+    }
+    else {
+        int64:count = self.shelf.entries.count;
+        RowsSeen:r = raw open_rows(ui, "Shelf", count, 26i64, Role.Tree);
+        discard(raw row_keys(ui, r.key, count, @self.entry));
+        int64:i = r.first;
+        int64:turn = 0i64;
+        while (i < r.last) decreases (r.last - i) {
+            int64:e = self.shelf.entries[i];
+            int64:d = raw depth_of(e);
+            bool:opened = raw is_open_entry(@self.shelf, e);
+            string:s = is (d < 2i64) : `Folder &{(e & 7i64) + 1i64}` : `page-&{(e & 7i64) + 1i64}.md`;
+            TreeUsed:u = raw tree_row(ui, i, TreeEntry{ depth: d, can_open: d < 2i64, is_open: opened }, is (d == 2i64) : "file" : (is (opened) : "folder-open" : "folder"), string_bytes(s), i == self.entry);
+            if (u.clicked) { self.entry = i; }
+            if (u.turned || (u.twice && (d < 2i64))) { turn = e; }
+            i = i + 1i64;
+        }
+        drop close_rows(ui);
+        if (turn != 0i64) { drop turn_entry(@self.shelf, turn); }
+    }
+    pass NIL;
+};
+func:colours_page = NIL(Gallery->:_~self, Ui->:ui) never fails {
+    discard(raw scroll_area(ui, 12i64, 24i64));
+    drop heading(ui, "Colours", 1i64);
+    Theme:t = ui.theme;
+    uint32[16]:all = [t.page, t.panel, t.raised, t.sunken, t.hover, t.press, t.chosen, t.mark, t.text, t.soft, t.faint, t.line_strong, t.accent, t.good, t.warn, t.bad];
+    int64:i = 0i64;
+    Look:w = raw look(raw row_style(12i64));
+    w.box.wrap = true;
+    discard(raw open_box(ui, w));
+    while (i < 16i64) decreases (16i64 - i) {
+        Look:l = raw look(raw box_style());
+        l.back = all[i];
+        l.line = t.line;
+        l.radius = 8i64;
+        l.box.border = raw all_sides(1i64);
+        discard(raw put_fixed(ui, l, 5120i64, 3584i64));
+        i = i + 1i64;
+    }
+    drop close_box(ui);
+    drop close_box(ui);
+    pass NIL;
+};

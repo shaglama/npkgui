@@ -1,0 +1,185 @@
+mod:ui_paint;
+
+// A window as a scene: everything from the back to the front, and nothing that can't be seen.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{PointQ6, BoxQ6, all_corners, Edges, NO_EDGES, all_edges, SQUARE, Corners};
+use "../../../npkrender-scene/src/contracts/scene.npk".{Scene, PictureId, StreamId, SlotKind, SceneSlot, STAY, plain};
+use "../../../npkrender-scene/src/scene/scene_builder.npk".{begin_scene, open_clip, close_clip, draw_quad, QuadStyle, filled, draw_shadow, ShadowStyle, draw_picture, draw_stream, PLAIN_PICTURE, PictureStyle, open_slot, close_slot, draw_text_line, LineStyle};
+use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
+use "../text/paragraph.npk".*;
+use "../text/paragraph_paint.npk".*;
+use "./box_style.npk".*;
+use "./theme.npk".*;
+use "./events.npk".*;
+use "./icons.npk".*;
+use "./ui.npk".*;
+
+pub fixed int64:PICTURE_ICON = 0i64;            // the number of an icon, in the colour of its text
+pub fixed int64:PICTURE_PIXELS = 1i64;          // a PictureId
+pub fixed int64:PICTURE_VIDEO = 2i64;           // a StreamId
+fixed int64:BLINK = 1060000000i64;
+pub fixed int64:BLINK_FOR = 10000000000i64;     // then the caret stays: nobody is looking, and the machine can sleep
+
+func:grown = BoxQ6(BoxQ6:b, int64:by) pure never fails { pass BoxQ6{ x0: b.x0 - by, y0: b.y0 - by, x1: b.x1 + by, y1: b.y1 + by }; };
+func:is_empty = bool(BoxQ6:b) pure never fails { pass (b.x1 <= b.x0) || (b.y1 <= b.y0); };
+// The shadow of something that is so far above the rest: one that is wide and soft, and a thin one that makes its edge
+func:paint_raise = NIL(Scene->:s, BoxQ6:b, int64:radius, int64:raise, uint32:color) never fails {
+    if ((raise <= 0i64) || ((color >> 24u32) == 0u32)) { pass NIL; }
+    Corners:r = raw all_corners(radius << 6i64);
+    int64:far = raise * 4i64;
+    drop draw_shadow(s, b, ShadowStyle{ radii: r, dx: 0i64, dy: far << 6i64, spread: -(raise << 5i64), sigma: (far * 2i64) << 6i64, color: raw see_through(color, 190i64), inset: false });
+    drop draw_shadow(s, b, ShadowStyle{ radii: r, dx: 0i64, dy: 64i64, spread: 0i64, sigma: 64i64, color: raw see_through(color, 120i64), inset: false });
+    pass NIL;
+};
+func:paint_picture = NIL(Icons->:icons, Scene->:s, int64:kind, int64:picture, BoxQ6:b, uint32:color, int64:radius, bool:off) never fails {
+    if (kind == PICTURE_ICON) { drop draw_icon(icons, s, picture, b, color); pass NIL; }
+    PictureStyle:q = PLAIN_PICTURE;
+    q.radii = raw all_corners(radius << 6i64);
+    if (off) { q.opacity = 110i64; }
+    if (kind == PICTURE_PIXELS) { drop draw_picture(s, PictureId{ id: picture }, b, q); } else if (kind == PICTURE_VIDEO) { drop draw_stream(s, StreamId{ id: picture }, b, q); }
+    pass NIL;
+};
+func:paint_caret = NIL(Ui->:ui, Scene->:s, BoxQ6:b, uint32:color) never fails {
+    bool:blinks = (ui.caret_since >= 0i64) && ui.active && !ui.theme.still && (ui.now - ui.caret_since < BLINK_FOR);
+    if (blinks) {
+        SceneSlot:q = STAY;
+        q.kind = SlotKind.Blink;
+        q.period_ns = BLINK;
+        q.phase_ns = BLINK - (ui.caret_since % BLINK);
+        q.low = 0i64;
+        drop open_slot(s, q);
+    }
+    drop draw_quad(s, b, raw filled(color));
+    if (blinks) { drop close_slot(s); }
+    pass NIL;
+};
+func:paint_text = NIL(TextEngine->:e, ShapeSession->:f, List<KeptText>->:texts, int64:i, Scene->:s, PointQ6:at, TextPaint:how) never fails {
+    drop paint_paragraph(e, f, (raw paragraph_at(texts, i)) =>! Paragraph->, s, at, how);
+    pass NIL;
+};
+func:text_color = uint32(Ui->:ui, UiNode->:n) never fails { pass (is ((n.flags & OFF) != 0i64) : raw see_through(ui.theme.text, 110i64) : n.color); };
+func:paint_drawn = NIL(Ui->:ui, Scene->:s, UiNode->:n) never fails {
+    int64:i = n.first_op;
+    int64:stop = n.first_op + n.ops;
+    while (i < stop) decreases (stop - i) {
+        Drawn:d = ui.drawn[i];
+        BoxQ6:b = BoxQ6{ x0: n.x + d.box.x0, y0: n.y + d.box.y0, x1: n.x + d.box.x1, y1: n.y + d.box.y1 };
+        pick (d.kind) {
+            (DrawnKind.Quad) { drop draw_quad(s, b, QuadStyle{ fill: raw plain(d.color), radii: raw all_corners(d.radius << 6i64), border: is (d.line == 0u32) : NO_EDGES : raw all_edges(64i64), border_color: d.line }); },
+            (DrawnKind.Text) {
+                TextPaint:how = raw text_paint();
+                how.color = d.color;
+                how.stripes = ui.stripes;
+                how.chosen_from = d.from;
+                how.chosen_to = d.to;
+                how.chosen_back = d.mark;
+                drop paint_text(raw engine_of(ui), raw session_of(ui), @ui.texts, d.text, s, PointQ6{ x: b.x0, y: b.y0 }, how);
+            },
+            (DrawnKind.Picture) { drop paint_picture(raw icons_of(ui), s, d.picture_kind, d.picture, b, d.color, d.radius, false); },
+            (DrawnKind.Caret) { ui.caret = b; drop paint_caret(ui, s, b, d.color); },
+            (DrawnKind.Underline) { drop draw_text_line(s, b.x0, b.x1, b.y0, b.y1 - b.y0, is (d.from == 1i64) : LineStyle.Wavy : (is (d.from == 2i64) : LineStyle.Dotted : LineStyle.Solid), d.color); }
+        }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+func:paint_node = NIL(Ui->:ui, Scene->:s, int64:i) never fails {
+    UiNode:n = ui.nodes[i];
+    BoxQ6:b = raw box_of(@n);
+    drop paint_raise(s, b, n.radius, n.raise, ui.theme.shadow);
+    Sides:edge = ui.tree.nodes[i].style.border;
+    if ((n.back != 0u32) || (n.line != 0u32)) {
+        drop draw_quad(s, b, QuadStyle{ fill: raw plain(n.back), radii: is (n.radius == 0i64) : SQUARE : raw all_corners(n.radius << 6i64), border: is (n.line == 0u32) : NO_EDGES : Edges{ top: edge.top, right: edge.right, bottom: edge.bottom, left: edge.left }, border_color: n.line });
+    }
+    Sides:pad = ui.tree.nodes[i].style.padding;
+    BoxQ6:inner = BoxQ6{ x0: b.x0 + edge.left + pad.left, y0: b.y0 + edge.top + pad.top, x1: b.x1 - edge.right - pad.right, y1: b.y1 - edge.bottom - pad.bottom };
+    if (n.text >= 0i64) {
+        TextPaint:how = raw text_paint();
+        how.color = raw text_color(ui, @n);
+        how.stripes = ui.stripes;
+        drop paint_text(raw engine_of(ui), raw session_of(ui), @ui.texts, n.text, s, PointQ6{ x: inner.x0, y: inner.y0 }, how);
+    }
+    if (n.picture >= 0i64) { drop paint_picture(raw icons_of(ui), s, n.picture_kind, n.picture, inner, raw text_color(ui, @n), n.radius, (n.flags & OFF) != 0i64); }
+    if (n.ops > 0i64) {
+        bool:cut = (n.flags & CUTS) != 0i64;
+        if (cut) { drop open_clip(s, BoxQ6{ x0: b.x0 + edge.left, y0: b.y0 + edge.top, x1: b.x1 - edge.right, y1: b.y1 - edge.bottom }, raw all_corners(is ((n.radius << 6i64) > edge.left) : (n.radius << 6i64) - edge.left : 0i64)); }
+        drop paint_drawn(ui, s, @n);
+        if (cut) { drop close_clip(s); }
+    }
+    pass NIL;
+};
+// What lies over everything that is in a box: its scroll bars, and who has the focus
+func:paint_over = NIL(Ui->:ui, Scene->:s, int64:i) never fails {
+    UiNode:n = ui.nodes[i];
+    bool:across = false;
+    int64:turn = 0i64;
+    while (turn < 2i64) decreases (2i64 - turn) {
+        BarPlace:bar = raw bar_of(ui, i, across);
+        if (bar.there) {
+            bool:near = ((ui.bar >= 0i64) && (ui.bar == n.memo) && (ui.bar_across == across)) || (ui.pointer_in && (ui.pressed == 0i64) && (raw is_in(bar.groove, ui.pointer_x, ui.pointer_y)) && (raw is_under(ui, n.key)));
+            int64:thin = is (near) : 128i64 : 256i64;
+            BoxQ6:t = is (across) : BoxQ6{ x0: bar.thumb.x0 + 128i64, y0: bar.thumb.y0 + thin, x1: bar.thumb.x1 - 128i64, y1: bar.thumb.y1 - 128i64 } : BoxQ6{ x0: bar.thumb.x0 + thin, y0: bar.thumb.y0 + 128i64, x1: bar.thumb.x1 - 128i64, y1: bar.thumb.y1 - 128i64 };
+            drop draw_quad(s, t, QuadStyle{ fill: raw plain(raw see_through(ui.theme.line_strong, is (near) : 256i64 : 150i64)), radii: raw all_corners(192i64), border: NO_EDGES, border_color: 0u32 });
+        }
+        across = true;
+        turn = turn + 1i64;
+    }
+    pass NIL;
+};
+func:paint_ring = NIL(Ui->:ui, Scene->:s, UiNode->:n) never fails {
+    if (!ui.ring || (ui.focus != n.key) || ((n.flags & RING) == 0i64)) { pass NIL; }
+    drop draw_quad(s, raw grown(raw box_of(n), 192i64), QuadStyle{ fill: raw plain(0u32), radii: raw all_corners((n.radius + 3i64) << 6i64), border: raw all_edges(128i64), border_color: ui.theme.accent_text });
+    pass NIL;
+};
+// Everything of one layer
+pub func:paint_layer = NIL(Ui->:ui, Scene->:s, int64:layer) never fails {
+    List<int64>:cuts = raw list_init::<int64>(8i64);            // boxes whose clips are open
+    int64:i = ui.layers[layer].node;
+    int64:count = ui.nodes.count;
+    while (i < count) decreases (count - i) {
+        UiNode:n = ui.nodes[i];
+        int64:at = i;
+        i = i + 1i64;
+        if ((n.layer != layer) || ((n.flags & HIDES) != 0i64)) { continue; }
+        // Whoever isn't around this one is over
+        while (cuts.count > 0i64) decreases cuts.count {
+            int64:top = cuts[cuts.count - 1i64];
+            int64:k = n.parent;
+            while ((k > top) && (k >= 0i64)) decreases (k + 1i64) { k = ui.nodes[k].parent; }
+            if ((k == top) && (ui.nodes[top].layer == layer)) { break; }
+            drop close_clip(s);
+            drop paint_over(ui, s, top);
+            UiNode:c = ui.nodes[top];
+            drop paint_ring(ui, s, @c);
+            drop list_truncate(@cuts, cuts.count - 1i64);
+        }
+        BoxQ6:b = raw box_of(@n);
+        bool:cuts_it = (n.flags & (CUTS | SCROLLS)) != 0i64;
+        if (!(raw is_empty(raw common(n.seen, raw grown(b, 320i64 + (n.raise * 1536i64)))))) { drop paint_node(ui, s, at); }
+        if (cuts_it) {
+            Sides:e = ui.tree.nodes[at].style.border;
+            drop open_clip(s, BoxQ6{ x0: b.x0 + e.left, y0: b.y0 + e.top, x1: b.x1 - e.right, y1: b.y1 - e.bottom }, raw all_corners((is ((n.radius << 6i64) > e.left) : (n.radius << 6i64) - e.left : 0i64)));
+            drop list_push(@cuts, at);
+        }
+        else { drop paint_ring(ui, s, @n); }
+    }
+    while (cuts.count > 0i64) decreases cuts.count {
+        drop close_clip(s);
+        int64:top = cuts[cuts.count - 1i64];
+        drop paint_over(ui, s, top);
+        UiNode:c = ui.nodes[top];
+        drop paint_ring(ui, s, @c);
+        drop list_truncate(@cuts, cuts.count - 1i64);
+    }
+    pass NIL;
+};
+// The whole window, `width` and `height` in pixels of the screen
+pub func:paint_ui = NIL(Ui->:ui, Scene->:s, int64:width, int64:height) never fails {
+    drop begin_scene(s, width, height, ui.scale_120, ui.theme.page);
+    int64:l = 0i64;
+    while (l < ui.layers.count) decreases (ui.layers.count - l) {
+        if (ui.layers[l].modal) { drop draw_quad(s, BoxQ6{ x0: 0i64, y0: 0i64, x1: ui.width, y1: ui.height }, raw filled(ui.theme.shade)); }
+        drop paint_layer(ui, s, l);
+        l = l + 1i64;
+    }
+    pass NIL;
+};

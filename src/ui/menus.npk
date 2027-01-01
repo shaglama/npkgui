@@ -1,0 +1,465 @@
+mod:menus;
+
+// What opens above a window: menus, lists to choose from, dialogs, and notes that go away by themselves. Each of them is described where it belongs, inside of an `if`, and is closed by close_menu or close_dialog.
+use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6};
+use "../system/hash_index.npk".*;
+use "../system/os_files.npk".{add_all, same_text};
+use "../text/paragraph.npk".{TextAlign, TextWrap, TextOverflow};
+use "./box_style.npk".*;
+use "./theme.npk".*;
+use "./motion.npk".*;
+use "./events.npk".*;
+use "./ui.npk".*;
+use "./controls.npk".*;
+
+fixed int64:N_OPEN = 0i64;                      // the number of ui.menus when it was opened
+fixed int64:N_BEFORE = 1i64;                    // who had the focus
+fixed int64:N_X = 2i64;
+fixed int64:N_Y = 3i64;
+fixed int64:N_INDEX = 4i64;                     // of a bar: how many menus it has so far in this view
+fixed int64:N_COUNT = 5i64;                     // and how many there were
+fixed int64:N_WHICH = 6i64;                     // the one that is open
+fixed int64:N_VIEW = 7i64;
+fixed int64:LAYER_NAME = 15485863i64;
+func:layer_key = int64(int64:key) pure never fails { int64:k = raw mixed(key, LAYER_NAME); pass (is (k == 0i64) : 1i64 : k); };
+func:menu_look = Look(Ui->:ui) never fails {
+    Look:l = raw look(raw column_style(0i64));
+    l.flags = BLOCKS | FOCUSES | SCROLLS | KEEPS_FOCUS | NO_STOP;
+    l.role = Role.Menu;
+    l.back = ui.theme.raised;
+    l.line = ui.theme.line;
+    l.radius = ui.theme.radius + 2i64;
+    l.raise = 2i64;
+    l.box.border = raw all_sides(1i64);
+    l.box.padding = raw all_sides(4i64);
+    l.box.least_w = raw px(160i64);
+    pass l;
+};
+func:is_open_menu = bool(Ui->:ui, int64:key) never fails { pass (raw kept(ui, key, N_OPEN)) == ui.menus; };
+func:shut_menu = NIL(Ui->:ui, int64:key) never fails {
+    drop keep(ui, key, N_OPEN, 0i64);
+    ui.focus = raw kept(ui, key, N_BEFORE);
+    ui.again = true;
+    pass NIL;
+};
+// Opens the layer of a menu. N_FRESH says how: 0 just now, 2 just now and with the keyboard, which then is on its first entry; 1 it was there already, or the focus stays where it is
+fixed int64:N_FRESH = 8i64;
+fixed int64:N_FIRST = 0i64;                     // of the layer itself
+func:open_menu_layer = NIL(Ui->:ui, int64:key, UiLayer:at, int64:least_w, Role:role) never fails {
+    Look:l = raw menu_look(ui);
+    l.role = role;
+    if (least_w > 0i64) { l.box.least_w = raw q6(least_w); }
+    ui.given_key = raw layer_key(key);
+    int64:fresh = raw kept(ui, key, N_FRESH);
+    int64:own = raw open_layer(ui, l, at);
+    if (fresh != 1i64) { drop keep(ui, own, N_FIRST, is (fresh == 2i64) : 1i64 : 0i64); drop keep(ui, key, N_FRESH, 1i64); ui.focus = own; ui.again = true; }
+    pass NIL;
+};
+// The end of a menu: now all its entries are there, and the keys that go from one to another can be understood. A letter goes to the next one that begins with it
+pub func:close_menu = NIL(Ui->:ui) never fails {
+    int64:n = raw open_node(ui);
+    int64:own = ui.nodes[n].key;
+    int64:count = ui.nodes.count;
+    // Entries are the boxes behind it that can have the focus
+    int64:here = -1i64;
+    int64:first = -1i64;
+    int64:last = -1i64;
+    int64:before = -1i64;
+    int64:after = -1i64;
+    int64:named_so = -1i64;
+    int64:letter = is (ui.key_there && (ui.event_text.count == 1i64) && ((ui.event.mods & (MOD_CTRL | MOD_ALT)) == 0i64)) : (ui.event_text[0i64] => int64) | 32i64 : 0i64;
+    int64:i = n + 1i64;
+    while (i < count) decreases (count - i) {
+        UiNode:q = ui.nodes[i];
+        if (((q.flags & FOCUSES) != 0i64) && ((q.flags & OFF) == 0i64) && (q.parent == n)) {
+            if (first < 0i64) { first = i; }
+            if ((here >= 0i64) && (after < 0i64)) { after = i; }
+            if (q.key == ui.focus) { here = i; } else if (here < 0i64) { before = i; }
+            if ((letter > 32i64) && (q.name_to > q.name_from)) { if (((ui.words[q.name_from] => int64) | 32i64) == letter) { if ((named_so < 0i64) || ((here >= 0i64) && (named_so < here))) { if (q.key != ui.focus) { named_so = i; } } } }
+            last = i;
+        }
+        i = i + 1i64;
+    }
+    int64:goal = -1i64;
+    if ((raw kept(ui, own, N_FIRST)) == 1i64) { drop keep(ui, own, N_FIRST, 0i64); goal = first; }
+    if (here >= 0i64) {
+        if (raw key_pressed(ui, ui.focus, KEY_DOWN, 0i64)) { goal = is (after >= 0i64) : after : first; }
+        else if (raw key_pressed(ui, ui.focus, KEY_UP, 0i64)) { goal = is (before >= 0i64) : before : last; }
+        else if (raw key_pressed(ui, ui.focus, KEY_HOME, 0i64)) { goal = first; }
+        else if (raw key_pressed(ui, ui.focus, KEY_END, 0i64)) { goal = last; }
+        else if (raw key_pressed(ui, ui.focus, KEY_RIGHT, 0i64)) { ui.menu_step = 1i64; }
+        else if (raw key_pressed(ui, ui.focus, KEY_LEFT, 0i64)) { ui.menu_step = -1i64; }
+    }
+    else if (ui.focus == own) {
+        if (raw key_pressed(ui, own, KEY_DOWN, 0i64)) { goal = first; }
+        else if (raw key_pressed(ui, own, KEY_UP, 0i64)) { goal = last; }
+        else if (raw key_pressed(ui, own, KEY_RIGHT, 0i64)) { ui.menu_step = 1i64; }
+        else if (raw key_pressed(ui, own, KEY_LEFT, 0i64)) { ui.menu_step = -1i64; }
+    }
+    if ((goal < 0i64) && (named_so >= 0i64) && ui.key_there && ((here >= 0i64) || (ui.focus == own))) { goal = named_so; ui.key_there = false; ui.again = true; }
+    if (goal >= 0i64) { ui.focus = ui.nodes[goal].key; ui.ring = true; }
+    drop close_box(ui);
+    pass NIL;
+};
+// One entry. `keys` is the shortcut beside it, which also works while the menu is shut if the program asks shortcut() for it
+func:menu_entry = bool(Ui->:ui, string:picture, fixed uint8[]:text, string:keys, bool:can, int64:state, Role:role, bool:opens) never fails {
+    int64:key = raw coming_key(ui);
+    Theme:t = ui.theme;
+    // The one under the pointer is the one that has the focus
+    if (can && ui.pointer_in && (raw is_hovered(ui, key)) && (ui.focus != key) && ((ui.event.kind == UiEventKind.PointerMove) || (ui.event.kind == UiEventKind.ButtonDown))) { ui.focus = key; ui.ring = false; ui.again = true; }
+    bool:lit = can && (ui.focus == key);
+    Look:l = raw look(raw row_style(8i64));
+    l.flags = CLICKS | FOCUSES | BLOCKS | (is (can) : 0i64 : OFF);
+    l.role = role;
+    l.state = state;
+    l.radius = 5i64;
+    l.back = is (lit) : (is (t.kind == ThemeKind.Light) : t.chosen : t.accent_press) : 0u32;
+    l.box.padding = Sides{ left: 512i64, top: 0i64, right: 640i64, bottom: 0i64 };
+    l.box.height = raw px(t.height - 4i64);
+    l.box.shrink = 0i64;
+    discard(raw open_box(ui, l));
+    drop name_node(ui, raw open_node(ui), text);
+    uint32:ink = is (lit && (t.kind != ThemeKind.Light)) : 4294967295u32 : t.text;
+    if (t.kind == ThemeKind.Contrast) { ink = is (lit) : 4278190080u32 : t.text; }
+    if ((state & STATE_CHECKED) != 0i64) { drop icon(ui, "check", 16i64, ink); }
+    else if (string_bytes(picture).len > 0i64) { drop icon(ui, picture, 16i64, is (lit) : ink : t.soft); }
+    else { drop space(ui, 16i64); }
+    TextLook:x = raw text_look(ui);
+    x.color = ink;
+    x.wrap = TextWrap.None;
+    x.look.box.grow = 65536i64;
+    x.look.box.shrink = 0i64;
+    int64:n = raw put_text(ui, text, x);
+    ui.nodes[n].role = Role.None;
+    if (string_bytes(keys).len > 0i64) {
+        drop space(ui, 24i64);
+        x.color = is (lit) : ink : t.faint;
+        x.size = t.small_size;
+        x.look.box.grow = 0i64;
+        int64:k = raw put_text(ui, string_bytes(keys), x);
+        ui.nodes[k].role = Role.None;
+    }
+    if (opens) { drop icon(ui, "chevron-right", 16i64, is (lit) : ink : t.soft); }
+    drop close_box(ui);
+    pass can && (raw was_clicked(ui, key));
+};
+func:done_with_menus = NIL(Ui->:ui) never fails {
+    // Back to who had the focus before the first of them
+    ui.menus = ui.menus + 1i64;
+    ui.focus = ui.focus_before;
+    pass NIL;
+};
+pub func:menu_item = bool(Ui->:ui, string:picture, string:text, string:keys) never fails { bool:used = raw menu_entry(ui, picture, string_bytes(text), keys, true, 0i64, Role.MenuItem, false); if (used) { drop done_with_menus(ui); } pass used; };
+pub func:menu_item_if = bool(Ui->:ui, string:picture, string:text, string:keys, bool:can) never fails { bool:used = raw menu_entry(ui, picture, string_bytes(text), keys, can, 0i64, Role.MenuItem, false); if (used) { drop done_with_menus(ui); } pass used; };
+pub func:menu_check = bool(Ui->:ui, string:text, string:keys, bool->:value) never fails {
+    bool:used = raw menu_entry(ui, "", string_bytes(text), keys, true, is (<-value) : STATE_CHECKED : 0i64, Role.MenuItemCheckBox, false);
+    if (used) { <-value = !(<-value); drop done_with_menus(ui); }
+    pass used;
+};
+pub func:menu_line = NIL(Ui->:ui) never fails {
+    Look:l = raw look(raw box_style());
+    l.back = ui.theme.line;
+    l.role = Role.Separator;
+    l.box.height = raw px(1i64);
+    l.box.shrink = 0i64;
+    l.box.margin = Sides{ left: 256i64, top: 256i64, right: 256i64, bottom: 256i64 };
+    discard(raw put_box(ui, l));
+    pass NIL;
+};
+func:began = NIL(Ui->:ui, int64:key) never fails {
+    if (ui.layers.count <= 1i64) { ui.focus_before = ui.focus; }
+    drop keep(ui, key, N_BEFORE, ui.focus);
+    drop keep(ui, key, N_OPEN, ui.menus);
+    drop keep(ui, key, N_FRESH, 0i64);
+    ui.again = true;
+    pass NIL;
+};
+// A menu that an entry of another one opens
+pub func:open_submenu = bool(Ui->:ui, string:picture, string:text) never fails {
+    int64:key = raw coming_key(ui);
+    bool:was = raw is_open_menu(ui, key);
+    bool:used = raw menu_entry(ui, picture, string_bytes(text), "", true, is (was) : STATE_OPEN | STATE_CAN_OPEN : STATE_CAN_OPEN, Role.MenuItem, true);
+    int64:n = raw node_of_key(ui, key);
+    bool:right = raw key_pressed(ui, key, KEY_RIGHT, 0i64);
+    bool:rests = (ui.focus == key) && (raw is_hovered(ui, key));
+    if (!was && (used || right || rests)) { drop began(ui, key); was = true; drop keep(ui, key, N_FRESH, is (rests && !used && !right) : 1i64 : 2i64); }
+    if (!was) { pass false; }
+    // It is shut when another entry has the focus, or by going to the left
+    int64:own = raw layer_key(key);
+    bool:left_it = (ui.shut == own) || (ui.menu_step == -1i64);
+    if (left_it) { ui.menu_step = 0i64; drop shut_menu(ui, key); pass false; }
+    if ((ui.focus != key) && ((raw kept(ui, key, N_FRESH)) == 1i64) && !(raw focus_is_in(ui, own)) && !((ui.focus == own))) { drop keep(ui, key, N_OPEN, 0i64); ui.again = true; pass false; }
+    UiLayer:at = raw beside(n, Side.Right);
+    at.gap = 0i64;
+    drop open_menu_layer(ui, key, at, 0i64, Role.Menu);
+    pass true;
+};
+// Whether the focus was in this layer when the window was described last
+func:focus_is_in = bool(Ui->:ui, int64:layer) never fails { int64:i = 0i64; while (i < ui.focus_layers.count) decreases (ui.focus_layers.count - i) { if (ui.focus_layers[i] == layer) { pass true; } i = i + 1i64; } pass false; };
+
+// A row of menus at the top of a window
+pub func:menu_bar = NIL(Ui->:ui) never fails {
+    Look:l = raw look(raw row_style(2i64));
+    l.role = Role.MenuBar;
+    l.flags = BLOCKS;
+    l.box.padding = raw sides(6i64, 2i64);
+    int64:key = raw open_box(ui, l);
+    drop keep(ui, key, N_COUNT, raw kept(ui, key, N_INDEX));
+    drop keep(ui, key, N_INDEX, 0i64);
+    pass NIL;
+};
+// One menu of a bar. True while it is open: then its entries follow, and close_menu
+pub func:open_menu = bool(Ui->:ui, string:text) never fails {
+    int64:bar = ui.nodes[raw open_node(ui)].key;
+    int64:mine = raw kept(ui, bar, N_INDEX);
+    drop keep(ui, bar, N_INDEX, mine + 1i64);
+    bool:any_open = (raw kept(ui, bar, N_OPEN)) == ui.menus;
+    bool:was = any_open && ((raw kept(ui, bar, N_WHICH)) == mine);
+    int64:key = raw coming_key(ui);
+    Theme:t = ui.theme;
+    Look:l = raw look(raw row_style(0i64));
+    l.flags = CLICKS | FOCUSES | BLOCKS | RING | KEEPS_FOCUS;
+    l.role = Role.MenuItem;
+    l.state = is (was) : STATE_OPEN | STATE_CAN_OPEN : STATE_CAN_OPEN;
+    l.radius = 5i64;
+    l.box.padding = raw sides(9i64, 0i64);
+    l.box.height = raw px(26i64);
+    l.box.shrink = 0i64;
+    l.back = is (was) : t.press : (is (raw is_hovered(ui, key)) : t.hover : 0u32);
+    discard(raw open_box(ui, l));
+    int64:n = raw open_node(ui);
+    drop name_node(ui, n, string_bytes(text));
+    TextLook:x = raw text_look(ui);
+    x.wrap = TextWrap.None;
+    int64:k = raw put_text(ui, string_bytes(text), x);
+    ui.nodes[k].role = Role.None;
+    drop close_box(ui);
+    bool:pressed = raw went_down_on(ui, key);
+    bool:used = (ui.clicked == key) && !ui.pointer_in;
+    bool:down = raw key_pressed(ui, key, KEY_DOWN, 0i64);
+    bool:slides = any_open && !was && (ui.event.kind == UiEventKind.PointerMove) && (raw is_under(ui, key));
+    if (was && pressed) { drop shut_menu(ui, bar); pass false; }
+    if (!was && (pressed || used || down || slides)) {
+        if (!any_open) { drop began(ui, bar); }
+        drop keep(ui, bar, N_OPEN, ui.menus);
+        drop keep(ui, bar, N_WHICH, mine);
+        drop keep(ui, bar, N_FRESH, is (down || used) : 2i64 : 0i64);
+        ui.again = true;
+        was = true;
+    }
+    if (!was) { pass false; }
+    if (ui.shut == (raw layer_key(key))) { drop shut_menu(ui, bar); pass false; }
+    if (ui.menu_step != 0i64) {
+        int64:all = raw kept(ui, bar, N_COUNT);
+        int64:to = mine + ui.menu_step;
+        if (all > 0i64) { to = is (to < 0i64) : all - 1i64 : (is (to >= all) : 0i64 : to); }
+        ui.menu_step = 0i64;
+        drop keep(ui, bar, N_WHICH, to);
+        drop keep(ui, bar, N_FRESH, 0i64);
+        ui.again = true;
+        pass false;
+    }
+    UiLayer:at = raw beside(n, Side.Below);
+    at.gap = 128i64;
+    drop keep(ui, key, N_FRESH, raw kept(ui, bar, N_FRESH));
+    drop open_menu_layer(ui, key, at, 0i64, Role.Menu);
+    drop keep(ui, bar, N_FRESH, 1i64);
+    pass true;
+};
+// The menu of a thing, that comes with the right button or the menu key
+pub func:context_menu = bool(Ui->:ui, int64:key) never fails {
+    int64:own = raw mixed(key, 32452843i64);
+    if (raw menu_asked(ui, key)) {
+        bool:by_key = ui.event.kind == UiEventKind.KeyDown;
+        Placed:p = raw place_of(ui, key);
+        drop keep(ui, own, N_X, is (by_key) : p.x + 512i64 : ui.pointer_x);
+        drop keep(ui, own, N_Y, is (by_key) : p.y + (p.height / 2i64) : ui.pointer_y);
+        drop began(ui, own);
+    }
+    if (!(raw is_open_menu(ui, own))) { pass false; }
+    if (ui.shut == (raw layer_key(own))) { drop shut_menu(ui, own); pass false; }
+    int64:x = raw kept(ui, own, N_X);
+    int64:y = raw kept(ui, own, N_Y);
+    drop open_menu_layer(ui, own, raw at_place(BoxQ6{ x0: x, y0: y, x1: x, y1: y }, Side.Below), 0i64, Role.Menu);
+    pass true;
+};
+// A button that opens a menu below it
+pub func:menu_button = bool(Ui->:ui, string:picture, string:text) never fails {
+    int64:key = raw coming_key(ui);
+    bool:was = raw is_open_menu(ui, key);
+    bool:used = raw button_of(ui, string_bytes(picture), string_bytes(text), string_bytes("Menu"), is (string_bytes(text).len == 0i64) : ButtonKind.Quiet : ButtonKind.Plain, true, false);
+    int64:n = raw node_of_key(ui, key);
+    ui.nodes[n].state = is (was) : STATE_OPEN | STATE_CAN_OPEN : STATE_CAN_OPEN;
+    if (used && was) { drop shut_menu(ui, key); pass false; }
+    if (used) { drop began(ui, key); was = true; }
+    if (!was) { pass false; }
+    if (ui.shut == (raw layer_key(key))) { drop shut_menu(ui, key); pass false; }
+    drop open_menu_layer(ui, key, raw beside(n, Side.Below), 0i64, Role.Menu);
+    pass true;
+};
+
+// --- One of a list. `options` are lines of text
+pub func:line_of = TextLines(fixed uint8[]:all, int64:from) never fails {
+    int64:to = from;
+    while (to < all.len) decreases (all.len - to) { if (all[to] == 10u8) { break; } to = to + 1i64; }
+    pass TextLines{ from: from, to: to, next: is (to < all.len) : to + 1i64 : all.len };
+};
+#[derive(Copy)]
+pub struct:TextLines = { int64:from; int64:to; int64:next; };
+pub func:choice = bool(Ui->:ui, string:name, string:options, int64->:value) never fails {
+    drop known_as(ui, name);
+    int64:key = raw coming_key(ui);
+    fixed uint8[]:all = string_bytes(options);
+    bool:was = raw is_open_menu(ui, key);
+    Theme:t = ui.theme;
+    int64:count = 0i64;
+    int64:at = 0i64;
+    TextLines:now = TextLines{ from: 0i64, to: 0i64, next: 0i64 };
+    while (at < all.len) decreases (all.len - at) { TextLines:l = raw line_of(all, at); if (count == (<-value)) { now = l; } count = count + 1i64; at = l.next; if (l.next <= l.from) { break; } }
+    bool:changed = false;
+    if (!was) {
+        if ((raw key_pressed(ui, key, KEY_UP, 0i64)) && ((<-value) > 0i64)) { <-value = (<-value) - 1i64; changed = true; }
+        if ((raw key_pressed(ui, key, KEY_DOWN, 0i64)) && ((<-value) + 1i64 < count)) { <-value = (<-value) + 1i64; changed = true; }
+    }
+    int64:share = raw warmth(ui, key);
+    Look:l = raw look(raw row_style(8i64));
+    l.flags = CLICKS | FOCUSES | RING | BLOCKS;
+    l.role = Role.ComboBox;
+    l.state = is (was) : STATE_OPEN | STATE_CAN_OPEN : STATE_CAN_OPEN;
+    l.radius = t.radius;
+    l.back = raw warmed(t.raised, t.hover, t.press, share);
+    l.line = raw mix(t.line, t.line_strong, 96i64);
+    l.box.border = raw all_sides(1i64);
+    l.box.height = raw px(t.height);
+    l.box.least_w = raw px(140i64);
+    l.box.padding = Sides{ left: 704i64, top: 0i64, right: 512i64, bottom: 0i64 };
+    discard(raw open_box(ui, l));
+    int64:n = raw open_node(ui);
+    drop name_node(ui, n, string_bytes(name));
+    drop value_node(ui, n, all[now.from...now.to]);
+    TextLook:x = raw text_look(ui);
+    x.wrap = TextWrap.None;
+    x.overflow = TextOverflow.EllipsisEnd;
+    x.most_lines = 1i64;
+    x.look.box.grow = 65536i64;
+    int64:k = raw put_text(ui, all[now.from...now.to], x);
+    ui.nodes[k].role = Role.None;
+    drop icon(ui, "chevron-down", 16i64, t.soft);
+    drop close_box(ui);
+    bool:pressed = raw was_clicked(ui, key);
+    if (pressed && was) { drop shut_menu(ui, key); pass changed; }
+    if (pressed) { drop began(ui, key); was = true; drop keep(ui, key, N_FRESH, 4i64); }
+    if (!was) { pass changed; }
+    if (ui.shut == (raw layer_key(key))) { drop shut_menu(ui, key); pass changed; }
+    Placed:p = raw place_of(ui, key);
+    bool:first = (raw kept(ui, key, N_FRESH)) == 4i64;
+    UiLayer:where_it_is = raw beside(n, Side.Below);
+    drop open_menu_layer(ui, key, where_it_is, p.width, Role.ListBox);
+    int64:i = 0i64;
+    at = 0i64;
+    while (at < all.len) decreases (all.len - at) {
+        TextLines:o = raw line_of(all, at);
+        drop numbered(ui, i);
+        int64:own = raw coming_key(ui);
+        if (first && (i == (<-value))) { ui.focus = own; drop keep(ui, key, N_FRESH, 1i64); ui.again = true; }
+        if (raw menu_entry(ui, "", all[o.from...o.to], "", true, is (i == (<-value)) : STATE_CHECKED | STATE_CHOSEN : 0i64, Role.Option, false)) { <-value = i; changed = true; drop done_with_menus(ui); ui.focus = key; }
+        i = i + 1i64;
+        at = o.next;
+        if (o.next <= o.from) { break; }
+    }
+    drop close_menu(ui);
+    pass changed;
+};
+
+// --- Dialogs
+// A window in the window that everything waits for. True while it is shown: then what is in it follows, and close_dialog. Escape and its cross set `shown` to false
+pub func:open_dialog = bool(Ui->:ui, string:title, int64:width, bool->:shown) never fails {
+    int64:key = raw mixed(raw hash_of(string_bytes(title), HASH_START), 49979687i64);
+    if (!(<-shown)) { if ((raw kept(ui, key, N_OPEN)) != 0i64) { drop keep(ui, key, N_OPEN, 0i64); ui.focus = raw kept(ui, key, N_BEFORE); } pass false; }
+    bool:fresh = (raw kept(ui, key, N_OPEN)) == 0i64;
+    if (fresh) { drop keep(ui, key, N_OPEN, 1i64); drop keep(ui, key, N_BEFORE, ui.focus); }
+    Look:l = raw look(raw column_style(16i64));
+    l.flags = BLOCKS | FOCUSES | KEEPS_FOCUS | NO_STOP | MODAL;
+    l.role = Role.Dialog;
+    l.back = ui.theme.raised;
+    l.line = ui.theme.line;
+    l.radius = 12i64;
+    l.raise = 3i64;
+    l.box.border = raw all_sides(1i64);
+    l.box.padding = raw all_sides(20i64);
+    l.box.width = raw px(width);
+    UiLayer:at = raw at_place(BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, Side.Middle);
+    at.modal = true;
+    ui.given_key = raw layer_key(key);
+    int64:own = raw open_layer(ui, l, at);
+    drop name_node(ui, raw open_node(ui), string_bytes(title));
+    if (fresh) { ui.focus = own; ui.again = true; }
+    if (ui.shut == own) { <-shown = false; ui.again = true; }
+    drop row(ui, 8i64);
+        drop heading(ui, title, 2i64);
+        drop spring(ui);
+        if (raw icon_button(ui, "close", "Close")) { <-shown = false; }
+    drop close_box(ui);
+    pass true;
+};
+pub func:close_dialog = NIL(Ui->:ui) never fails { drop close_box(ui); pass NIL; };
+// The row of buttons at its lower end, which are on the right
+pub func:dialog_buttons = NIL(Ui->:ui) never fails { Look:l = raw look(raw row_style(8i64)); l.box.along = Place.End; l.box.margin = Sides{ left: 0i64, top: 256i64, right: 0i64, bottom: 0i64 }; discard(raw open_box(ui, l)); pass NIL; };
+
+// --- Notes
+pub fixed int64:NOTE_PLAIN = 0i64;
+pub fixed int64:NOTE_GOOD = 1i64;
+pub fixed int64:NOTE_BAD = 2i64;
+// Says something in a corner of the window for five seconds
+pub func:notify = NIL(Ui->:ui, string:text, int64:kind) never fails {
+    List<uint8>:own = raw list_init::<uint8>(64i64);
+    drop add_all(@own, string_bytes(text));
+    int64:n = 0i64;
+    while (n < ui.notes.count) decreases (ui.notes.count - n) { if (raw note_is_over(ui, n)) { break; } n = n + 1i64; }
+    UiNote:q = UiNote{ text: move(own), until: ui.now + 5000000000i64, kind: kind };
+    if (n < ui.notes.count) { ui.notes[n] = move(q); } else { drop list_push(@ui.notes, move(q)); }
+    ui.again = true;
+    pass NIL;
+};
+func:note_is_over = bool(Ui->:ui, int64:n) never fails { pass ui.notes[n].until <= ui.now; };
+// Where the notes are seen: called once, at the end of the view of a window
+pub func:show_notes = NIL(Ui->:ui) never fails {
+    int64:live = 0i64;
+    int64:i = 0i64;
+    while (i < ui.notes.count) decreases (ui.notes.count - i) { if (!(raw note_is_over(ui, i))) { live = live + 1i64; } i = i + 1i64; }
+    if (live == 0i64) { pass NIL; }
+    Look:around = raw look(raw column_style(8i64));
+    around.flags = NO_HITS;
+    around.role = Role.Status;
+    around.state = STATE_ALOUD;
+    around.box.across = Place.End;
+    around.box.padding = raw all_sides(12i64);
+    UiLayer:at = raw at_place(BoxQ6{ x0: ui.width - 1024i64, y0: ui.height - 1024i64, x1: ui.width - 1024i64, y1: ui.height - 1024i64 }, Side.Above);
+    ui.given_key = 86028121i64;
+    discard(raw open_layer(ui, around, at));
+    i = 0i64;
+    while (i < ui.notes.count) decreases (ui.notes.count - i) {
+        if (!(raw note_is_over(ui, i))) {
+            int64:kind = ui.notes[i].kind;
+            drop wake_by(ui, ui.notes[i].until);
+            drop numbered(ui, i);
+            Look:l = raw look(raw row_style(10i64));
+            l.back = ui.theme.raised;
+            l.line = ui.theme.line;
+            l.radius = 8i64;
+            l.raise = 2i64;
+            l.box.border = raw all_sides(1i64);
+            l.box.padding = raw sides(14i64, 10i64);
+            l.box.most_w = raw px(380i64);
+            discard(raw open_box(ui, l));
+            drop icon(ui, is (kind == NOTE_GOOD) : "check" : (is (kind == NOTE_BAD) : "warning" : "info"), 18i64, is (kind == NOTE_GOOD) : ui.theme.good : (is (kind == NOTE_BAD) : ui.theme.bad : ui.theme.accent_text));
+            TextLook:x = raw text_look(ui);
+            x.look.box.least_w = raw px(0i64);
+            discard(raw put_text(ui, ui.notes[i].text[0i64...ui.notes[i].text.count], x));
+            drop close_box(ui);
+        }
+        i = i + 1i64;
+    }
+    drop close_box(ui);
+    pass NIL;
+};

@@ -1,0 +1,1120 @@
+mod:flex_layout;
+
+// Where boxes stand: CSS Flexbox and Grid in 1/64 of a pixel, with whole numbers only, so that every machine puts them at the same place. A width comes from outside and a height from inside: who is asked how high it is knows how wide it is.
+use "./box_style.npk".*;
+
+// What is in a box without children: text, a picture. All lengths are those of the content, without padding
+pub trait:Measure = {
+    func:least_width = int64(Self->:self, int64:content) never fails;
+    func:most_width = int64(Self->:self, int64:content) never fails;
+    func:height_at = int64(Self->:self, int64:content, int64:width) never fails;
+    func:baseline_at = int64(Self->:self, int64:content, int64:width) never fails;         // from the top, or NO_LENGTH
+};
+pub struct:LayoutNode = {
+    BoxStyle:style;
+    int64:parent; int64:first; int64:last; int64:next;          // other nodes, or -1
+    int64:content;                              // what Measure knows it by, or -1
+    bool:unsure;                                // its height came out of what is in it, so that nobody can have a part of it
+    bool:rtl;                                   // rows begin on the right
+    int64:x; int64:y; int64:width; int64:height;                // its place in the box around it, from the outside of both borders
+    int64:inner_w; int64:inner_h;               // how large what is in it is, for who scrolls
+    int64:line;                                 // in which line of the box around it, when that wraps; in a grid its first cell
+    int64[2]:kept_widths;                       // the least and the most that were found, or NO_LENGTH
+    int64[3]:asked_w; int64[3]:asked_h; int64[3]:found_h; int64:turn;       // heights that were found lately
+};
+pub struct:LayoutTree = {
+    List<LayoutNode>:nodes;
+    List<int64>:tracks;                         // of all grids, two lengths for each: at least and at most
+    List<FlexItem>:items; List<GridTrack>:sizes; List<GridItem>:cells;      // room to work in, used like a pile
+    int64:steps;                                // how many boxes were laid out since somebody set it to 0
+};
+pub func:layout_tree = LayoutTree() never fails {
+    pass LayoutTree{ nodes: raw list_init::<LayoutNode>(64i64), tracks: raw list_init::<int64>(16i64), items: raw list_init::<FlexItem>(64i64), sizes: raw list_init::<GridTrack>(16i64), cells: raw list_init::<GridItem>(16i64), steps: 0i64 };
+};
+pub func:clear_tree = NIL(LayoutTree->:t) never fails { drop list_clear(@t.nodes); drop list_clear(@t.tracks); pass NIL; };
+pub func:add_node = int64(LayoutTree->:t, int64:parent, BoxStyle:style, int64:content) never fails {
+    int64:n = t.nodes.count;
+    drop list_push(@t.nodes, LayoutNode{ style: style, parent: parent, first: -1i64, last: -1i64, next: -1i64, content: content, unsure: false, rtl: false, x: 0i64, y: 0i64, width: 0i64, height: 0i64, inner_w: 0i64, inner_h: 0i64, line: 0i64, kept_widths: [-1i64, -1i64], asked_w: [-2i64, -2i64, -2i64],
+                                         asked_h: [-2i64, -2i64, -2i64], found_h: [0i64, 0i64, 0i64], turn: 0i64 });
+    if (parent >= 0i64) {
+        int64:last = t.nodes[parent].last;
+        if (last < 0i64) { t.nodes[parent].first = n; } else { t.nodes[last].next = n; }
+        t.nodes[parent].last = n;
+        t.nodes[n].rtl = t.nodes[parent].rtl;
+    }
+    pass n;
+};
+func:lower = int64(int64:a, int64:b) pure never fails { pass (is (a < b) : a : b); };
+func:higher = int64(int64:a, int64:b) pure never fails { pass (is (a > b) : a : b); };
+// The width to a height, and the height to a width, for so much width by height with 16 fractional bits
+func:by_aspect = int64(int64:h, int64:aspect) pure never fails { int128:w = ((h => int128) * (aspect => int128)) >> 16i128; pass (is (w > (LONGEST => int128)) : LONGEST : w =>! int64); };
+func:under_aspect = int64(int64:w, int64:aspect) pure never fails { int128:h = ((w => int128) << 16i128) / (aspect => int128); pass (is (h > (LONGEST => int128)) : LONGEST : h =>! int64); };
+func:across_sides = int64(Sides:s) pure never fails { pass s.left + s.right; };
+func:down_sides = int64(Sides:s) pure never fails { pass s.top + s.bottom; };
+func:frame_x = int64(BoxStyle->:s) never fails { pass (raw across_sides(s.padding)) + (raw across_sides(s.border)); };
+func:frame_y = int64(BoxStyle->:s) never fails { pass (raw down_sides(s.padding)) + (raw down_sides(s.border)); };
+// Between what a style allows at least and at most; the least wins. Never smaller than its own frame
+func:allowed = int64(int64:v, int64:least, int64:most, int64:whole, int64:frame) never fails {
+    int64:lo = raw resolved(least, whole);
+    int64:hi = raw resolved(most, whole);
+    int64:r = raw lower(v, LONGEST);
+    if ((hi >= 0i64) && (r > hi)) { r = hi; }
+    if ((lo >= 0i64) && (r < lo)) { r = lo; }
+    pass (raw higher(r, frame));
+};
+
+// --- How wide a box can be and wants to be, with its frame. `whole` is what percents are of, if that is known
+func:content_width<M: Measure> = int64(LayoutTree->:t, M->:m, int64:n, bool:least) never fails {
+    int64:at = is (least) : 0i64 : 1i64;
+    if (t.nodes[n].kept_widths[at] >= 0i64) { pass t.nodes[n].kept_widths[at]; }
+    BoxStyle:s = t.nodes[n].style;
+    int64:w = 0i64;
+    if (t.nodes[n].first < 0i64) { if (t.nodes[n].content >= 0i64) { w = is (least) : raw m.least_width(t.nodes[n].content) : raw m.most_width(t.nodes[n].content); } }
+    else if (s.flow == Flow.Grid) { w = raw grid_width(t, m, n, least); }
+    else {
+        int64:k = t.nodes[n].first;
+        bool:any_yet = false;
+        while (k >= 0i64) decreases (t.nodes.count - k) {
+            BoxStyle:c = t.nodes[k].style;
+            if (!c.gone && !c.floats) {
+                int64:one = raw width_asked(t, m, k, least, NO_LENGTH);
+                int64:base = raw resolved(c.basis, NO_LENGTH);
+                if ((s.flow == Flow.Row) && (base >= 0i64) && !(s.wrap && least)) {
+                    // What can't grow isn't wider than it begins, and what can't shrink not narrower
+                    base = raw higher(base, raw frame_x(@c));
+                    if (c.grow == 0i64) { one = raw lower(one, base); if ((c.overflow_x == Overflow.Visible) && (raw is_auto(c.least_w))) { one = raw higher(one, raw width_asked(t, m, k, true, NO_LENGTH)); } }
+                    if (c.shrink == 0i64) { one = raw higher(one, base); }
+                    one = raw allowed(one, c.least_w, c.most_w, NO_LENGTH, raw frame_x(@c));
+                }
+                one = one + (raw across_sides(c.margin));
+                if ((s.flow == Flow.Row) && !(s.wrap && least)) { w = w + one + (is (any_yet) : s.gap_x : 0i64); } else { w = raw higher(w, one); }
+                any_yet = true;
+            }
+            k = t.nodes[k].next;
+        }
+    }
+    w = w + (raw frame_x(@s));
+    t.nodes[n].kept_widths[at] = w;
+    pass w;
+};
+// What its style allows for its width; with an aspect also what it allows for its height
+func:by_height = int64(int64:v, BoxStyle->:s, int64:high) never fails {
+    int64:lo = raw resolved(s.least_h, high);
+    int64:hi = raw resolved(s.most_h, high);
+    int64:w = v;
+    if (hi >= 0i64) { w = raw lower(w, raw by_aspect(raw higher(hi, raw frame_y(s)), s.aspect)); }
+    pass (raw higher(w, raw by_aspect(raw higher(lo, raw frame_y(s)), s.aspect)));
+};
+func:allowed_width = int64(int64:v, BoxStyle->:s, int64:whole, int64:high) never fails {
+    int64:w = is ((s.aspect == 0i64) || ((raw resolved(s.width, whole)) >= 0i64)) : v : raw by_height(v, s, high);
+    pass (raw allowed(w, s.least_w, s.most_w, whole, raw frame_x(s)));
+};
+// The same, unless its style says how wide it is
+func:width_asked<M: Measure> = int64(LayoutTree->:t, M->:m, int64:n, bool:least, int64:whole) never fails {
+    BoxStyle:s = t.nodes[n].style;
+    int64:w = raw resolved(s.width, whole);
+    if (w < 0i64) {
+        int64:h = raw resolved(s.height, NO_LENGTH);
+        if ((s.aspect > 0i64) && (h >= 0i64)) { w = raw by_aspect(h, s.aspect); }
+        else { w = raw content_width(t, m, n, is (s.width == LEAST_CONTENT) : true : (is (s.width == MOST_CONTENT) : false : least)); }
+    }
+    pass (raw allowed_width(w, @s, whole, NO_LENGTH));
+};
+// As wide as it wants to be, but not wider than there is room, unless it can't be narrower
+func:fitting_width<M: Measure> = int64(LayoutTree->:t, M->:m, int64:n, int64:room, int64:whole) never fails {
+    BoxStyle:s = t.nodes[n].style;
+    int64:w = raw resolved(s.width, whole);
+    if (w < 0i64) {
+        int64:h = raw resolved(s.height, NO_LENGTH);
+        if ((s.aspect > 0i64) && (h >= 0i64)) { w = raw by_aspect(h, s.aspect); }
+        else if (s.width == LEAST_CONTENT) { w = raw content_width(t, m, n, true); }
+        else { w = raw content_width(t, m, n, false); if ((s.width != MOST_CONTENT) && (w > room)) { w = raw higher(room, raw content_width(t, m, n, true)); } }
+    }
+    pass (raw allowed_width(w, @s, whole, NO_LENGTH));
+};
+
+// --- How high a box is at a width. `height` is what it has to be, or NO_LENGTH; `whole` what its percents are of
+func:height_found<M: Measure> = int64(LayoutTree->:t, M->:m, int64:n, int64:width, int64:height, int64:whole) never fails {
+    BoxStyle:s = t.nodes[n].style;
+    int64:frame = raw frame_y(@s);
+    int64:h = height;
+    if (h < 0i64) { h = raw resolved(s.height, whole); }
+    if ((h < 0i64) && (s.aspect > 0i64)) { h = raw under_aspect(width, s.aspect); }
+    if (h >= 0i64) { pass (is (height >= 0i64) : raw higher(h, frame) : raw allowed(h, s.least_h, s.most_h, whole, frame)); }
+    int64:i = 0i64;
+    while (i < 3i64) decreases (3i64 - i) { if ((t.nodes[n].asked_w[i] == width) && (t.nodes[n].asked_h[i] == whole)) { pass t.nodes[n].found_h[i]; } i = i + 1i64; }
+    h = raw lay_out_box(t, m, n, width, NO_LENGTH, whole, false);
+    i = t.nodes[n].turn;
+    t.nodes[n].asked_w[i] = width;
+    t.nodes[n].asked_h[i] = whole;
+    t.nodes[n].found_h[i] = h;
+    t.nodes[n].turn = (i + 1i64) % 3i64;
+    pass h;
+};
+// Lays out what is in a box. With `place` the children get their places, for good; else only the height counts.
+func:lay_out_box<M: Measure> = int64(LayoutTree->:t, M->:m, int64:n, int64:width, int64:height, int64:whole, bool:place) never fails {
+    t.steps = t.steps + 1i64;
+    BoxStyle:s = t.nodes[n].style;
+    int64:frame = raw frame_y(@s);
+    int64:h = 0i64;
+    if (t.nodes[n].first < 0i64) {
+        h = frame;
+        if (t.nodes[n].content >= 0i64) { h = frame + (raw m.height_at(t.nodes[n].content, raw higher(width - (raw frame_x(@s)), 0i64))); }
+        if (height >= 0i64) { h = height; } else { h = raw allowed(h, s.least_h, s.most_h, whole, frame); }
+    }
+    else if (s.flow == Flow.Grid) { h = raw lay_out_grid(t, m, n, width, height, whole, place); }
+    else { h = raw lay_out_flex(t, m, n, width, height, whole, place); }
+    if (place) { t.nodes[n].width = width; t.nodes[n].height = h; drop place_floating(t, m, n); }
+    pass h;
+};
+// The whole tree, whose root is as large as it is told. Heights may be NO_LENGTH: then the content decides.
+pub func:lay_out_tree<M: Measure> = NIL(LayoutTree->:t, M->:m, int64:root, int64:width, int64:height) never fails {
+    t.nodes[root].x = 0i64;
+    t.nodes[root].y = 0i64;
+    discard(raw lay_out_box(t, m, root, width, height, NO_LENGTH, true));
+    pass NIL;
+};
+// How high a tree is at a width, and how wide it wants to be: for windows that fit what is in them
+pub func:natural_width<M: Measure> = int64(LayoutTree->:t, M->:m, int64:root) never fails { pass (raw width_asked(t, m, root, false, NO_LENGTH)); };
+pub func:natural_height<M: Measure> = int64(LayoutTree->:t, M->:m, int64:root, int64:width) never fails { pass (raw height_found(t, m, root, width, NO_LENGTH, NO_LENGTH)); };
+
+// --- Rows and columns. `main` is along the line and `cross` across it
+#[derive(Copy)]
+pub struct:FlexItem = {
+    int64:node;
+    int64:base; int64:size;                     // along, without margins: what it begins with, and what it gets
+    int64:least; int64:most;                    // along; most is LONGEST for no limit
+    int64:inner;                                // the base without padding and border: who has more of it shrinks more
+    int64:cross; bool:stretches;
+    int64:grow; int64:shrink; bool:settled;
+    int64:main_margin; int64:cross_margin;
+    int64:line;
+    int64:place_main; int64:place_cross;
+    int64:baseline;
+};
+func:is_stretched = bool(BoxStyle->:s, BoxStyle->:c, bool:row) never fails {
+    Place:p = is (c.own == Place.Auto) : s.across : c.own;
+    if (p != Place.Stretch) { pass false; }
+    if (row) { pass (raw is_auto(c.height)) && (c.auto_margin.top == 0i64) && (c.auto_margin.bottom == 0i64); }
+    pass (raw is_auto(c.width)) && (c.auto_margin.left == 0i64) && (c.auto_margin.right == 0i64);
+};
+func:lay_out_flex<M: Measure> = int64(LayoutTree->:t, M->:m, int64:n, int64:width, int64:height, int64:whole, bool:place) never fails {
+    BoxStyle:s = t.nodes[n].style;
+    bool:row = (s.flow == Flow.Row);
+    int64:frame = raw frame_y(@s);
+    int64:inner_w = raw higher(width - (raw frame_x(@s)), 0i64);
+    int64:inner_h = is (height >= 0i64) : raw higher(height - frame, 0i64) : NO_LENGTH;
+    int64:parts_h = is (t.nodes[n].unsure) : NO_LENGTH : inner_h;          // what percents are of
+    int64:gap = is (row) : s.gap_x : s.gap_y;
+    int64:line_gap = is (row) : s.gap_y : s.gap_x;
+    int64:first = t.items.count;
+    // What each of them would like
+    int64:k = t.nodes[n].first;
+    while (k >= 0i64) decreases (t.nodes.count - k) {
+        BoxStyle:c = t.nodes[k].style;
+        if (!c.gone && !c.floats) { FlexItem:i = raw new_item(t, m, k, @s, @c, row, inner_w, parts_h); drop list_push(@t.items, i); }
+        k = t.nodes[k].next;
+    }
+    int64:last = t.items.count;
+    // Lines
+    int64:room = is (row) : inner_w : inner_h;
+    if (!row && (room < 0i64)) {
+        // As high as what is in it, within what its style allows
+        int64:sum = is (last > first) : gap * (last - first - 1i64) : 0i64;
+        int64:i = first;
+        while (i < last) decreases (last - i) { FlexItem:q = t.items[i]; sum = sum + (raw clamped(q.base, q.least, q.most)) + q.main_margin; i = i + 1i64; }
+        room = (raw allowed(sum + frame, s.least_h, s.most_h, whole, frame)) - frame;
+        if (s.wrap && (raw resolved(s.most_h, whole) < 0i64)) { room = raw higher(room, sum); }
+    }
+    int64:lines = 0i64;
+    int64:begun = first;
+    int64:used = 0i64;
+    int64:i = first;
+    while (i < last) decreases (last - i) {
+        FlexItem:q = t.items[i];
+        int64:one = (raw clamped(q.base, q.least, q.most)) + q.main_margin;
+        if (s.wrap && (i > begun) && (used + gap + one > room)) { lines = lines + 1i64; begun = i; used = 0i64; }
+        used = used + one + (is (i > begun) : gap : 0i64);
+        t.items[i].line = lines;
+        i = i + 1i64;
+    }
+    lines = lines + 1i64;
+    // Who grows and who shrinks
+    int64:line = 0i64;
+    int64:from = first;
+    int64:cross_sum = 0i64;
+    int64:line_at = 0i64;
+    while (line < lines) decreases (lines - line) {
+        int64:to = from;
+        while ((to < last) && (raw is_on_line(t, to, line))) decreases (last - to) { to = to + 1i64; }
+        drop share_out(t, from, to, room - (is (to > from) : gap * (to - from - 1i64) : 0i64));
+        // Across
+        i = from;
+        while (i < to) decreases (to - i) {
+            FlexItem:q = t.items[i];
+            if (row) { q.cross = raw height_found(t, m, q.node, q.size, NO_LENGTH, parts_h); }
+            else if (raw width_by_aspect(t, q.node, q.stretches && !s.wrap)) { BoxStyle:c = t.nodes[q.node].style; q.cross = raw allowed(raw by_aspect(q.size, c.aspect), c.least_w, c.most_w, inner_w, raw frame_x(@c)); }
+            t.items[i] = q;
+            i = i + 1i64;
+        }
+        from = to;
+        line = line + 1i64;
+    }
+    // How thick each line is. They are found twice: here for the sum, and then for the places
+    int64:cross_room = is (row) : inner_h : inner_w;
+    from = first;
+    line = 0i64;
+    while (line < lines) decreases (lines - line) {
+        int64:to = from;
+        while ((to < last) && (raw is_on_line(t, to, line))) decreases (last - to) { to = to + 1i64; }
+        cross_sum = cross_sum + (raw thickness(t, m, @s, from, to, row, parts_h)) + (is (line > 0i64) : line_gap : 0i64);
+        from = to;
+        line = line + 1i64;
+    }
+    int64:outer_h = height;
+    if (row) {
+        if (outer_h < 0i64) { outer_h = raw allowed(cross_sum + frame, s.least_h, s.most_h, whole, frame); }
+        cross_room = raw higher(outer_h - frame, 0i64);
+    }
+    else if (outer_h < 0i64) { outer_h = raw allowed(room + frame, s.least_h, s.most_h, whole, frame); }
+    if (!place) { drop list_truncate(@t.items, first); pass outer_h; }
+    bool:flip_main = is (row) : s.turned != t.nodes[n].rtl : s.turned;
+    bool:flip_cross = !row && t.nodes[n].rtl;
+    int64:left = cross_room - cross_sum;
+    int64:each = is (s.wrap && (s.lines == Place.Stretch) && (left > 0i64)) : left / lines : 0i64;
+    int64:rest = is (each > 0i64) : left - (each * lines) : 0i64;
+    line_at = is (s.wrap && (each == 0i64)) : raw first_offset(s.lines, left, lines) : 0i64;
+    int64:between = is (s.wrap && (each == 0i64)) : raw offset_between(s.lines, left, lines) : 0i64;
+    from = first;
+    line = 0i64;
+    int64:deepest = 0i64;
+    int64:farthest = 0i64;
+    while (line < lines) decreases (lines - line) {
+        int64:to = from;
+        while ((to < last) && (raw is_on_line(t, to, line))) decreases (last - to) { to = to + 1i64; }
+        int64:thick = is (!s.wrap) : cross_room : (raw thickness(t, m, @s, from, to, row, parts_h)) + each + (is (line < rest) : 1i64 : 0i64);
+        drop place_line(t, m, @s, from, to, row, room, gap, line_at, thick, parts_h, flip_main, flip_cross, inner_w);
+        i = from;
+        while (i < to) decreases (to - i) {
+            FlexItem:q = t.items[i];
+            BoxStyle:c = t.nodes[q.node].style;
+            int64:x = is (row) : q.place_main : q.place_cross;
+            int64:y = is (row) : q.place_cross : q.place_main;
+            int64:w = is (row) : q.size : q.cross;
+            int64:h = is (row) : q.cross : q.size;
+            if (is (row) : flip_main : flip_cross) { x = inner_w - x - w; }
+            if (!row && flip_main) { y = room - y - h; }
+            t.nodes[q.node].x = s.border.left + s.padding.left + x;
+            t.nodes[q.node].y = s.border.top + s.padding.top + y;
+            t.nodes[q.node].line = line;
+            t.nodes[q.node].unsure = is (row) : !q.stretches && ((raw resolved(c.height, parts_h)) < 0i64) : (parts_h < 0i64) && ((raw resolved(is (raw is_auto(c.basis)) : c.height : c.basis, parts_h)) < 0i64);
+            discard(raw lay_out_box(t, m, q.node, w, h, parts_h, true));
+            farthest = raw higher(farthest, x + w + c.margin.right);
+            deepest = raw higher(deepest, y + h + c.margin.bottom);
+            i = i + 1i64;
+        }
+        line_at = line_at + thick + line_gap + between;
+        from = to;
+        line = line + 1i64;
+    }
+    t.nodes[n].inner_w = farthest + (raw across_sides(s.padding));
+    t.nodes[n].inner_h = deepest + (raw down_sides(s.padding));
+    drop list_truncate(@t.items, first);
+    pass outer_h;
+};
+// Whose width comes from its height, which the column has found
+func:width_by_aspect = bool(LayoutTree->:t, int64:node, bool:stretches) never fails { int64:k = t.nodes[node].style.width & 7i64; pass (t.nodes[node].style.aspect > 0i64) && ((k == 0i64) || (k > 3i64)) && !stretches; };
+func:is_on_line = bool(LayoutTree->:t, int64:i, int64:line) never fails { pass t.items[i].line == line; };
+func:clamped = int64(int64:v, int64:least, int64:most) pure never fails { pass (raw higher(least, raw lower(v, most))); };
+func:new_item<M: Measure> = FlexItem(LayoutTree->:t, M->:m, int64:k, BoxStyle->:s, BoxStyle->:c, bool:row, int64:inner_w, int64:parts_h) never fails {
+    FlexItem:i = FlexItem{ node: k, base: 0i64, size: 0i64, least: 0i64, most: LONGEST, inner: 0i64, cross: 0i64, stretches: raw is_stretched(s, c, row), grow: c.grow, shrink: c.shrink, settled: false, main_margin: is (row) : raw across_sides(c.margin) : raw down_sides(c.margin),
+                           cross_margin: is (row) : raw down_sides(c.margin) : raw across_sides(c.margin), line: 0i64, place_main: 0i64, place_cross: 0i64, baseline: 0i64 };
+    int64:room = is (row) : inner_w : parts_h;
+    int64:frame = is (row) : raw frame_x(c) : raw frame_y(c);
+    int64:asked = raw resolved(is (row) : c.width : c.height, room);
+    int64:base = raw resolved(c.basis, room);
+    Overflow:over = is (row) : c.overflow_x : c.overflow_y;
+    int64:most = raw resolved(is (row) : c.most_w : c.most_h, room);
+    if (most >= 0i64) { i.most = raw higher(most, frame); }
+    int64:content = NO_LENGTH;
+    int64:least_by_aspect = NO_LENGTH;
+    if (!row) {
+        // Its width comes first
+        int64:wide = raw resolved(c.width, inner_w);
+        if (wide >= 0i64) { i.cross = raw allowed(wide, c.least_w, c.most_w, inner_w, raw frame_x(c)); }
+        else if (i.stretches && !s.wrap) { i.cross = raw allowed(inner_w - i.cross_margin, c.least_w, c.most_w, inner_w, raw frame_x(c)); }
+        else if (raw width_by_aspect(t, k, false)) { i.cross = raw allowed_width(raw content_width(t, m, k, false), c, inner_w, parts_h); }
+        else { i.cross = raw fitting_width(t, m, k, inner_w - i.cross_margin, inner_w); }
+        if ((base < 0i64) && ((asked < 0i64) || !(raw is_auto(c.basis)))) { content = raw content_height(t, m, k, i.cross); base = content; }
+    }
+    else if ((base < 0i64) && (asked < 0i64)) {
+        int64:high = raw resolved(c.height, parts_h);
+        if ((high < 0i64) && i.stretches && (parts_h >= 0i64) && !s.wrap) { high = parts_h - i.cross_margin; }
+        if ((c.aspect > 0i64) && (high >= 0i64)) { base = raw by_aspect(raw allowed(high, c.least_h, c.most_h, parts_h, raw frame_y(c)), c.aspect); }
+        else { base = raw content_width(t, m, k, c.width == LEAST_CONTENT); if (c.aspect > 0i64) { base = raw by_height(base, c, parts_h); } }
+    }
+    if (row && (c.aspect > 0i64)) {
+        int64:high = raw resolved(c.height, parts_h);
+        if ((high < 0i64) && i.stretches && (parts_h >= 0i64) && !s.wrap) { high = parts_h - i.cross_margin; }
+        if (high >= 0i64) { least_by_aspect = raw by_aspect(raw allowed(high, c.least_h, c.most_h, parts_h, raw frame_y(c)), c.aspect); }
+    }
+    i.base = raw higher(is (base >= 0i64) : base : asked, frame);
+    i.inner = raw lower(i.base - frame, MOST_SHARED);
+    int64:least = raw resolved(is (row) : c.least_w : c.least_h, room);
+    if (least >= 0i64) { i.least = raw higher(least, frame); }
+    else if ((over == Overflow.Visible) && (raw is_auto(is (row) : c.least_w : c.least_h))) {
+        // Not smaller than what is in it, unless it says how large it is
+        int64:own = is (row) : raw content_width(t, m, k, true) : (is (content >= 0i64) : content : raw content_height(t, m, k, i.cross));
+        if (!row && (raw width_by_aspect(t, k, i.stretches && !s.wrap))) { own = raw under_aspect(raw allowed(raw content_width(t, m, k, false), c.least_w, c.most_w, inner_w, raw frame_x(c)), c.aspect); }
+        if (least_by_aspect >= 0i64) { own = least_by_aspect; } else if (row && (c.aspect > 0i64)) { own = raw by_height(own, c, parts_h); }
+        if (asked >= 0i64) { own = raw lower(own, asked); }
+        i.least = raw higher(raw lower(own, i.most), frame);
+    }
+    else { i.least = frame; }
+    pass i;
+};
+// How high a box would be if its style said nothing about it
+func:content_height<M: Measure> = int64(LayoutTree->:t, M->:m, int64:n, int64:width) never fails {
+    BoxStyle:s = t.nodes[n].style;
+    if ((raw is_auto(s.height)) && (raw is_auto(s.least_h)) && (raw is_auto(s.most_h))) { pass (raw height_found(t, m, n, width, NO_LENGTH, NO_LENGTH)); }
+    BoxStyle:open = s;
+    open.height = AUTO;
+    open.least_h = AUTO;
+    open.most_h = AUTO;
+    t.nodes[n].style = open;
+    int64:h = is (s.aspect > 0i64) : raw under_aspect(width, s.aspect) : raw lay_out_box(t, m, n, width, NO_LENGTH, NO_LENGTH, false);
+    t.nodes[n].style = s;
+    pass h;
+};
+// CSS Flexbox 9.7: what is left goes to those that grow, and what is missing is taken from those that shrink, until nobody breaks a limit any more
+func:share_out = NIL(LayoutTree->:t, int64:from, int64:to, int64:room) never fails {
+    int64:sum = 0i64;
+    int64:i = from;
+    while (i < to) decreases (to - i) { FlexItem:q = t.items[i]; sum = sum + (raw clamped(q.base, q.least, q.most)) + q.main_margin; i = i + 1i64; }
+    bool:grows = (sum < room);
+    i = from;
+    while (i < to) decreases (to - i) {
+        FlexItem:q = t.items[i];
+        int64:hoped = raw clamped(q.base, q.least, q.most);
+        q.size = q.base;
+        q.settled = (is (grows) : q.grow == 0i64 : q.shrink == 0i64) || (is (grows) : q.base > hoped : q.base < hoped);
+        if (q.settled) { q.size = hoped; }
+        t.items[i] = q;
+        i = i + 1i64;
+    }
+    int64:at_first = NO_LENGTH;
+    int64:turns = to - from + 1i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        int64:left = room;
+        int64:factors = 0i64;
+        int64:weights = 0i64;
+        i = from;
+        while (i < to) decreases (to - i) {
+            FlexItem:q = t.items[i];
+            left = left - q.main_margin - (is (q.settled) : q.size : q.base);
+            if (!q.settled) { factors = factors + (is (grows) : q.grow : q.shrink); weights = weights + (is (grows) : q.grow : (q.shrink >> 4i64) * q.inner); }
+            i = i + 1i64;
+        }
+        if (factors == 0i64) { break; }
+        if (at_first == NO_LENGTH) { at_first = left; }
+        // With factors that add up to less than one only that much is given
+        if (factors < 65536i64) { int64:part = ((raw lower(raw higher(at_first, -LONGEST), LONGEST)) * factors) / 65536i64; if ((is (part < 0i64) : -part : part) < (is (left < 0i64) : -left : left)) { left = part; } }
+        int64:given = 0i64;
+        int64:so_far = 0i64;
+        int64:over = 0i64;
+        i = from;
+        while (i < to) decreases (to - i) {
+            FlexItem:q = t.items[i];
+            if (!q.settled) {
+                // Each gets its share of the whole, less what those before it have, so that the shares add up
+                so_far = so_far + (is (grows) : q.grow : (q.shrink >> 4i64) * q.inner);
+                int64:until = is (weights > 0i64) : raw part_of(left, so_far, weights) : 0i64;
+                q.size = q.base + until - given;
+                given = until;
+                int64:right = raw clamped(q.size, q.least, q.most);
+                over = over + right - q.size;
+                t.items[i] = q;
+            }
+            i = i + 1i64;
+        }
+        i = from;
+        while (i < to) decreases (to - i) {
+            FlexItem:q = t.items[i];
+            if (!q.settled) {
+                int64:right = raw clamped(q.size, q.least, q.most);
+                if ((over == 0i64) || ((over > 0i64) && (right > q.size)) || ((over < 0i64) && (right < q.size))) { q.settled = true; q.size = right; }
+                t.items[i] = q;
+            }
+            i = i + 1i64;
+        }
+        if (over == 0i64) { break; }
+    }
+    pass NIL;
+};
+func:part_of = int64(int64:v, int64:a, int64:b) pure never fails { pass ((((v => int128) * (a => int128)) / (b => int128)) =>! int64); };
+func:place_of_item = Place(BoxStyle->:s, LayoutTree->:t, int64:node) never fails {
+    Place:p = t.nodes[node].style.own;
+    if (p == Place.Auto) { p = s.across; }
+    // Margins that take what is left come before any place
+    if ((p == Place.Baseline) && (t.nodes[node].style.auto_margin.top + t.nodes[node].style.auto_margin.bottom > 0i64)) { pass Place.Start; }
+    pass p;
+};
+func:item_baseline<M: Measure> = int64(LayoutTree->:t, M->:m, int64:node, int64:width, int64:height, bool:unsure) never fails {
+    int64:b = raw baseline_of(t, m, node, width, height, unsure);
+    if (b == NO_BASELINE) { pass height; }
+    pass (is (t.nodes[node].style.overflow_y == Overflow.Visible) : b : raw clamped(b, 0i64, height));
+};
+fixed int64:NO_BASELINE = -4611686018427387904i64;         // one may well be above its box
+// The first baseline in a box, from its top, or NO_BASELINE
+func:baseline_of<M: Measure> = int64(LayoutTree->:t, M->:m, int64:n, int64:width, int64:height, bool:unsure) never fails {
+    BoxStyle:s = t.nodes[n].style;
+    int64:top = s.border.top + s.padding.top;
+    if (t.nodes[n].first < 0i64) {
+        if (t.nodes[n].content < 0i64) { pass NO_BASELINE; }
+        int64:b = raw m.baseline_at(t.nodes[n].content, raw higher(width - (raw frame_x(@s)), 0i64));
+        pass (is (b >= 0i64) : top + b : NO_BASELINE);
+    }
+    // Its children have to have their places
+    t.nodes[n].unsure = unsure;
+    discard(raw lay_out_box(t, m, n, width, height, NO_LENGTH, true));
+    // That of who stands on a baseline in the first line, or else of who stands first
+    int64:who = -1i64;
+    int64:k = t.nodes[n].first;
+    while (k >= 0i64) decreases (t.nodes.count - k) {
+        if (!t.nodes[k].style.gone && !t.nodes[k].style.floats) {
+            if ((s.flow == Flow.Row) && (t.nodes[k].line == 0i64) && ((raw place_of_item(@s, t, k)) == Place.Baseline)) { who = k; break; }
+            if ((who < 0i64) || ((s.flow == Flow.Grid) && (t.nodes[k].line < t.nodes[who].line)) || (s.turned && (t.nodes[k].line == 0i64))) { who = k; }
+        }
+        k = t.nodes[k].next;
+    }
+    if (who < 0i64) { pass NO_BASELINE; }
+    int64:b = raw item_baseline(t, m, who, t.nodes[who].width, t.nodes[who].height, t.nodes[who].unsure);
+    pass t.nodes[who].y + b;
+};
+func:thickness<M: Measure> = int64(LayoutTree->:t, M->:m, BoxStyle->:s, int64:from, int64:to, bool:row, int64:parts_h) never fails {
+    int64:thick = 0i64;
+    int64:above = -LONGEST;
+    int64:below = -LONGEST;
+    int64:i = from;
+    while (i < to) decreases (to - i) {
+        FlexItem:q = t.items[i];
+        if (row && ((raw place_of_item(s, t, q.node)) == Place.Baseline)) {
+            BoxStyle:c = t.nodes[q.node].style;
+            int64:b = raw item_baseline(t, m, q.node, q.size, q.cross, (raw resolved(c.height, parts_h)) < 0i64);
+            t.items[i].baseline = b;
+            above = raw higher(above, b + c.margin.top);
+            below = raw higher(below, q.cross - b + c.margin.bottom);
+        }
+        else { thick = raw higher(thick, q.cross + q.cross_margin); }
+        i = i + 1i64;
+    }
+    pass (raw higher(thick, above + below));
+};
+func:first_offset = int64(Place:p, int64:left, int64:count) pure never fails {
+    pick (p) {
+        (Place.End) { pass left; },
+        (Place.Center) { pass left / 2i64; },
+        (Place.Around) { pass (is ((left > 0i64) && (count > 0i64)) : left / (2i64 * count) : 0i64); },
+        (Place.Evenly) { pass (is (left > 0i64) : left / (count + 1i64) : 0i64); },
+        (*) { pass 0i64; }
+    }
+};
+func:offset_between = int64(Place:p, int64:left, int64:count) pure never fails {
+    if ((left <= 0i64) || (count <= 0i64)) { pass 0i64; }
+    pick (p) {
+        (Place.Between) { pass (is (count > 1i64) : left / (count - 1i64) : 0i64); },
+        (Place.Around) { pass left / count; },
+        (Place.Evenly) { pass left / (count + 1i64); },
+        (*) { pass 0i64; }
+    }
+};
+func:turned_sides = Sides(Sides:z, bool:across, bool:down) pure never fails {
+    pass Sides{ left: is (across) : z.right : z.left, top: is (down) : z.bottom : z.top, right: is (across) : z.left : z.right, bottom: is (down) : z.top : z.bottom };
+};
+func:place_line<M: Measure> = NIL(LayoutTree->:t, M->:m, BoxStyle->:s, int64:from, int64:to, bool:row, int64:room, int64:gap, int64:line_at, int64:thick, int64:whole, bool:flip_main, bool:flip_cross, int64:inner_w) never fails {
+    int64:left = room - (is (to > from) : gap * (to - from - 1i64) : 0i64);
+    int64:autos = 0i64;
+    int64:above = -LONGEST;
+    int64:i = from;
+    while (i < to) decreases (to - i) {
+        FlexItem:q = t.items[i];
+        BoxStyle:c = t.nodes[q.node].style;
+        left = left - q.size - q.main_margin;
+        autos = autos + (is (row) : c.auto_margin.left + c.auto_margin.right : c.auto_margin.top + c.auto_margin.bottom);
+        if (row && ((raw place_of_item(s, t, q.node)) == Place.Baseline)) { above = raw higher(above, q.baseline + c.margin.top); }
+        i = i + 1i64;
+    }
+    int64:share = is ((autos > 0i64) && (left > 0i64)) : left / autos : 0i64;
+    int64:at = is (share > 0i64) : 0i64 : raw first_offset(s.along, left, to - from);
+    // What doesn't fit begins where one begins to read
+    if ((left < 0i64) && s.turned && ((s.along == Place.Around) || (s.along == Place.Evenly))) { at = left; }
+    int64:more = is (share > 0i64) : 0i64 : raw offset_between(s.along, left, to - from);
+    i = from;
+    while (i < to) decreases (to - i) {
+        FlexItem:q = t.items[i];
+        BoxStyle:c = t.nodes[q.node].style;
+        Sides:z = raw turned_sides(c.margin, is (row) : flip_main : flip_cross, is (row) : flip_cross : flip_main);
+        Sides:a = raw turned_sides(c.auto_margin, is (row) : flip_main : flip_cross, is (row) : flip_cross : flip_main);
+        at = at + (is (row) : z.left + (share * a.left) : z.top + (share * a.top));
+        q.place_main = at;
+        at = at + q.size + (is (row) : z.right + (share * a.right) : z.bottom + (share * a.bottom)) + gap + more;
+        // Across the line
+        int64:low = is (row) : z.top : z.left;
+        int64:high = is (row) : z.bottom : z.right;
+        int64:auto_low = is (row) : a.top : a.left;
+        int64:auto_high = is (row) : a.bottom : a.right;
+        if (q.stretches) {
+            int64:want = thick - low - high;
+            q.cross = is (row) : raw allowed(want, c.least_h, c.most_h, whole, raw frame_y(@c)) : raw allowed(want, c.least_w, c.most_w, inner_w, raw frame_x(@c));
+        }
+        int64:free = thick - q.cross - low - high;
+        int64:off = low;
+        if ((auto_low + auto_high > 0i64) && (free > 0i64)) { off = low + (is (auto_low == 0i64) : 0i64 : (is (auto_high == 0i64) : free : free / 2i64)); }
+        else if (auto_low + auto_high == 0i64) {
+            pick (raw place_of_item(s, t, q.node)) {
+                (Place.End) { off = low + free; },
+                (Place.Center) { off = low + (free / 2i64); },
+                (Place.Baseline) { if (row) { off = above - q.baseline; } },
+                (*) { }
+            }
+        }
+        q.place_cross = line_at + off;
+        t.items[i] = q;
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+
+// --- What is out of the flow: held at the sides of the box around it, inside of its border
+func:place_floating<M: Measure> = NIL(LayoutTree->:t, M->:m, int64:n) never fails {
+    BoxStyle:s = t.nodes[n].style;
+    int64:wide = t.nodes[n].width - (raw across_sides(s.border));
+    int64:high = t.nodes[n].height - (raw down_sides(s.border));
+    int64:k = t.nodes[n].first;
+    while (k >= 0i64) decreases (t.nodes.count - k) {
+        BoxStyle:c = t.nodes[k].style;
+        if (c.floats && !c.gone) {
+            c.inset = Sides{ left: c.inset.left * c.has_inset.left, top: c.inset.top * c.has_inset.top, right: c.inset.right * c.has_inset.right, bottom: c.inset.bottom * c.has_inset.bottom };
+            int64:room = wide - c.inset.left - c.inset.right - (raw across_sides(c.margin));
+            int64:w = raw resolved(c.width, wide);
+            int64:h = raw resolved(c.height, high);
+            bool:filled = (raw is_auto(c.width)) && (c.has_inset.left == 1i64) && (c.has_inset.right == 1i64) && ((c.aspect == 0i64) || (h < 0i64));
+            if (filled) { w = raw higher(room, 0i64); }
+            if ((raw is_auto(c.height)) && (c.has_inset.top == 1i64) && (c.has_inset.bottom == 1i64) && ((c.aspect == 0i64) || (w < 0i64))) { h = raw higher(high - c.inset.top - c.inset.bottom - (raw down_sides(c.margin)), 0i64); }
+            if ((w < 0i64) && (c.aspect > 0i64) && (h >= 0i64)) { w = raw by_aspect(raw allowed(h, c.least_h, c.most_h, high, raw frame_y(@c)), c.aspect); }
+            w = is (w >= 0i64) : raw allowed_width(w, @c, wide, high) : raw fitting_width(t, m, k, room, wide);
+            if ((c.aspect > 0i64) && (raw is_auto(c.height))) { h = raw under_aspect(w, c.aspect); }
+            t.nodes[k].unsure = h < 0i64;
+            h = is (h >= 0i64) : raw allowed(h, c.least_h, c.most_h, high, raw frame_y(@c)) : raw height_found(t, m, k, w, NO_LENGTH, high);
+            // Margins that take what is left between two sides that hold it
+            if ((c.has_inset.left + c.has_inset.right == 2i64) && (!filled || (room > w))) {
+                int64:left = room - w;
+                if (c.auto_margin.left + c.auto_margin.right == 2i64) { c.margin.left = is (left > 0i64) : left / 2i64 : (is (t.nodes[n].rtl) : left : 0i64); c.margin.right = left - c.margin.left; }
+                else if (c.auto_margin.left == 1i64) { c.margin.left = left; }
+                else if (c.auto_margin.right == 1i64) { c.margin.right = left; }
+            }
+            if (c.has_inset.top + c.has_inset.bottom == 2i64) {
+                int64:left = high - c.inset.top - c.inset.bottom - (raw down_sides(c.margin)) - h;
+                if (c.auto_margin.top + c.auto_margin.bottom == 2i64) { c.margin.top = left / 2i64; c.margin.bottom = left - c.margin.top; }
+                else if (c.auto_margin.top == 1i64) { c.margin.top = left; }
+            }
+            bool:at_right = (c.has_inset.right == 1i64) && ((c.has_inset.left == 0i64) || t.nodes[n].rtl);
+            if ((c.has_inset.left == 0i64) && (c.has_inset.right == 0i64)) { at_right = t.nodes[n].rtl; }
+            t.nodes[k].x = s.border.left + (is (at_right) : wide - c.inset.right - c.margin.right - w : c.inset.left + c.margin.left);
+            t.nodes[k].y = s.border.top + (is ((c.has_inset.top == 0i64) && (c.has_inset.bottom == 1i64)) : high - c.inset.bottom - c.margin.bottom - h : c.inset.top + c.margin.top);
+            discard(raw lay_out_box(t, m, k, w, h, high, true));
+        }
+        k = t.nodes[k].next;
+    }
+    pass NIL;
+};
+
+// --- Grids: CSS Grid 12, with tracks that are found for columns first and then for rows
+#[derive(Copy)]
+pub struct:GridTrack = {
+    int64:least; int64:most; int64:whole;       // as the style has them, and what percents are of
+    int64:base; int64:growth;                   // how long it is, and how long it may get
+    int64:planned; int64:given; bool:open; bool:touched; bool:endless;      // while room is being made
+};
+#[derive(Copy)]
+pub struct:GridItem = { int64:node; int64:column; int64:columns; int64:row; int64:rows; int64:width; bool:found; };      // from 0 on
+// Adds tracks for a grid: who wants three of them calls it three times and says where the first one is
+pub func:add_track = int64(LayoutTree->:t, int64:least, int64:most) never fails { drop list_push(@t.tracks, least); drop list_push(@t.tracks, most); pass (t.tracks.count / 2i64) - 1i64; };
+func:is_free = bool(LayoutTree->:t, int64:first, int64:column, int64:columns, int64:row, int64:rows) never fails {
+    int64:i = first;
+    while (i < t.cells.count) decreases (t.cells.count - i) {
+        GridItem:c = t.cells[i];
+        if ((c.column >= 0i64) && (c.row >= 0i64) && (column < c.column + c.columns) && (c.column < column + columns) && (row < c.row + c.rows) && (c.row < row + rows)) { pass false; }
+        i = i + 1i64;
+    }
+    pass true;
+};
+#[derive(Copy)]
+struct:GridShape = { int64:columns; int64:rows; };
+// Gives each child its cells: those that say where, then those that say in which row, and the others where there is room, on and on
+func:give_cells = GridShape(LayoutTree->:t, int64:n) never fails {
+    BoxStyle:s = t.nodes[n].style;
+    int64:first = t.cells.count;
+    int64:columns = raw higher(s.column_count, 1i64);
+    int64:k = t.nodes[n].first;
+    while (k >= 0i64) decreases (t.nodes.count - k) {
+        BoxStyle:c = t.nodes[k].style;
+        if (!c.gone && !c.floats) {
+            GridItem:g = GridItem{ node: k, column: c.column - 1i64, columns: raw clamped(c.column_span, 1i64, 1000i64), row: c.row - 1i64, rows: raw clamped(c.row_span, 1i64, 1000i64), width: 0i64, found: false };
+            columns = raw higher(columns, raw higher(g.column, 0i64) + g.columns);
+            drop list_push(@t.cells, g);
+        }
+        k = t.nodes[k].next;
+    }
+    int64:last = t.cells.count;
+    int64:i = first;
+    while (i < last) decreases (last - i) {
+        GridItem:g = t.cells[i];
+        if ((g.row >= 0i64) && (g.column < 0i64)) {
+            int64:at = 0i64;
+            // Behind those that came into this row in the same way
+            int64:k = first;
+            while (k < i) decreases (i - k) {
+                GridItem:o = t.cells[k];
+                if (o.found && (o.row == g.row)) { at = raw higher(at, o.column + o.columns); }
+                k = k + 1i64;
+            }
+            g.found = true;
+            while ((at < 1000i64) && !(raw is_free(t, first, at, g.columns, g.row, g.rows))) decreases (1000i64 - at) { at = at + 1i64; }
+            g.column = at;
+            columns = raw higher(columns, at + g.columns);
+            t.cells[i] = g;
+        }
+        i = i + 1i64;
+    }
+    int64:column = 0i64;
+    int64:row = 0i64;
+    i = first;
+    while (i < last) decreases (last - i) {
+        GridItem:g = t.cells[i];
+        if (g.row < 0i64) {
+            if (g.column >= 0i64) { if (g.column < column) { row = row + 1i64; } column = g.column; }
+            int64:turns = 100000i64;
+            while (turns > 0i64) decreases turns {
+                turns = turns - 1i64;
+                if ((column + g.columns <= columns) && (raw is_free(t, first, column, g.columns, row, g.rows))) { break; }
+                if (g.column >= 0i64) { row = row + 1i64; }
+                else { column = column + 1i64; if (column + g.columns > columns) { column = 0i64; row = row + 1i64; } }
+            }
+            g.column = column;
+            g.row = row;
+            t.cells[i] = g;
+            column = column + g.columns;
+        }
+        i = i + 1i64;
+    }
+    int64:rows = s.row_count;
+    i = first;
+    while (i < last) decreases (last - i) { rows = raw higher(rows, t.cells[i].row + t.cells[i].rows); i = i + 1i64; }
+    pass GridShape{ columns: columns, rows: rows };
+};
+func:push_tracks = NIL(LayoutTree->:t, int64:at, int64:named, int64:count, int64:other, int64:whole) never fails {
+    int64:i = 0i64;
+    while (i < count) decreases (count - i) {
+        int64:least = is (i < named) : t.tracks[2i64 * (at + i)] : other;
+        int64:most = is (i < named) : t.tracks[(2i64 * (at + i)) + 1i64] : other;
+        int64:a = raw resolved(least, whole);
+        int64:b = raw resolved(most, whole);
+        // Parts of something that isn't known are as long as what is in them
+        if ((a < 0i64) && ((least & 7i64) == 2i64)) { least = AUTO; }
+        if ((b < 0i64) && ((most & 7i64) == 2i64)) { most = AUTO; }
+        a = raw higher(a, 0i64);
+        drop list_push(@t.sizes, GridTrack{ least: least, most: most, whole: whole, base: a, growth: is (raw is_fr(most)) : a : (is (b >= 0i64) : raw higher(a, b) : LONGEST), planned: 0i64, given: 0i64, open: false, touched: false, endless: false });
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+// What an item asks of its tracks
+fixed int64:SMALLEST = 0i64;                    // what it can't be without
+fixed int64:NARROW = 1i64;                      // what its content can't be without
+fixed int64:WIDE = 2i64;                        // what its content would like
+func:needed<M: Measure> = int64(LayoutTree->:t, M->:m, GridItem->:g, bool:columns, int64:what) never fails {
+    BoxStyle:c = t.nodes[g.node].style;
+    if (columns) { pass (raw width_asked(t, m, g.node, what != WIDE, NO_LENGTH)) + (raw across_sides(c.margin)); }
+    pass (raw height_found(t, m, g.node, g.width, NO_LENGTH, NO_LENGTH)) + (raw down_sides(c.margin));
+};
+func:is_intrinsic = bool(int64:l) pure never fails { pass (l == AUTO) || (l == LEAST_CONTENT) || (l == MOST_CONTENT); };
+func:track_gets = bool(LayoutTree->:t, int64:i, int64:phase, bool:flexible) never fails {
+    GridTrack:q = t.sizes[i];
+    if (flexible && !(raw is_fr(q.most))) { pass false; }
+    pick (phase) {
+        (0i64) { pass (raw is_intrinsic(q.least)); },
+        (1i64) { pass (q.least == LEAST_CONTENT) || (q.least == MOST_CONTENT); },
+        (2i64) { pass (q.least == MOST_CONTENT); },
+        (3i64) { pass (raw is_intrinsic(q.most)); },
+        (*) { pass (q.most == AUTO) || (q.most == MOST_CONTENT); }
+    }
+};
+// How much an item needs in one of the five phases of CSS Grid 12.5
+func:phase_need<M: Measure> = int64(LayoutTree->:t, M->:m, GridItem->:g, bool:columns, int64:phase, int64:at, int64:span, int64:gap) never fails {
+    if (phase == 1i64) { pass (raw needed(t, m, g, columns, NARROW)); }
+    if (phase == 3i64) { pass (raw needed(t, m, g, columns, NARROW)); }
+    if (phase == 4i64) { pass (raw needed(t, m, g, columns, WIDE)); }
+    BoxStyle:c = t.nodes[g.node].style;
+    // The sum of the tracks, when all have an end
+    int64:most = gap * (span - 1i64);
+    bool:ends = true;
+    bool:flexible = false;
+    bool:wants_most = false;
+    int64:i = at;
+    while (i < at + span) decreases (at + span - i) {
+        GridTrack:q = t.sizes[i];
+        if ((raw is_intrinsic(q.most)) || (raw is_fr(q.most))) { ends = false; } else { most = most + (raw resolved(q.most, q.whole)); }
+        if (raw is_fr(q.most)) { flexible = true; }
+        if (q.least == MOST_CONTENT) { wants_most = true; }
+        i = i + 1i64;
+    }
+    int64:margin = is (columns) : raw across_sides(c.margin) : raw down_sides(c.margin);
+    int64:frame = is (columns) : raw frame_x(@c) : raw frame_y(@c);
+    int64:least_asked = is (columns) : c.least_w : c.least_h;
+    int64:least = is (raw is_auto(least_asked)) : NO_LENGTH : raw higher(raw resolved(least_asked, NO_LENGTH), 0i64);
+    Overflow:over = is (columns) : c.overflow_x : c.overflow_y;
+    int64:floor = NO_LENGTH;
+    int64:kind = (is (columns) : c.width : c.height) & 7i64;
+    bool:open = (kind == 0i64) || (kind == 2i64);           // its size says nothing by itself
+    if (open) {
+        if (least >= 0i64) { floor = (raw higher(least, frame)) + margin; }
+        else if ((over != Overflow.Visible) || ((span > 1i64) && flexible)) { floor = frame + margin; }
+    }
+    if (phase == 2i64) {
+        int64:want = raw needed(t, m, g, columns, WIDE);
+        pass (is (ends && !wants_most) : raw higher(raw lower(want, most), floor) : want);
+    }
+    if (floor >= 0i64) { pass floor; }
+    int64:want = raw needed(t, m, g, columns, NARROW);
+    pass (is (ends && open) : raw higher(raw lower(want, most), floor) : want);
+};
+// Tracks from `at` on grow so that what is in them has room. `room` is what there is, or NO_LENGTH; with `least` everything is as small as it can be
+func:size_tracks<M: Measure> = NIL(LayoutTree->:t, M->:m, int64:at, int64:count, int64:first, int64:last, bool:columns, int64:room, int64:gap, bool:least, bool:stretch) never fails {
+    int64:longest = 1i64;
+    int64:i = first;
+    while (i < last) decreases (last - i) { longest = raw higher(longest, is (columns) : t.cells[i].columns : t.cells[i].rows); i = i + 1i64; }
+    // First those in one track, then those in two, and so on; last all that are in tracks with a share of what is left
+    int64:span = 1i64;
+    while (span <= longest + 1i64) decreases (longest + 2i64 - span) {
+        drop make_room(t, m, at, count, first, last, columns, gap, span, span > longest);
+        span = span + 1i64;
+    }
+    int64:sum = is (count > 0i64) : gap * (count - 1i64) : 0i64;
+    bool:flexible = false;
+    i = at;
+    while (i < at + count) decreases (at + count - i) {
+        GridTrack:q = t.sizes[i];
+        if (raw is_fr(q.most)) { flexible = true; q.growth = q.base; }
+        else if ((q.growth == LONGEST) || (q.growth < q.base)) { q.growth = q.base; }
+        t.sizes[i] = q;
+        sum = sum + q.base;
+        i = i + 1i64;
+    }
+    // As long as they may get, for all the same, while there is room
+    int64:turns = count + 1i64;
+    while (!least && (turns > 0i64)) decreases turns {
+        turns = turns - 1i64;
+        int64:open = 0i64;
+        i = at;
+        while (i < at + count) decreases (at + count - i) { if (raw can_grow(t, i)) { open = open + 1i64; } i = i + 1i64; }
+        int64:left = is (room >= 0i64) : room - sum : LONGEST;
+        if ((open == 0i64) || (left <= 0i64)) { break; }
+        int64:each = raw higher(left / open, 1i64);
+        i = at;
+        while ((i < at + count) && (left > 0i64)) decreases (at + count - i) {
+            GridTrack:q = t.sizes[i];
+            if (q.growth > q.base) { int64:more = raw lower(raw lower(each, left), q.growth - q.base); q.base = q.base + more; sum = sum + more; left = left - more; t.sizes[i] = q; }
+            i = i + 1i64;
+        }
+    }
+    if (flexible && !least) { drop share_fractions(t, m, at, count, first, last, columns, room, gap); sum = raw track_sum(t, at, at + count, gap); }
+    if (stretch && (room > sum)) {
+        int64:open = 0i64;
+        i = at;
+        while (i < at + count) decreases (at + count - i) { if (raw is_auto_track(t, i)) { open = open + 1i64; } i = i + 1i64; }
+        int64:so_far = 0i64;
+        int64:k = 0i64;
+        i = at;
+        while (i < at + count) decreases (at + count - i) { if (raw is_auto_track(t, i)) { k = k + 1i64; int64:until = ((room - sum) * k) / open; t.sizes[i].base = t.sizes[i].base + until - so_far; so_far = until; } i = i + 1i64; }
+    }
+    pass NIL;
+};
+func:can_grow = bool(LayoutTree->:t, int64:i) never fails { pass t.sizes[i].growth > t.sizes[i].base; };
+func:is_auto_track = bool(LayoutTree->:t, int64:i) never fails { pass t.sizes[i].most == AUTO; };
+// Room for all items in `span` tracks, or for all in tracks with shares.
+func:make_room<M: Measure> = NIL(LayoutTree->:t, M->:m, int64:at, int64:count, int64:first, int64:last, bool:columns, int64:gap, int64:span, bool:flexible) never fails {
+    int64:phase = 0i64;
+    while (phase < 5i64) decreases (5i64 - phase) {
+        int64:k = first;
+        bool:any_yet = false;
+        while (k < last) decreases (last - k) {
+            GridItem:g = t.cells[k];
+            int64:from = at + (is (columns) : g.column : g.row);
+            int64:wide = is (columns) : g.columns : g.rows;
+            bool:shares = false;
+            int64:i = from;
+            while (i < from + wide) decreases (from + wide - i) { if (raw is_fr(t.sizes[i].most)) { shares = true; } i = i + 1i64; }
+            if ((shares == flexible) && (flexible || (wide == span))) { if (raw plan_room(t, m, @g, from, wide, columns, gap, phase, flexible)) { any_yet = true; } }
+            k = k + 1i64;
+        }
+        int64:i = at;
+        while (any_yet && (i < at + count)) decreases (at + count - i) {
+            GridTrack:q = t.sizes[i];
+            if (phase < 3i64) { q.base = q.base + q.planned; if ((q.growth != LONGEST) && (q.growth < q.base)) { q.growth = q.base; } }
+            else if (q.touched) { if (q.growth == LONGEST) { q.growth = q.base + q.planned; q.endless = (phase == 3i64); } else { q.growth = q.growth + q.planned; } }
+            if (phase == 4i64) { q.endless = false; }
+            q.planned = 0i64;
+            q.touched = false;
+            t.sizes[i] = q;
+            i = i + 1i64;
+        }
+        phase = phase + 1i64;
+    }
+    pass NIL;
+};
+// How much more each track needs for one item: first as far as it may grow, then further. False if the item wants nothing of these tracks
+func:plan_room<M: Measure> = bool(LayoutTree->:t, M->:m, GridItem->:g, int64:at, int64:span, bool:columns, int64:gap, int64:phase, bool:flexible) never fails {
+    int64:takers = 0i64;
+    int64:sum = gap * (span - 1i64);
+    int64:i = at;
+    while (i < at + span) decreases (at + span - i) {
+        GridTrack:q = t.sizes[i];
+        sum = sum + (is ((phase < 3i64) || (q.growth == LONGEST)) : q.base : q.growth);
+        q.given = 0i64;
+        q.open = raw track_gets(t, i, phase, flexible);
+        if (q.open) { takers = takers + 1i64; q.touched = true; }
+        t.sizes[i] = q;
+        i = i + 1i64;
+    }
+    if (takers == 0i64) { pass false; }
+    int64:left = (raw phase_need(t, m, g, columns, phase, at, span, gap)) - sum;
+    int64:turns = is (flexible) : 0i64 : span + 1i64;
+    while ((left > 0i64) && (turns > 0i64)) decreases turns {
+        turns = turns - 1i64;
+        int64:open = 0i64;
+        i = at;
+        while (i < at + span) decreases (at + span - i) { if (raw room_in(t, i, phase) > 0i64) { open = open + 1i64; } i = i + 1i64; }
+        if (open == 0i64) { break; }
+        int64:share = left / open;
+        int64:rest = left - (share * open);
+        i = at;
+        while (i < at + span) decreases (at + span - i) {
+            int64:most = raw room_in(t, i, phase);
+            if (most > 0i64) { int64:more = raw lower(most, share + (is (rest > 0i64) : 1i64 : 0i64)); rest = rest - 1i64; t.sizes[i].given = t.sizes[i].given + more; left = left - more; }
+            i = i + 1i64;
+        }
+    }
+    if (left > 0i64) {
+        // Beyond what they may: those whose end depends on what is in them, or else all
+        int64:open = 0i64;
+        int64:weights = 0i64;
+        i = at;
+        while (i < at + span) decreases (at + span - i) {
+            GridTrack:q = t.sizes[i];
+            if (q.open) { weights = weights + (raw amount_of(q.most)); if (raw may_burst(q.most, phase)) { open = open + 1i64; } }
+            i = i + 1i64;
+        }
+        bool:everyone = (open == 0i64);
+        int64:all_of_it = is (flexible) : weights : (is (everyone) : takers : open);
+        int64:before = 0i64;
+        int64:k = 0i64;
+        i = at;
+        while ((i < at + span) && (all_of_it > 0i64)) decreases (at + span - i) {
+            GridTrack:q = t.sizes[i];
+            if (q.open && (everyone || flexible || (raw may_burst(q.most, phase)))) {
+                k = k + (is (flexible) : raw amount_of(q.most) : 1i64);
+                int64:until = raw part_of(left, k, all_of_it);
+                t.sizes[i].given = q.given + until - before;
+                before = until;
+            }
+            i = i + 1i64;
+        }
+    }
+    i = at;
+    while (i < at + span) decreases (at + span - i) { t.sizes[i].planned = raw higher(t.sizes[i].planned, t.sizes[i].given); i = i + 1i64; }
+    pass true;
+};
+func:may_burst = bool(int64:most, int64:phase) pure never fails { pass (phase > 2i64) || (most == AUTO) || (most == MOST_CONTENT) || ((phase < 2i64) && (most == LEAST_CONTENT)); };
+func:room_in = int64(LayoutTree->:t, int64:i, int64:phase) never fails {
+    GridTrack:q = t.sizes[i];
+    if (!q.open) { pass 0i64; }
+    if (phase < 3i64) { pass (is (q.growth == LONGEST) : LONGEST : raw higher(q.growth - q.base - q.given, 0i64)); }
+    pass (is ((q.growth == LONGEST) || q.endless) : LONGEST : 0i64);
+};
+fixed int64:MOST_SHARED = 1073741824i64;        // 2^24 pixels: more isn't shared out
+// CSS Grid 12.7.1: how long one share is when these tracks fill `room`, with 16 more fractional bits. Tracks that need more than their share keep what they have
+func:one_share = int64(LayoutTree->:t, int64:from, int64:to, int64:room, int64:gap) never fails {
+    int64:i = from;
+    while (i < to) decreases (to - i) { t.sizes[i].open = raw is_fr(t.sizes[i].most); i = i + 1i64; }
+    int64:one = 0i64;
+    int64:turns = to - from + 1i64;
+    while (turns > 0i64) decreases turns {
+        turns = turns - 1i64;
+        int64:left = room - (gap * (to - from - 1i64));
+        int64:shares = 0i64;
+        i = from;
+        while (i < to) decreases (to - i) { GridTrack:q = t.sizes[i]; if (q.open) { shares = shares + (raw amount_of(q.most)); } else { left = left - q.base; } i = i + 1i64; }
+        if (shares == 0i64) { break; }
+        int64:all = raw higher(shares, 65536i64);
+        one = (((raw clamped(left, 0i64, MOST_SHARED)) << 32i64) + all - 1i64) / all;            // rounded up, so that the shares add up to the whole
+        bool:again = false;
+        i = from;
+        while (i < to) decreases (to - i) {
+            GridTrack:q = t.sizes[i];
+            if (q.open && ((raw part_of(one, raw amount_of(q.most), 4294967296i64)) < q.base)) { t.sizes[i].open = false; again = true; }
+            i = i + 1i64;
+        }
+        if (!again) { break; }
+    }
+    pass one;
+};
+func:share_fractions<M: Measure> = NIL(LayoutTree->:t, M->:m, int64:at, int64:count, int64:first, int64:last, bool:columns, int64:room, int64:gap) never fails {
+    int64:one = 0i64;
+    int64:i = at;
+    if (room >= 0i64) { one = raw one_share(t, at, at + count, room, gap); }
+    else {
+        while (i < at + count) decreases (at + count - i) { GridTrack:q = t.sizes[i]; if (raw is_fr(q.most)) { one = raw higher(one, ((raw lower(q.base, MOST_SHARED)) << 32i64) / (raw higher(raw amount_of(q.most), 65536i64))); } i = i + 1i64; }
+        int64:k = first;
+        while (k < last) decreases (last - k) {
+            GridItem:g = t.cells[k];
+            int64:from = at + (is (columns) : g.column : g.row);
+            int64:to = from + (is (columns) : g.columns : g.rows);
+            bool:shares = false;
+            i = from;
+            while (i < to) decreases (to - i) { if (raw is_fr(t.sizes[i].most)) { shares = true; } i = i + 1i64; }
+            if (shares) { one = raw higher(one, raw one_share(t, from, to, raw needed(t, m, @g, columns, WIDE), gap)); }
+            k = k + 1i64;
+        }
+    }
+    int64:before = 0i64;
+    int64:shared = 0i64;
+    i = at;
+    while (i < at + count) decreases (at + count - i) {
+        GridTrack:q = t.sizes[i];
+        if (raw is_fr(q.most)) {
+            // The shares add up to the whole
+            shared = shared + (raw amount_of(q.most));
+            int64:until = (raw part_of(one, shared, 4294967296i64)) + (is (room < 0i64) : 1i64 : 0i64);         // rather too much than too little
+            q.base = raw higher(q.base, until - before);
+            before = until;
+            t.sizes[i] = q;
+        }
+        i = i + 1i64;
+    }
+    pass NIL;
+};
+func:track_sum = int64(LayoutTree->:t, int64:from, int64:to, int64:gap) never fails {
+    int64:sum = is (to > from) : gap * (to - from - 1i64) : 0i64;
+    int64:i = from;
+    while (i < to) decreases (to - i) { sum = sum + t.sizes[i].base; i = i + 1i64; }
+    pass sum;
+};
+// Whether rows depend on how high all of them are
+func:has_parts = bool(LayoutTree->:t, int64:at, int64:count) never fails {
+    int64:i = 2i64 * at;
+    while (i < 2i64 * (at + count)) decreases ((2i64 * (at + count)) - i) { if (((t.tracks[i] & 7i64) == 2i64) || (raw is_fr(t.tracks[i]))) { pass true; } i = i + 1i64; }
+    pass false;
+};
+func:grid_width<M: Measure> = int64(LayoutTree->:t, M->:m, int64:n, bool:least) never fails {
+    BoxStyle:s = t.nodes[n].style;
+    int64:cells = t.cells.count;
+    int64:sizes = t.sizes.count;
+    GridShape:g = raw give_cells(t, n);
+    drop push_tracks(t, s.columns, s.column_count, g.columns, AUTO, NO_LENGTH);
+    drop size_tracks(t, m, sizes, g.columns, cells, t.cells.count, true, NO_LENGTH, s.gap_x, least, false);
+    int64:w = raw track_sum(t, sizes, sizes + g.columns, s.gap_x);
+    drop list_truncate(@t.cells, cells);
+    drop list_truncate(@t.sizes, sizes);
+    pass w;
+};
+func:lay_out_grid<M: Measure> = int64(LayoutTree->:t, M->:m, int64:n, int64:width, int64:height, int64:whole, bool:place) never fails {
+    BoxStyle:s = t.nodes[n].style;
+    int64:frame = raw frame_y(@s);
+    int64:inner_w = raw higher(width - (raw frame_x(@s)), 0i64);
+    // Rows are found for a height that somebody asked for, not for one that came out of them
+    int64:inner_h = is ((height >= 0i64) && !t.nodes[n].unsure) : raw higher(height - frame, 0i64) : NO_LENGTH;
+    int64:cells = t.cells.count;
+    int64:at = t.sizes.count;
+    GridShape:g = raw give_cells(t, n);
+    int64:last = t.cells.count;
+    drop push_tracks(t, s.columns, s.column_count, g.columns, AUTO, inner_w);
+    drop size_tracks(t, m, at, g.columns, cells, last, true, inner_w, s.gap_x, false, s.along == Place.Stretch);
+    int64:wide = raw track_sum(t, at, at + g.columns, s.gap_x);
+    int64:x0 = raw first_offset(s.along, inner_w - wide, g.columns);
+    int64:x1 = raw offset_between(s.along, inner_w - wide, g.columns);
+    // How wide each is in its columns
+    int64:i = cells;
+    while (i < last) decreases (last - i) {
+        GridItem:q = t.cells[i];
+        BoxStyle:c = t.nodes[q.node].style;
+        int64:area = (raw track_sum(t, at + q.column, at + q.column + q.columns, s.gap_x)) + (x1 * (q.columns - 1i64));
+        int64:room = area - (raw across_sides(c.margin));
+        Place:p = c.own_x;
+        int64:w = raw resolved(c.width, area);
+        if ((w < 0i64) && ((p == Place.Auto) || (p == Place.Stretch)) && (c.auto_margin.left + c.auto_margin.right == 0i64) && (raw is_auto(c.width))) { w = raw higher(room, 0i64); }
+        q.width = is (w >= 0i64) : raw allowed_width(w, @c, area, NO_LENGTH) : raw fitting_width(t, m, q.node, room, area);
+        t.cells[i] = q;
+        i = i + 1i64;
+    }
+    int64:rows = at + g.columns;
+    drop push_tracks(t, s.rows, s.row_count, g.rows, s.auto_row, inner_h);
+    drop size_tracks(t, m, rows, g.rows, cells, last, false, inner_h, s.gap_y, false, s.lines == Place.Stretch);
+    int64:sum = raw track_sum(t, rows, rows + g.rows, s.gap_y);
+    int64:h = height;
+    if (inner_h < 0i64) {
+        if (h < 0i64) { h = raw allowed(sum + frame, s.least_h, s.most_h, whole, frame); }
+        // Shares and parts of a height are found once more when it is known, and so is a height that its style makes larger
+        if ((h - frame > sum) || (raw has_parts(t, s.rows, s.row_count)) || ((s.auto_row & 7i64) == 2i64)) { drop list_truncate(@t.sizes, rows); drop push_tracks(t, s.rows, s.row_count, g.rows, s.auto_row, h - frame); drop size_tracks(t, m, rows, g.rows, cells, last, false, h - frame, s.gap_y, false, s.lines == Place.Stretch); sum = raw track_sum(t, rows, rows + g.rows, s.gap_y); }
+    }
+    if (place) {
+        int64:y0 = raw first_offset(s.lines, h - frame - sum, g.rows);
+        int64:y1 = raw offset_between(s.lines, h - frame - sum, g.rows);
+        int64:farthest = 0i64;
+        int64:deepest = 0i64;
+        i = cells;
+        while (i < last) decreases (last - i) {
+            GridItem:q = t.cells[i];
+            BoxStyle:c = t.nodes[q.node].style;
+            int64:left = x0 + (raw track_sum(t, at, at + q.column, s.gap_x)) + (is (q.column > 0i64) : s.gap_x : 0i64) + (x1 * q.column);
+            int64:top = y0 + (raw track_sum(t, rows, rows + q.row, s.gap_y)) + (is (q.row > 0i64) : s.gap_y : 0i64) + (y1 * q.row);
+            int64:area_w = (raw track_sum(t, at + q.column, at + q.column + q.columns, s.gap_x)) + (x1 * (q.columns - 1i64));
+            int64:area_h = (raw track_sum(t, rows + q.row, rows + q.row + q.rows, s.gap_y)) + (y1 * (q.rows - 1i64));
+            Place:p = is (c.own == Place.Auto) : s.across : c.own;
+            int64:one = raw resolved(c.height, area_h);
+            bool:filled = (one < 0i64) && (p == Place.Stretch) && (raw is_auto(c.height)) && (c.auto_margin.top + c.auto_margin.bottom == 0i64);
+            if (filled) { one = raw higher(area_h - (raw down_sides(c.margin)), 0i64); }
+            if ((c.aspect > 0i64) && (raw is_auto(c.width)) && (c.own_x != Place.Stretch)) {
+                // As wide as its height says
+                if (one >= 0i64) { q.width = raw allowed_width(raw by_aspect(raw allowed(one, c.least_h, c.most_h, area_h, raw frame_y(@c)), c.aspect), @c, area_w, area_h); }
+                else { q.width = raw allowed_width(q.width, @c, area_w, area_h); }
+            }
+            one = is (one >= 0i64) : raw allowed(one, c.least_h, c.most_h, area_h, raw frame_y(@c)) : raw height_found(t, m, q.node, q.width, NO_LENGTH, area_h);
+            Sides:z = raw turned_sides(c.margin, t.nodes[n].rtl, false);
+            Sides:a = raw turned_sides(c.auto_margin, t.nodes[n].rtl, false);
+            int64:x = left + (raw placed_in(c.own_x, area_w - q.width, z.left, z.right, a.left, a.right));
+            int64:y = top + (raw placed_in(p, area_h - one, c.margin.top, c.margin.bottom, c.auto_margin.top, c.auto_margin.bottom));
+            if (t.nodes[n].rtl) { x = inner_w - x - q.width; }
+            t.nodes[q.node].x = s.border.left + s.padding.left + x;
+            t.nodes[q.node].y = s.border.top + s.padding.top + y;
+            t.nodes[q.node].line = (q.row * 1000i64) + q.column;
+            t.nodes[q.node].unsure = !filled && ((raw resolved(c.height, area_h)) < 0i64);
+            discard(raw lay_out_box(t, m, q.node, q.width, one, area_h, true));
+            farthest = raw higher(farthest, x + q.width + c.margin.right);
+            deepest = raw higher(deepest, y + one + c.margin.bottom);
+            i = i + 1i64;
+        }
+        t.nodes[n].inner_w = farthest + (raw across_sides(s.padding));
+        t.nodes[n].inner_h = deepest + (raw down_sides(s.padding));
+    }
+    drop list_truncate(@t.cells, cells);
+    drop list_truncate(@t.sizes, at);
+    pass h;
+};
+// Where in `free` something begins, which has margins of its own
+func:placed_in = int64(Place:p, int64:free, int64:low, int64:high, int64:auto_low, int64:auto_high) pure never fails {
+    int64:left = free - low - high;
+    if (auto_low + auto_high > 0i64) { if (left <= 0i64) { pass low; } pass low + (is (auto_low == 0i64) : 0i64 : (is (auto_high == 0i64) : left : left / 2i64)); }
+    pick (p) { (Place.End) { pass low + left; }, (Place.Center) { pass low + (left / 2i64); }, (*) { pass low; } }
+};
