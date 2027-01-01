@@ -920,59 +920,59 @@ Checkpoints:
 Needs `npkrender-scene` (and through it `npkrender-gpu`'s decode relay), type definitions from `npkvulkan` and `npkaudio`, `npkimg` and `npkcompress`. It does not need `npkgui`.
 
 Round 1:
-- [ ] `WP-VID-01` `nitpick.toml`, `src/contracts/media_types.npk` — `AT-VID-01`
+- [x] `WP-VID-01` `nitpick.toml`, `src/contracts/media_types.npk` — `AT-VID-01`
 
 Round 2 (these can run side by side):
-- [ ] `WP-VID-02` `src/contracts/frame_packet.npk` — `AT-VID-01`
-- [ ] `WP-VID-18` `src/sync_api/subtitle_webvtt.npk` — `AT-VID-20`
+- [x] `WP-VID-02` `src/contracts/frame_packet.npk` — `AT-VID-01`
+- [x] `WP-VID-18` `src/sync_api/subtitle_webvtt.npk` — `AT-VID-20`
 
 Round 3 (these can run side by side):
-- [ ] `WP-VID-03` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-VID-02`
-- [ ] `WP-VID-04` `src/demux/isobmff_mp4.npk` — `AT-VID-03`, `AT-VID-04`
-- [ ] `WP-VID-05` `src/demux/matroska_webm.npk` — `AT-VID-05`, `AT-VID-06`
-- [ ] `WP-VID-07` `src/bitstream/h264_hevc_quarantine.npk` — `AT-VID-07`, `AT-VID-08`
-- [ ] `WP-VID-08` `src/bitstream/av1_obu_quarantine.npk` — `AT-VID-09`, `AT-VID-10`
+- [x] `WP-VID-03` `scripts/build.sh`, `scripts/verify_seed.sh` (+1) — `AT-VID-02`
+- [x] `WP-VID-04` `src/demux/isobmff_mp4.npk` — `AT-VID-03`, `AT-VID-04`
+- [x] `WP-VID-05` `src/demux/matroska_webm.npk` — `AT-VID-05`, `AT-VID-06`
+- [x] `WP-VID-07` `src/bitstream/h264_hevc_quarantine.npk` — `AT-VID-07`, `AT-VID-08`
+- [x] `WP-VID-08` `src/bitstream/av1_obu_quarantine.npk` — `AT-VID-09`, `AT-VID-10`
 - [ ] `WP-VID-10` `src/decode_hw/vulkan_video_packets.npk` — `AT-VID-11`
-- [ ] `WP-VID-14` `src/color_sw/yuv_simd_convert.npk` — `AT-VID-16`
-- [ ] `WP-VID-17` `src/sync_api/av_clock_reorder.npk` — `AT-VID-18`, `AT-VID-19`
-- [ ] `WP-VID-35` `src/sync_api/decode_recovery.npk`, `tests/test_decode_recovery.npk` — `AT-VID-22`
+- [x] `WP-VID-14` `src/color_sw/yuv_simd_convert.npk` — `AT-VID-16`
+- [x] `WP-VID-17` `src/sync_api/av_clock_reorder.npk` — `AT-VID-18`, `AT-VID-19`
+- [x] `WP-VID-35` `src/sync_api/decode_recovery.npk`, `tests/test_decode_recovery.npk` — `AT-VID-22`
 
 Round 4 (these can run side by side):
-- [ ] `WP-VID-06` `tests/test_mp4_mkv_cve_corpus.npk` — `AT-VID-03..06`
-- [ ] `WP-VID-09` `tests/test_dpb_rps_tile_quarantine.npk` — `AT-VID-07..10`
+- [x] `WP-VID-06` `tests/test_mp4_mkv_cve_corpus.npk` — `AT-VID-03..06`
+- [x] `WP-VID-09` `tests/test_dpb_rps_tile_quarantine.npk` — `AT-VID-07..10`
 - [ ] `WP-VID-12` `src/decode_hw/linux_v4l2_m2m.npk` (deferred: skip for the first release) — `AT-VID-14`, `AT-VID-15`
-- [ ] `WP-VID-15` `src/color_sw/sw_intra_fallback.npk` — `AT-VID-17`
-- [ ] `WP-VID-22` `src/demux/streaming_ring_source.npk` — `AT-VID-04`
-- [ ] `WP-VID-24` `src/sync_api/seek_keyframe_index.npk` — `AT-VID-27`
-- [ ] `WP-VID-28` `tests/test_nikos_video_proofs.sh` — `AT-VID-02`
-- [ ] `WP-VID-31` `src/bitstream/h264_slice_dpb.npk`, `tests/test_h264_picture_state.npk` (+1) — `AT-VID-25`
-- [ ] `WP-VID-32` `src/bitstream/hevc_slice_rps.npk`, `tests/test_hevc_picture_state.npk` (+1) — `AT-VID-25`
-- [ ] `WP-VID-33` `src/bitstream/av1_frame_state.npk`, `tests/test_av1_frame_state.npk` (+1) — `AT-VID-25`
-- [ ] `WP-VID-34` `src/bitstream/vp9_frame_state.npk`, `tests/test_vp9_frame_state.npk` (+1) — `AT-VID-25`
+- [x] `WP-VID-15` `src/color_sw/sw_intra_fallback.npk` — `AT-VID-17`
+- [x] `WP-VID-22` `src/demux/streaming_ring_source.npk` — `AT-VID-04`
+- [x] `WP-VID-24` `src/sync_api/seek_keyframe_index.npk` — `AT-VID-27`
+- [x] `WP-VID-28` `tests/test_nikos_video_proofs.sh` — `AT-VID-02`
+- [x] `WP-VID-31` `src/bitstream/h264_slice_dpb.npk`, `tests/test_h264_picture_state.npk` (+1) — `AT-VID-25`
+- [x] `WP-VID-32` `src/bitstream/hevc_slice_rps.npk`, `tests/test_hevc_picture_state.npk` (+1) — `AT-VID-25`
+- [x] `WP-VID-33` `src/bitstream/av1_frame_state.npk`, `tests/test_av1_frame_state.npk` (+1) — `AT-VID-25`
+- [x] `WP-VID-34` `src/bitstream/vp9_frame_state.npk`, `tests/test_vp9_frame_state.npk` (+1) — `AT-VID-25`
 
 Round 5 (these can run side by side):
 - [ ] `WP-VID-11` `src/decode_hw/vulkan_video_client.npk`, `tests/test_vulkan_decode_md5.npk` — `AT-VID-12`, `AT-VID-13`, `AT-VID-26`
 - [ ] `WP-VID-13` `tests/test_v4l2_ioctl_abi.npk` (deferred: skip for the first release) — `AT-VID-14`
-- [ ] `WP-VID-16` `tests/test_bt709_bt2020_simd_parity.npk` — `AT-VID-16`, `AT-VID-17`
-- [ ] `WP-VID-23` `src/color_sw/qoi_lz4_recorder.npk` — `AT-VID-17`
-- [ ] `WP-VID-25` `tests/test_demux_bitstream_fuzz_50k.npk` — `AT-VID-24`
-- [ ] `WP-VID-27` `tests/bench_1080p_4k_yuv_simd.npk` — `AT-VID-16`
+- [x] `WP-VID-16` `tests/test_bt709_bt2020_simd_parity.npk` — `AT-VID-16`, `AT-VID-17`
+- [x] `WP-VID-23` `src/color_sw/qoi_lz4_recorder.npk` — `AT-VID-17`
+- [x] `WP-VID-25` `tests/test_demux_bitstream_fuzz_50k.npk` — `AT-VID-24`
+- [x] `WP-VID-27` `tests/bench_1080p_4k_yuv_simd.npk` — `AT-VID-16`
 
 Round 6:
-- [ ] `WP-VID-19` `src/sync_api/video_player.npk` — `AT-VID-21`, `AT-VID-22`
+- [x] `WP-VID-19` `src/sync_api/video_player.npk` — `AT-VID-21`, `AT-VID-22`
 
 Round 7 (these can run side by side):
 - [ ] `WP-VID-20` `src/sync_api/dmabuf_cpu_mmap_fallback.npk` (deferred: skip for the first release) — `AT-VID-15`
-- [ ] `WP-VID-21` `tests/test_av_sync_and_gpu_failover.npk`, `scripts/run_headless_media_ci.sh` — `AT-VID-18..23`
+- [x] `WP-VID-21` `tests/test_av_sync_and_gpu_failover.npk`, `scripts/run_headless_media_ci.sh` — `AT-VID-18..23`
 
 Round 8:
-- [ ] `WP-VID-26` `tests/test_fd_dmabuf_leak_audit.npk` — `AT-VID-23`
+- [x] `WP-VID-26` `tests/test_fd_dmabuf_leak_audit.npk` — `AT-VID-23`
 
 Round 9:
-- [ ] `WP-VID-29` `roadmap/MILESTONES.md` — `AT-VID-01..13`, `AT-VID-16..27`
+- [x] `WP-VID-29` `roadmap/MILESTONES.md` — `AT-VID-01..13`, `AT-VID-16..27`
 
 Round 10:
-- [ ] `WP-VID-30` `README.md` — `AT-VID-24`
+- [x] `WP-VID-30` `README.md` — `AT-VID-24`
 
 
 ### npktest-ui
