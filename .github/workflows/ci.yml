@@ -51,8 +51,10 @@ jobs:
       - name: Cache of fonts and Unicode's files
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/npkgui/assets
-          key: npkgui-assets-${{ hashFiles('npkgui/tests/assets.lock') }}
+          path: |
+            ~/.cache/npkgui/assets
+            ~/.cache/npktext-bidi/ucd-18.0.0
+          key: npkgui-assets-${{ hashFiles('npkgui/tests/assets.lock', 'npktext-bidi/scripts/fetch_ucd_18_tests.sh') }}
 
       - name: Set up pinned tools and assets
         run: bash .github/ci/setup-tools.sh "$HOME/npkgui-tools"

@@ -112,6 +112,7 @@ say "$("$T/venv/bin/python" -I -c 'import numpy, sys; print("Python", sys.versio
 
 # 4. Fonts and Unicode's files for the tests
 "$T/venv/bin/python" -B "$HERE/../../tests/assets.py"
+bash "$HERE/../../../npktext-bidi/scripts/fetch_ucd_18_tests.sh" >/dev/null        # the reference for bidirectional lines reads them
 
 cat > "$T/env.sh" <<EOF
 export PATH="$T/venv/bin:$B:$LLVM_BIN:\$PATH"
