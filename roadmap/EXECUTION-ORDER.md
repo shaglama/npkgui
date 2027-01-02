@@ -980,58 +980,58 @@ Round 10:
 Needs `npkgui`'s `HeadlessTestHost` (`WP-TK-06`). Build it as soon as the toolkit has widgets to test, so the later repositories can use it.
 
 Round 1:
-- [ ] `WP-TUI-01` Skeleton Init, Test Fonts & Contracts — `AT-TUI-01`
+- [x] `WP-TUI-01` Skeleton Init, Test Fonts & Contracts — `AT-TUI-01`
 
 Round 2 (these can run side by side):
-- [ ] `WP-TUI-02` `FakeAsync` Microsecond Virtual Clock & Ticker Registry — `AT-TUI-02`, `AT-TUI-23`
-- [ ] `WP-TUI-10` `64x64` `u64x4` SIMD Tile Equality Cull & Active-Tile Dirty Map — `AT-TUI-09`
+- [x] `WP-TUI-02` `FakeAsync` Microsecond Virtual Clock & Ticker Registry — `AT-TUI-02`, `AT-TUI-23`
+- [x] `WP-TUI-10` `64x64` `u64x4` SIMD Tile Equality Cull & Active-Tile Dirty Map — `AT-TUI-09`
 
 Round 3 (these can run side by side):
-- [ ] `WP-TUI-03` Zero-`/dev/shm` Headless `npkrender-fb` Surface Host — `AT-TUI-03`, `AT-TUI-05`
-- [ ] `WP-TUI-06` In-Process Access-Snapshot Semantic Tree Query — `AT-TUI-06`
-- [ ] `WP-TUI-11` Integer Kotsarenko & Ramos YIQ Perceptual Metric — `AT-TUI-10`
+- [x] `WP-TUI-03` Zero-`/dev/shm` Headless `npkrender-fb` Surface Host — `AT-TUI-03`, `AT-TUI-05`
+- [x] `WP-TUI-06` In-Process Access-Snapshot Semantic Tree Query — `AT-TUI-06`
+- [x] `WP-TUI-11` Integer Kotsarenko & Ramos YIQ Perceptual Metric — `AT-TUI-10`
 
 Round 4 (these can run side by side):
-- [ ] `WP-TUI-04` Headless Mesa `lavapipe` Offscreen `VkImage` Readback Host — `AT-TUI-04`
-- [ ] `WP-TUI-07` Multi-Button Pointer, Smooth Drag, Wheel & Fractional HiDPI Injector — `AT-TUI-07`
-- [ ] `WP-TUI-12` Vytautas Vyšniauskas (2009) `3x3` Anti-Aliased Slope Detector — `AT-TUI-11`
-- [ ] `WP-TUI-15` W3C May-2021 (`0.04045`) `Q24` sRGB Luminance & Contrast Auditor — `AT-TUI-13`
-- [ ] `WP-TUI-18` Per-Frame AT-SPI2 Bitset & Role-Naming Verifier — `AT-TUI-16`
+- [x] `WP-TUI-04` Headless Mesa `lavapipe` Offscreen `VkImage` Readback Host — `AT-TUI-04`
+- [x] `WP-TUI-07` Multi-Button Pointer, Smooth Drag, Wheel & Fractional HiDPI Injector — `AT-TUI-07`
+- [x] `WP-TUI-12` Vytautas Vyšniauskas (2009) `3x3` Anti-Aliased Slope Detector — `AT-TUI-11`
+- [x] `WP-TUI-15` W3C May-2021 (`0.04045`) `Q24` sRGB Luminance & Contrast Auditor — `AT-TUI-13`
+- [x] `WP-TUI-18` Per-Frame AT-SPI2 Bitset & Role-Naming Verifier — `AT-TUI-16`
 
 Round 5 (these can run side by side):
-- [ ] `WP-TUI-08` XKB Keyboard Chord, Paste & IME Preedit Driver — `AT-TUI-07`, `AT-TUI-08`
-- [ ] `WP-TUI-13` `8x8` Sliding-Window Failure Density, Tile Mean & 8-Bit Wang SSIM — `AT-TUI-10`, `AT-TUI-11`
-- [ ] `WP-TUI-16` WCAG 2.2 SC 2.5.8 (`24x24` + Circle Spacing) & SC 2.5.5 (`44x44`) Solver — `AT-TUI-14`
+- [x] `WP-TUI-08` XKB Keyboard Chord, Paste & IME Preedit Driver — `AT-TUI-07`, `AT-TUI-08`
+- [x] `WP-TUI-13` `8x8` Sliding-Window Failure Density, Tile Mean & 8-Bit Wang SSIM — `AT-TUI-10`, `AT-TUI-11`
+- [x] `WP-TUI-16` WCAG 2.2 SC 2.5.8 (`24x24` + Circle Spacing) & SC 2.5.5 (`44x44`) Solver — `AT-TUI-14`
 
 Round 6 (these can run side by side):
-- [ ] `WP-TUI-05` Dual-Backend (`npkrender-fb` <-> `npkrender-gpu` on `lavapipe`) Lockstep Harness — `AT-TUI-04`, `AT-TUI-11`
-- [ ] `WP-TUI-09` Declarative `(Locator, Action, Expect)` Scenario Step Builder — `AT-TUI-06`, `AT-TUI-19`
-- [ ] `WP-TUI-14` `openat2` Confined Golden Store & 3-Panel Heatmap Writer — `AT-TUI-12`, `AT-TUI-19`, `AT-TUI-25`
-- [ ] `WP-TUI-17` WCAG 2.2 SC 2.4.7 / 2.4.11 / 2.4.12 Focus Rules & SC 2.4.13 `2px`-Perimeter Auditor — `AT-TUI-15`
-- [ ] `WP-TUI-19` Modal-Aware Finite `Tab` / `Shift+Tab` Focus-Ring Cycle Prover — `AT-TUI-16`
-- [ ] `WP-TUI-20` Lockstep `UiStateMachine` & Deterministic PRNG Action Generator — `AT-TUI-17`
+- [x] `WP-TUI-05` Dual-Backend (`npkrender-fb` <-> `npkrender-gpu` on `lavapipe`) Lockstep Harness — `AT-TUI-04`, `AT-TUI-11`
+- [x] `WP-TUI-09` Declarative `(Locator, Action, Expect)` Scenario Step Builder — `AT-TUI-06`, `AT-TUI-19`
+- [x] `WP-TUI-14` `openat2` Confined Golden Store & 3-Panel Heatmap Writer — `AT-TUI-12`, `AT-TUI-19`, `AT-TUI-25`
+- [x] `WP-TUI-17` WCAG 2.2 SC 2.4.7 / 2.4.11 / 2.4.12 Focus Rules & SC 2.4.13 `2px`-Perimeter Auditor — `AT-TUI-15`
+- [x] `WP-TUI-19` Modal-Aware Finite `Tab` / `Shift+Tab` Focus-Ring Cycle Prover — `AT-TUI-16`
+- [x] `WP-TUI-20` Lockstep `UiStateMachine` & Deterministic PRNG Action Generator — `AT-TUI-17`
 
 Round 7:
-- [ ] `WP-TUI-21` Paired-Event Trace Shrinker — `AT-TUI-17`
+- [x] `WP-TUI-21` Paired-Event Trace Shrinker — `AT-TUI-17`
 
 Round 8 (these can run side by side):
-- [ ] `WP-TUI-22` Mid-Frame Fault Injector (helper `SIGKILL` / `SIGSTOP`, bus-peer loss) — `AT-TUI-18`
-- [ ] `WP-TUI-23` `.npkreplay` Failure Bundle & Reproducer Generator — `AT-TUI-18`, `AT-TUI-20`, `AT-TUI-24`
+- [x] `WP-TUI-22` Mid-Frame Fault Injector (helper `SIGKILL` / `SIGSTOP`, bus-peer loss) — `AT-TUI-18`
+- [x] `WP-TUI-23` `.npkreplay` Failure Bundle & Reproducer Generator — `AT-TUI-18`, `AT-TUI-20`, `AT-TUI-24`
 
 Round 9:
-- [ ] `WP-TUI-24` Injection-Safe Markdown Report & `AF_UNIX`-Only Watch Stream — `AT-TUI-19`
+- [x] `WP-TUI-24` Injection-Safe Markdown Report & `AF_UNIX`-Only Watch Stream — `AT-TUI-19`
 
 Round 10:
-- [ ] `WP-TUI-25` Parallel `npktest-ui` CLI Runner, Shard Balancer & JUnit/JSON Summary — `AT-TUI-20`, `AT-TUI-22`, `AT-TUI-25`
+- [x] `WP-TUI-25` Parallel `npktest-ui` CLI Runner, Shard Balancer & JUnit/JSON Summary — `AT-TUI-20`, `AT-TUI-22`, `AT-TUI-25`
 
 Round 11:
-- [ ] `WP-TUI-26` NIKOS & `npkprove` Formal Soundness Gate Across All 12 Ports — `AT-TUI-21`
+- [x] `WP-TUI-26` NIKOS & `npkprove` Formal Soundness Gate Across All 12 Ports — `AT-TUI-21`
 
 Round 12:
-- [ ] `WP-TUI-27` Cross-Distro Determinism & `64 MiB` `/dev/shm` Container Stress Suite — `AT-TUI-03`, `AT-TUI-05`, `AT-TUI-22`
+- [x] `WP-TUI-27` Cross-Distro Determinism & `64 MiB` `/dev/shm` Container Stress Suite — `AT-TUI-03`, `AT-TUI-05`, `AT-TUI-22`
 
 Round 13:
-- [ ] `WP-TUI-28` Release Packaging, Authoring Guide & `run_headless_selftest_ci.sh` — `AT-TUI-22`
+- [x] `WP-TUI-28` Release Packaging, Authoring Guide & `run_headless_selftest_ci.sh` — `AT-TUI-22`
 
 
 ## Step 9. npkterm and npkdocview (side by side), then Wave F3
