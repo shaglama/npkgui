@@ -3,11 +3,12 @@ mod:bus_desk;
 // What a Linux desktop has for its programs, over D-Bus: dialogs for files, notifications and links by the desktop's portal, its colours, screen readers, and input methods where the window system has none (X). Nothing is waited for: a program begins at once, and each of
 // these is there as soon as somebody has answered, or never.
 use "../../../npkbus/src/api/npkbus_facade.npk".{DesktopAppDesc, desktop_app, DesktopBusHub, hub_open, hub_close, hub_poll_events, hub_publish_tree, hub_appearance,
-    hub_file_dialog, hub_open_uri, hub_notify, hub_ime_key, hub_ime_focus, hub_ime_cursor, hub_ime_surrounding, DEFAULT_BUS_LIMITS, DesktopNews, DesktopOutcome, DesktopBusEvent, Notification, notification, FileDialogDesc,
+    hub_file_dialog, hub_open_uri, hub_notify, hub_read_setting, hub_ime_key, hub_ime_focus, hub_ime_cursor, hub_ime_surrounding, DEFAULT_BUS_LIMITS, DesktopNews, DesktopOutcome, DesktopBusEvent, Notification, notification, FileDialogDesc,
     file_dialog, DialogKind, Appearance, ColorScheme, AtspiRole, AtspiState, AtspiNodeDesc, AtspiTreeUpdate, AtspiWindowChange, AtspiWindowNews, AtspiAnnouncement, AtspiMove, AtspiRect, AtspiAction, AtspiAttribute, AtspiRequest,
     node_desc, tree_update, state_bit, CAN_ACTION, CAN_TEXT, CAN_EDIT_TEXT, CAN_VALUE, CAN_SELECT};
 use "../../../npkbus/src/api/graceful_degrade.npk".{Chance, DesktopAbility, hub_can};
 use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6, PixelBox};
+use "../fonts/font_lists.npk".{family_in_setting};
 use "../system/hash_index.npk".*;
 use "../system/os_files.npk".{add_all, same_text};
 use "../host/bus_files.npk".*;
@@ -28,15 +29,17 @@ pub struct:BusDesk = {
     PlainDesk:plain; DesktopBusHub:hub; bool:input_methods;
     List<BusAsked>:asked; List<HeldKey>:held; int64:typing_window; bool:typing; List<uint8>:around; int64:around_at; int64:around_anchor; PixelBox:caret;
     List<BusNode>:nodes; List<BusWords>:words; List<int64>:free; HashIndex:index; int64:next; List<BusWindow>:windows; bool:read;      // `read`: somebody wants the tree
-    int64:focus;
+    int64:focus; BusFonts:fonts;
 };
+// Which fonts somebody has chosen: GNOME, and all that have its settings, say so in one place, and KDE in another. Each is asked for by a number, which is 0 when nobody is
+struct:BusFonts = { bool:asked; int64:sans; int64:mono; bool:sans_kde; bool:mono_kde; string:text; string:fixed_text; };
 // `name`: for people; `entry`: of the program's .desktop file, without its ending. `input_methods`: for windows of X
 pub func:bus_desk = BusDesk(string:name, string:entry, bool:input_methods, int64:now) never fails {
     DesktopAppDesc:a = raw desktop_app(name, "npkgui", "1.0");
     a.desktop_entry = string_concat(entry, "");
     a.with_input_methods = input_methods;
     pass BusDesk{ plain: raw plain_desk(), hub: raw hub_open(@a, DEFAULT_BUS_LIMITS, now), input_methods: input_methods, asked: raw list_init::<BusAsked>(2i64), held: raw list_init::<HeldKey>(4i64), typing_window: -1i64, typing: false, around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, caret: NOWHERE_BOX,
-                  nodes: raw list_init::<BusNode>(64i64), words: raw list_init::<BusWords>(64i64), free: raw list_init::<int64>(16i64), index: raw hash_index(), next: 1i64, windows: raw list_init::<BusWindow>(2i64), read: false, focus: 0i64 };
+                  nodes: raw list_init::<BusNode>(64i64), words: raw list_init::<BusWords>(64i64), free: raw list_init::<int64>(16i64), index: raw hash_index(), next: 1i64, windows: raw list_init::<BusWindow>(2i64), read: false, focus: 0i64, fonts: BusFonts{ asked: false, sans: 0i64, mono: 0i64, sans_kde: false, mono_kde: false, text: "", fixed_text: "" } };
 };
 func:text_of = string(fixed uint8[]:b) never fails { pass string_concat(string_from_bytes(b.ptr, b.len), ""); };
 func:bytes_of = List<uint8>(fixed uint8[]:b) never fails { List<uint8>:o = raw list_init::<uint8>(b.len + 1i64); drop add_all(@o, b); pass move(o); };
@@ -131,6 +134,7 @@ impl:BusDesk:Desk = {
     func:desk_in = NIL(BusDesk->:self, int64:now, HostEvents->:out) never fails {
         drop self.plain.desk_in(now, out);
         drop bus_goes_on(@self.hub, now);
+        if (!self.fonts.asked) { if ((raw hub_can(@self.hub, DesktopAbility.Portal)) == Chance.Yes) { self.fonts.asked = true; self.fonts.sans = raw ask_font(@self.hub, false, false); self.fonts.mono = raw ask_font(@self.hub, false, true); } }
         int64:turns = 10000i64;
         while (turns > 0i64) decreases turns {
             turns = turns - 1i64;
@@ -209,6 +213,23 @@ func:deed_news = NIL(HostEvents->:out, int64:window, int64:key, AccessDeed:what,
     drop put_host(out, e, text);
     pass NIL;
 };
+func:ask_font = int64(DesktopBusHub->:h, bool:kde, bool:mono) never fails {
+    Result<int64>:r = hub_read_setting(h, is (kde) : "org.kde.kdeglobals.General" : "org.gnome.desktop.interface", is (kde) : (is (mono) : "fixed" : "font") : (is (mono) : "monospace-font-name" : "font-name"));
+    if (r.is_error) { pass 0i64; }
+    pass r.value;
+};
+func:take_font = NIL(BusDesk->:d, DesktopBusEvent->:e, HostEvents->:out) never fails {
+    bool:mono = e.id == d.fonts.mono;
+    if ((e.id == 0i64) || (!mono && (e.id != d.fonts.sans))) { pass NIL; }
+    string:name = is (e.b == 115i64) : raw family_in_setting(string_bytes(e.text)) : "";
+    bool:kde = is (mono) : d.fonts.mono_kde : d.fonts.sans_kde;
+    int64:next = is ((string_bytes(name).len == 0i64) && !kde) : raw ask_font(@d.hub, true, mono) : 0i64;
+    if (mono) { d.fonts.mono = next; d.fonts.mono_kde = true; d.fonts.fixed_text = move(name); } else { d.fonts.sans = next; d.fonts.sans_kde = true; d.fonts.text = move(name); }
+    if ((d.fonts.sans != 0i64) || (d.fonts.mono != 0i64) || ((string_bytes(d.fonts.text).len == 0i64) && (string_bytes(d.fonts.fixed_text).len == 0i64))) { pass NIL; }
+    string:both = `&{d.fonts.text}&{"\n"}&{d.fonts.fixed_text}`;
+    drop put_host(out, raw host_event(HostEventKind.Fonts, -1i64), string_bytes(both));
+    pass NIL;
+};
 func:take_news = NIL(BusDesk->:d, DesktopBusEvent->:e, int64:now, HostEvents->:out) never fails {
     List<uint8>:none = raw list_init::<uint8>(1i64);
     pick (e.news) {
@@ -224,6 +245,7 @@ func:take_news = NIL(BusDesk->:d, DesktopBusEvent->:e, int64:now, HostEvents->:o
             l.d = is (a.reduced_motion) : 1i64 : 0i64;
             drop put_host(out, l, none[0i64...0i64]);
         },
+        (DesktopNews.SettingRead) { drop take_font(d, e, out); },
         (DesktopNews.FileDialogCompleted) {
             int64:i = 0i64;
             while (i < d.asked.count) decreases (d.asked.count - i) { if (d.asked[i].id == e.id) { break; } i = i + 1i64; }
@@ -395,11 +417,11 @@ func:role_on_bus = AtspiRole(Role:r, int64:state) pure never fails {
         (Role.MenuItem) { pass is ((state & STATE_CAN_OPEN) != 0i64) : AtspiRole.Menu : AtspiRole.MenuItem; }, (Role.MenuItemCheckBox) { pass AtspiRole.CheckMenuItem; }, (Role.ToolBar) { pass AtspiRole.ToolBar; }, (Role.TabList) { pass AtspiRole.PageTabList; },
         (Role.Tab) { pass AtspiRole.PageTab; }, (Role.Tree) { pass AtspiRole.Tree; }, (Role.TreeItem) { pass AtspiRole.TreeItem; }, (Role.Table) { pass AtspiRole.Table; }, (Role.Row) { pass AtspiRole.TableRow; }, (Role.Cell) { pass AtspiRole.TableCell; },
         (Role.ColumnHeader) { pass AtspiRole.TableColumnHeader; }, (Role.Dialog) { pass AtspiRole.Dialog; }, (Role.Alert) { pass AtspiRole.Alert; }, (Role.Status) { pass AtspiRole.StatusBar; }, (Role.ToolTip) { pass AtspiRole.ToolTip; },
-        (Role.ScrollBar) { pass AtspiRole.ScrollBar; }, (Role.Separator) { pass AtspiRole.Separator; }, (Role.Document) { pass AtspiRole.DocumentText; }, (Role.Code) { pass AtspiRole.Text; }, (Role.Canvas) { pass AtspiRole.Canvas; },
+        (Role.ScrollBar) { pass AtspiRole.ScrollBar; }, (Role.Separator) { pass AtspiRole.Separator; }, (Role.Document) { pass AtspiRole.DocumentText; }, (Role.Code) { pass AtspiRole.Text; }, (Role.Terminal) { pass AtspiRole.Terminal; }, (Role.Canvas) { pass AtspiRole.Canvas; },
         (*) { pass AtspiRole.Panel; }
     }
 };
-func:is_text_role = bool(Role:r) pure never fails { pass (r == Role.TextBox) || (r == Role.TextArea) || (r == Role.SearchBox) || (r == Role.Code); };
+func:is_text_role = bool(Role:r) pure never fails { pass (r == Role.TextBox) || (r == Role.TextArea) || (r == Role.SearchBox) || (r == Role.Code) || (r == Role.Terminal); };
 func:add_state = uint64(uint64:s, bool:there, AtspiState:which) never fails { pass is (there) : s | (raw state_bit(which)) : s; };
 func:states_on_bus = uint64(AccessFacts:f) never fails {
     int64:t = f.state;
@@ -432,7 +454,7 @@ func:states_on_bus = uint64(AccessFacts:f) never fails {
         s = raw add_state(s, fixed_text, AtspiState.ReadOnly);
         s = raw add_state(s, !fixed_text && can, AtspiState.Editable);
         s = raw add_state(s, true, AtspiState.SelectableText);
-        bool:many = (f.role == Role.TextArea) || (f.role == Role.Code);
+        bool:many = (f.role == Role.TextArea) || (f.role == Role.Code) || (f.role == Role.Terminal);
         s = raw add_state(s, many, AtspiState.MultiLine);
         s = raw add_state(s, !many, AtspiState.SingleLine);
     }

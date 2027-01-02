@@ -5,7 +5,7 @@ mod:host_player;
 //     open WIDTH HEIGHT [full] [framed]    its number is the answer
 //     popup PARENT X Y W H WIDTH HEIGHT [beside] [grabs]
 //     close WINDOW
-//     wish WINDOW NAME N TEXT
+//     wish WINDOW NAME N TEXT, or wish WINDOW size WIDTH HEIGHT
 //     pointer WINDOW NUMBER
 //     typing WINDOW ON SECRET MANY X0 Y0 X1 Y1 AT ANCHOR TEXT
 //     colour WINDOW NUMBER                 what its pictures show from now on
@@ -38,7 +38,7 @@ func:kind_name = string(UiEventKind:k) never fails {
 func:host_name = string(HostEventKind:k) never fails {
     pick (k) {
         (HostEventKind.Input) { pass "Input"; }, (HostEventKind.Resized) { pass "Resized"; }, (HostEventKind.MayDraw) { pass "MayDraw"; }, (HostEventKind.Released) { pass "Released"; }, (HostEventKind.CloseAsked) { pass "CloseAsked"; },
-        (HostEventKind.Lost) { pass "Lost"; }, (HostEventKind.Token) { pass "Token"; }, (HostEventKind.KnownAs) { pass "KnownAs"; }, (HostEventKind.Look) { pass "Look"; }, (HostEventKind.DrawAll) { pass "DrawAll"; }, (HostEventKind.Deed) { pass "Deed"; }
+        (HostEventKind.Lost) { pass "Lost"; }, (HostEventKind.Token) { pass "Token"; }, (HostEventKind.KnownAs) { pass "KnownAs"; }, (HostEventKind.Look) { pass "Look"; }, (HostEventKind.DrawAll) { pass "DrawAll"; }, (HostEventKind.Fonts) { pass "Fonts"; }, (HostEventKind.Deed) { pass "Deed"; }
     }
 };
 // A text in one line, with everything but plain letters as %XX
@@ -109,6 +109,7 @@ func:wish_named = WishKind(fixed uint8[]:l, int64:which) never fails {
     if (raw word_is(l, which, "full")) { pass WishKind.FullScreen; }
     if (raw word_is(l, which, "move")) { pass WishKind.Move; }
     if (raw word_is(l, which, "resize")) { pass WishKind.Resize; }
+    if (raw word_is(l, which, "size")) { pass WishKind.Size; }
     if (raw word_is(l, which, "menu")) { pass WishKind.WindowMenu; }
     if (raw word_is(l, which, "raise")) { pass WishKind.Raise; }
     if (raw word_is(l, which, "token")) { pass WishKind.Token; }
@@ -194,7 +195,7 @@ async func:play<H: Host> = NIL(H->:h) {
                     int64:i = raw number_of(l, 1i64);
                     if (i < windows.count) {
                         if (raw word_is(l, 0i64, "close")) { relay (await close_surface(@r, windows[i].surface)); windows[i].there = false; drop h.close_window(i); }
-                        else if (raw word_is(l, 0i64, "wish")) { List<uint8>:t = raw plain_from(l, 4i64); drop h.do_wish(i, UiWish{ kind: raw wish_named(l, 2i64), from: 0i64, to: 0i64, n: raw number_of(l, 3i64), a: 0i64, b: 0i64 }, t[0i64...t.count], now, @q); }
+                        else if (raw word_is(l, 0i64, "wish")) { List<uint8>:t = raw plain_from(l, 4i64); drop h.do_wish(i, UiWish{ kind: raw wish_named(l, 2i64), from: 0i64, to: 0i64, n: raw number_of(l, 3i64), a: raw number_of(l, 3i64), b: raw number_of(l, 4i64) }, t[0i64...t.count], now, @q); }
                         else if (raw word_is(l, 0i64, "pointer")) { drop h.set_pointer(i, raw pointer_numbered(raw number_of(l, 2i64))); }
                         else if (raw word_is(l, 0i64, "typing")) {
                             List<uint8>:t = raw plain_from(l, 11i64);

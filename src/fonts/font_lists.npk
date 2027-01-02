@@ -13,6 +13,42 @@ pub func:generic_families = string(fixed uint8[]:name) never fails {
 use "./font_index.npk".{same_name};
 func:either = bool(fixed uint8[]:t, string:a, string:b) never fails { pass (raw same_name(t, string_bytes(a))) || (raw same_name(t, string_bytes(b))); };
 
+// The family in a desktop's setting for a font. GNOME and those that follow it write "Ubuntu Mono Semi-Bold 11", or "Arial Black, 11" where a family ends like a style; KDE writes "Hack,10,-1,5,50,0,0,0,0,0"
+pub func:family_in_setting = string(fixed uint8[]:t) never fails {
+    int64:last = 0i64;
+    bool:bare = true;
+    while (last < t.len) decreases (t.len - last) { if (t[last] == 64u8) { break; } if (t[last] == 44u8) { bare = false; break; } last = last + 1i64; }
+    last = raw without_spaces(t[0i64...last]);
+    bool:first = true;
+    while (bare && (last > 0i64)) decreases last {
+        // The last word. A family has one at least
+        int64:from = last;
+        while (from > 0i64) decreases from { if (t[from - 1i64] == 32u8) { break; } from = from - 1i64; }
+        if (from == 0i64) { break; }
+        if (!(first && (raw is_size(t[from...last]))) && !(raw is_style(t[from...last]))) { break; }
+        first = false;
+        last = raw without_spaces(t[0i64...from]);
+    }
+    int64:begin = 0i64;
+    while (begin < last) decreases (last - begin) { if (t[begin] != 32u8) { break; } begin = begin + 1i64; }
+    fixed uint8[]:name = t[begin...last];
+    pass string_concat(string_from_bytes(name.ptr, name.len), "");
+};
+func:without_spaces = int64(fixed uint8[]:t) never fails { int64:i = t.len; while (i > 0i64) decreases i { if (t[i - 1i64] != 32u8) { break; } i = i - 1i64; } pass i; };
+func:is_size = bool(fixed uint8[]:t) never fails { int64:i = 0i64; while (i < t.len) decreases (t.len - i) { if (!(((t[i] >= 48u8) && (t[i] <= 57u8)) || (t[i] == 46u8))) { pass false; } i = i + 1i64; } pass t.len > 0i64; };
+fixed string:STYLES = "Regular,Normal,Roman,Book,Text,Italic,Oblique,Thin,Ultra-Light,Extra-Light,Light,Semi-Light,Demi-Light,Medium,Semi-Bold,Demi-Bold,Bold,Ultra-Bold,Extra-Bold,Heavy,Black,Condensed,Semi-Condensed,Expanded";
+func:is_style = bool(fixed uint8[]:t) never fails {
+    fixed uint8[]:all = string_bytes(STYLES);
+    int64:from = 0i64;
+    while (from < all.len) decreases (all.len - from) {
+        int64:to = from;
+        while (to < all.len) decreases (all.len - to) { if (all[to] == 44u8) { break; } to = to + 1i64; }
+        if (raw same_name(t, all[from...to])) { pass true; }
+        from = to + 1i64;
+    }
+    pass false;
+};
+
 // Han letters look different in each of these, though they are the same characters
 pub enum:HanKind = { Unknown; Simplified; Traditional; HongKong; Japanese; Korean; };
 // From a language as BCP 47 has it, or a locale: "zh-Hant-TW", "ja_JP.UTF-8"

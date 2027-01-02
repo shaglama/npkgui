@@ -1,7 +1,7 @@
 mod:npkgui_text_api;
 
 // Fonts and text, for programs and libraries that want no windows: a terminal, a document viewer. The toolkit has all of it, too.
-pub use "../fonts/fonts.npk".{Fonts, FontPolicy, FontWish, FontInstance, look_for_fonts, fonts_epoch, set_desktop_fonts, add_font, font_families, font_chain, first_font, font_for, instance_has, is_colour_font, wants_colour};
+pub use "../fonts/fonts.npk".{Fonts, FontPolicy, FontWish, FontInstance, look_for_fonts, more_fonts, fonts_epoch, set_desktop_fonts, add_font, font_families, font_chain, first_font, font_for, instance_has, is_colour_font, wants_colour};
 pub use "../fonts/font_lists.npk".{HanKind, han_kind};
 pub use "../text/utf8.npk".*;
 pub use "../text/segmenter.npk".*;

@@ -29,6 +29,8 @@ pub fixed int64:MOD_CTRL = 4i64;
 pub fixed int64:MOD_ALT = 8i64;
 pub fixed int64:MOD_SUPER = 64i64;
 pub fixed int64:MOD_ALL = 77i64;
+pub fixed int64:LOCK_CAPS = 1i64;
+pub fixed int64:LOCK_NUM = 2i64;
 
 pub fixed int64:BUTTON_LEFT = 1i64;
 pub fixed int64:BUTTON_MIDDLE = 2i64;
@@ -41,11 +43,13 @@ pub struct:UiEvent = {
     int64:x; int64:y; int64:dx; int64:dy; bool:fine;
     int64:button; int64:key; int64:mods; bool:repeat;                     // of a key `dx` is its number on the keyboard, as X has it
     int64:base_key;                             // what the key would be without modifiers and on a Latin layout, for shortcuts: Ctrl+C is also there where C writes с
+    int64:bare_key;                             // and what it gives without modifiers where it is: с for that key
+    int64:locks;                                // of a key, LOCK_CAPS and LOCK_NUM: which of them are on
     int64:from; int64:to;
     int64:text_from; int64:text_to;             // of the queue's bytes
 };
 pub func:ui_event = UiEvent(UiEventKind:kind) pure never fails {
-    pass UiEvent{ kind: kind, time_ns: 0i64, x: 0i64, y: 0i64, dx: 0i64, dy: 0i64, fine: false, button: 0i64, key: 0i64, mods: 0i64, repeat: false, base_key: 0i64, from: 0i64, to: 0i64, text_from: 0i64, text_to: 0i64 };
+    pass UiEvent{ kind: kind, time_ns: 0i64, x: 0i64, y: 0i64, dx: 0i64, dy: 0i64, fine: false, button: 0i64, key: 0i64, mods: 0i64, repeat: false, base_key: 0i64, bare_key: 0i64, locks: 0i64, from: 0i64, to: 0i64, text_from: 0i64, text_to: 0i64 };
 };
 pub struct:UiEvents = { List<UiEvent>:list; List<uint8>:bytes; int64:next; };
 pub func:ui_events = UiEvents() never fails { pass UiEvents{ list: raw list_init::<UiEvent>(16i64), bytes: raw list_init::<uint8>(64i64), next: 0i64 }; };
@@ -190,8 +194,9 @@ pub enum:Pointer = { Arrow; Hand; Text; Wait; Cross; Move; NotAllowed; Grab; Gra
 
 // What the program would like the window system to do. The bytes of a wish are beside it
 #[derive(Copy)]
-pub enum:WishKind = { Copy; CopyPicture; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; Raise; Token; NewWindow; AskFile; Notify; PlainKeys; };            // Raise: to the front, with a token from who has asked for it. Token: one that somebody else may use. NewWindow: with the number n, the size a x b and a title
-// CopyPicture: the bytes are a PNG file. Paste: a text if there is one, else a picture; with `n` 1 a picture if there is one.
+pub enum:WishKind = { Copy; CopyPicture; Paste; CopyChosen; PasteChosen; Title; Close; Minimize; Maximize; FullScreen; Move; Resize; WindowMenu; OpenLink; Say; Raise; Token; NewWindow; AskFile; Notify; PlainKeys; Size; };            // Raise: to the front, with a token from who has asked for it. Token: one that somebody else may use. NewWindow: with the number n, the size a x b and a title
+// Close: with `n` 1 the program is asked first, by CloseAsked. CopyPicture: the bytes are a PNG file. Paste: a text if there is one, else a picture; with `n` 1 a picture if there is one.
+// Size: a x b logical pixels, where the window is as large as it wants to be: not when it is maximized, tiled or the whole screen.
 // PlainKeys: with `n` 1 dead keys aren't put together here any more, for an input method does it.
 // AskFile: a dialog of the desktop, where it has one (DESK_DIALOGS). `n`: its number, `a`: 0 to open a file, 1 to save one, 2 for a folder; the bytes are lines: its title, the path where it begins, the name to save as. Notify: with the number `n` outside of the window; the bytes
 // are its title, a line end and its text
@@ -222,7 +227,7 @@ pub enum:Role = {
     Button; ToggleButton; CheckBox; Switch; RadioGroup; RadioButton; Slider; SpinButton; ProgressBar; Meter;
     TextBox; TextArea; SearchBox; ComboBox; ListBox; Option;
     MenuBar; Menu; MenuItem; MenuItemCheckBox; ToolBar; TabList; Tab; TabPanel; Tree; TreeItem; Table; Row; Cell; ColumnHeader;
-    Dialog; Alert; Status; ToolTip; ScrollBar; Separator; Document; Code; Canvas;
+    Dialog; Alert; Status; ToolTip; ScrollBar; Separator; Document; Code; Canvas; Terminal;
 };
 // What a screen reader, or a test, does with something by its key. Press: a click; Use: a double click, which opens a file in a list; Open: shows what is in it, or doesn't any more; Show: scrolled to where it can be seen. In a text, whose places are bytes of what it
 // says as its value: Choose, from `other` to the caret at `number`; Insert, in place of what is chosen; SetText, in place of everything

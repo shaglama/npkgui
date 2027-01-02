@@ -25,7 +25,9 @@ The portal says which colours somebody likes, which accent, whether they want mo
 
 `access_changes` says what is different after a frame. `BusDesk` translates roles, states and places into those of AT-SPI, and answers what a screen reader asks from the tree that it holds. A deed comes back as one of the window's own events, so that there is one way in which a button is pressed. As long as nobody listens, no tree is made.
 
-### 2.3 Dialogs, links, keys
+### 2.3 Colours, fonts, dialogs, links, keys
+
+Colours, contrast and motion are settings that every portal has, and it says when they change. The fonts aren't: they are asked for by the names that GNOME has for them, and else by KDE's. `family_in_setting` finds the family in what is written there. A font that isn't installed changes nothing.
 
 Files are chosen in the desktop's dialog, over the right window, and the answer is waited for before the question is sent. Where there is no portal, or one without that dialog, or one that goes away, this library's own dialog opens instead. IBus or Fcitx gets each key of a text first, and says what becomes of it; the keys behind it wait for their turn, and when the input method goes with a key in its hand, the key is written as it is.
 
@@ -108,7 +110,7 @@ The desktop is one that the tests play: a bus with a portal, a registry of scree
 11. **`AT-F1I-11`** Another theme makes another scene in less than 0.3 ms: no drawing is read, no line outlined, no text shaped.
 12. **`AT-F1I-12`** The bus is one file more that the window waits for. Without one nothing costs anything, and nobody is ever waited for.
 13. **`AT-F1I-13`** A screen reader finds everything with its name, hears of what changes, reads source code by lines, and uses what it finds.
-14. **`AT-F1I-14`** Colours, contrast and motion are as the desktop says, at the beginning and as soon as they change.
+14. **`AT-F1I-14`** Colours, contrast and motion are as the desktop says, at the beginning and as soon as they change, and texts are in its font.
 15. **`AT-F1I-15`** Files are opened and saved with the desktop's dialogs, also when the answer comes before the one who asked is ready for it, and with our own where there are none.
 16. **`AT-F1I-16`** Without root, `logind` gives the screen and the devices. Another terminal gets them within a moment, and afterwards everything is drawn anew.
 17. **`AT-F1I-17`** The driver is shot, the bus goes, and the clipboard belongs to somebody who means harm, all while somebody types: no key is lost, and no file stays open.

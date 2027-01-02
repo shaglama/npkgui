@@ -1,0 +1,124 @@
+mod:drawer_player;
+
+// A program that lays out and draws by itself, as a terminal does, and that somebody may not close before they have answered. It says in its title what it has heard: drawer_player on an X server.
+//
+// Below its title bar is a box of 400 x 200 with a text as the toolkit sets it, and the same one of glyphs that are laid out here; a square as an outline; a part of a picture; something that comes and goes with a caret; and a text in a font that only this
+// machine has.
+use "../src/api/npkgui_api.npk".*;
+use "../src/fonts/fonts.npk".{FontWish, font_chain, font_families, first_font};
+use "../src/text/paragraph.npk".{TextEngine};
+use "../../npkrender-scene/src/scene/outline_words.npk".{put_move, put_line, put_close};
+use "../../npktext-shape/src/sfnt/metrics_cmap.npk".{nominal_glyph};
+
+fixed string:TEXT = "Hxg|08";
+fixed uint32:INK = 4278190080u32;
+struct:Drawer = { int64:picture; int64:began; bool:asks; int64:asked; string:said; };
+func:box_at = BoxQ6(int64:x, int64:y, int64:w, int64:h) pure never fails { pass BoxQ6{ x0: x << 6i64, y0: y << 6i64, x1: (x + w) << 6i64, y1: (y + h) << 6i64 }; };
+// Each letter is 12 pixels wide at 20, so that every one of them stands on a whole pixel
+func:own_text = NIL(Ui->:ui, int64:n, int64:x, int64:y, uint32:color, string:family) never fails {
+    TextEngine->:e = raw engine_of(ui);
+    int64:chain = raw font_chain(@e.fonts, FontWish{ families: raw font_families(@e.fonts, family), weight: 400i64, width: 1000i64, slope: 0i64, size: 1280i64 });
+    int64:font = raw first_font(@e.fonts, raw session_of(ui), chain);
+    List<RunGlyph>:g = raw list_init::<RunGlyph>(8i64);
+    fixed uint8[]:t = string_bytes(TEXT);
+    int64:i = 0i64;
+    while (i < t.len) decreases (t.len - i) {
+        uint32:glyph = nominal_glyph(raw session_of(ui), e.fonts.index.rows[e.fonts.instances[font].row].face, t[i] => uint32) ?| 0u32;
+        drop list_push(@g, RunGlyph{ glyph: glyph, x: i * 768i64, y: 0i64 });
+        i = i + 1i64;
+    }
+    drop draw_glyphs_in(ui, n, x << 6i64, y << 6i64, font, 1280i64, color, g[0i64...g.count]);
+    pass NIL;
+};
+func:words_of = string(Ui->:ui) never fails {
+    UiEvent:e = ui.event;
+    pass `key &{e.key} base &{e.base_key} bare &{e.bare_key} locks &{e.locks}`;
+};
+impl:Drawer:Program = {
+    func:view = NIL(Drawer->:self, Ui->:ui) never fails {
+        if (ui.event.kind == UiEventKind.CloseAsked) { self.asked = self.asked + 1i64; self.asks = true; drop stay_open(ui); }
+        if (ui.key_there) { self.said = raw words_of(ui); }
+        if (raw shortcut(ui, "F2")) { drop resize_window(ui, 500i64, 420i64); }
+        if (raw shortcut(ui, "F3")) { drop close_window(ui, true); }
+        string:title = is (self.asked > 0i64) : `asked &{self.asked}` : string_concat(self.said, "");
+        drop wish(ui, WishKind.Title, string_bytes(title), 0i64);
+        drop title_bar(ui, "Drawer", raw frame_of(ui));
+        Look:l = raw look(raw column_style(0i64));
+        l.back = 4294967295u32;
+        l.box.width = raw px(400i64);
+        l.box.height = raw px(200i64);
+        l.box.shrink = 0i64;
+        discard(raw open_box(ui, l));
+        int64:n = raw open_node(ui);
+        TextLook:x = raw text_look(ui);
+        x.size = 20i64;
+        x.mono = true;
+        x.color = INK;
+        discard(raw put_text(ui, string_bytes(TEXT), x));
+        drop own_text(ui, n, 0i64, 80i64, INK, "JetBrains Mono");
+        // A font of this machine. Before that is found it is something else
+        drop own_text(ui, n, 0i64, 130i64, INK, "Fira Code, Inter");
+        List<int32>:o = raw list_init::<int32>(16i64);
+        drop put_move(@o, 0i64, 0i64); drop put_line(@o, 20480i64, 0i64); drop put_line(@o, 20480i64, 20480i64); drop put_line(@o, 0i64, 20480i64); drop put_close(@o);
+        drop draw_outline_in(ui, n, 200i64 << 6i64, 10i64 << 6i64, 4294901760u32, o[0i64...o.count]);
+        // Four squares of 8 x 8 in a picture of 16 x 16, and only the one at the lower right
+        if (self.picture == 0i64) {
+            uint8[1024]:p = [];
+            int64:i = 0i64;
+            while (i < 256i64) decreases (256i64 - i) { p[(4i64 * i) + (is ((i % 16i64) >= 8i64) : 1i64 : 0i64) + (is (i >= 128i64) : 1i64 : 0i64)] = 255u8; p[(4i64 * i) + 3i64] = 255u8; i = i + 1i64; }
+            self.picture = (raw new_picture(ui, 16i64, 16i64, p[0i64...1024i64], 64i64)).id;
+        }
+        Drawn:d = raw drawn_quad(raw box_at(250i64, 10i64, 32i64, 32i64), 0u32, 0i64);
+        d.kind = DrawnKind.Picture;
+        d.picture = self.picture;
+        d.picture_kind = PICTURE_PIXELS;
+        d.part = BoxQ6{ x0: 8i64, y0: 8i64, x1: 16i64, y1: 16i64 };
+        drop draw_in(ui, n, d);
+        // A caret, and two things on it that come and go with it, but not the third
+        Drawn:c = raw drawn_quad(raw box_at(200i64, 60i64, 40i64, 20i64), 4278255360u32, 0i64);
+        c.kind = DrawnKind.Caret;
+        c.lines = 2i64;
+        drop draw_in(ui, n, c);
+        drop draw_in(ui, n, raw drawn_quad(raw box_at(205i64, 65i64, 5i64, 5i64), INK, 0i64));
+        drop draw_in(ui, n, raw drawn_quad(raw box_at(215i64, 65i64, 5i64, 5i64), INK, 0i64));
+        drop draw_in(ui, n, raw drawn_quad(raw box_at(260i64, 60i64, 20i64, 20i64), INK, 0i64));
+        ui.caret_since = self.began;
+        drop close_box(ui);
+        bool:shown = self.asks;
+        if (raw open_dialog(ui, "Throw it away?", 300i64, @shown)) {
+            bool:yes = false;
+            drop dialog_buttons(ui);
+                if (raw button(ui, "Keep it")) { shown = false; }
+                if (raw main_button(ui, "Throw it away")) { shown = false; yes = true; }
+            drop close_box(ui);
+            drop close_dialog(ui);
+            if (!shown) { self.asks = false; ui.again = true; }
+            if (yes) { drop close_window(ui, false); }
+        }
+        pass NIL;
+    };
+};
+async func:main = int32(cstring[]:_~argv) {
+    AppDesc:d = raw app_desc("Drawer", "npkgui.drawer");
+    d.width = 400i64;
+    d.height = 300i64;
+    d.scheme = Scheme.Light;
+    Drawer:w = Drawer{ picture: 0i64, began: mono_now(), asks: false, asked: 0i64, said: "ready" };
+    Result<AppEnd>:e = await run_app(@w, @d);
+    if (e.is_error) { exit 1i32; }
+    if (string_bytes(e.value.trouble).len > 0i64) { drop tell_trouble("drawer", e.value.trouble); exit 2i32; }
+    exit 0i32;
+};
+// What nobody has expected ends the program. On the console the terminal has to be given back
+func:failsafe = int32(Error:e) {
+    drop restore_terminal();
+    pick (e) {
+        (EShdKernelSpan, CastRange) { exit 89i32; },
+        (OutOfBounds, IntOverflow, DivByZero, DivOverflow, ShiftRange, LimitViolated, DecreasesViolated, HeapOom, HeapBadRequest, StackExhausted, MachineFault, Unreachable, WildLeak, DriverLeak) { exit 90i32; },
+        (ShapeStaleHandle, ShapeBadRange, ShapeNoSlot, ShapeBadFont, ShapeTooLarge, BidiParaTooLong, BidiNoSlot, BidiStaleHandle, BidiBadRange) { exit 91i32; },
+        (EGpuUnsupported, EGpuLost, EGpuRefused, EGpuOutOfMemory, EVkUnsupported, EVkDeviceLost, EVkOutOfMemory, EVkFailed, EVkContextLost, EVkBadUse, EVkBadPipeline) { exit 92i32; },
+        (EDriverSpawn, EDriverFault, EDriverDeadline, EDriverProtocol, EDriverError, EBridgePoisoned, ERingFull, EShmCreate, EShmSeal, EShmMap, BadPath, DeadlineExceeded) { exit 93i32; },
+        (EBusAddress, EBusAddressTooLong, EBusBadUse, EBusDisconnected, EBusNoBus, EBusPortalUnavailable, EBusSendQueueFull, EBusTooManyPending, EBusTooManyRules, EProcArgs, EProcSpawn, EProcDeadline, EProcWait) { exit 94i32; },
+        (*) { exit 99i32; }
+    }
+};

@@ -455,11 +455,12 @@ def copying(path):
                 m = x.wait(lambda m: m[0] & 127 == 31)
                 if struct.unpack_from("<I", m, 20)[0] == 0:
                     return None
+                # What is told from here on is about the pieces: the first may already come while the property is read
+                x.events.clear()
                 kind, data = x.prop(to, "TEST", remove=True)
                 if kind != "INCR":
                     return kind, data
                 whole = b""
-                x.events.clear()
                 while True:
                     x.wait(lambda m: m[0] & 127 == 28 and m[16] == 0)
                     kind, data = x.prop(to, "TEST", remove=True)
@@ -610,8 +611,16 @@ def managed(path):
                 return bool(last.get("d", 0) & bit) == on
             s.until(reached, what=f"for {bit} {on}")
         states(1, True)
+        s.say("wish 0 size 500 260")
+        s.until(lambda: s.x.place(s.w)[2:] == (500, 260), what="for another size")
         states(2, True, "maximize")
+        large = s.x.place(s.w)
+        # Its size is the window manager's matter now
+        s.say("wish 0 size 300 200")
+        s.settle(0.2)
+        assert s.x.place(s.w) == large and large[2] > 1200
         states(2, False, "maximize")
+        s.until(lambda: s.x.place(s.w)[2:] == (500, 260), what="for the size before")
         states(4, True, "full")
         assert s.x.place(s.w) == (0, 0, 1280, 800)
         states(4, False, "full")

@@ -5,6 +5,7 @@ mod:code_editor;
 use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6};
 use "../../../npkrender-scene/src/contracts/scene.npk".{PictureId};
 use "../../../npktext-bidi/src/contracts/bidi_types.npk".{SyntaxSpan, SyntaxKind};
+use "../fonts/fonts.npk".{fonts_epoch};
 use "../system/hash_index.npk".*;
 use "../system/os_files.npk".{add_all};
 use "../text/paragraph.npk".*;
@@ -996,7 +997,8 @@ pub struct:EditorUsed = {
 };
 func:measure_code = NIL(Ui->:ui, CodeView->:v) never fails {
     int64:style = raw style_for(ui, v, -1i64, false, false);
-    int64:what = (style * 4096i64) + ui.scale_120;
+    TextEngine->:e = raw engine_of(ui);
+    int64:what = raw mixed((style * 4096i64) + ui.scale_120, raw fonts_epoch(@e.fonts));
     if (v.measured == what) { pass NIL; }
     int64:t = raw text_box_of(ui, raw mixed(961748941i64, what));
     ParagraphStyle:ps = raw paragraph_style();
@@ -1245,7 +1247,8 @@ pub func:code_editor<S: CodeSource> = EditorUsed(Ui->:ui, string:name, CodeView-
     drop measure_code(ui, v);
     drop follow(v, b);
     int64:answers = raw source.answers_of();
-    int64:known_for = is (answers < 0i64) : 0i64 : raw mixed(raw mixed(raw mixed(v.styles_for, answers), ui.scale_120), b.tab) | 1i64;
+    TextEngine->:fonts = raw engine_of(ui);
+    int64:known_for = is (answers < 0i64) : 0i64 : raw mixed(raw mixed(raw mixed(raw mixed(v.styles_for, answers), ui.scale_120), b.tab), raw fonts_epoch(@fonts.fonts)) | 1i64;
     if (v.known_for != known_for) { drop list_clear(@v.known); v.known_for = known_for; }
     Placed:p = raw place_of(ui, key);
     int64:room_w = is (p.room_w > 0i64) : p.room_w : ui.width;

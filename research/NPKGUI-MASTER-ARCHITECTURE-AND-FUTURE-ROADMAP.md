@@ -101,14 +101,14 @@ What it is not: it draws no pixel, which is `npkrender-scene`'s; it shapes no le
 | **`PORT-TK-01`** | `src/ui/events.npk`, `src/ui/box_style.npk` | `UiEvent`, `UiEvents`, `KeyChord`, `UiWish`, `Role`, `AccessAsk`, `BoxStyle` |
 | **`PORT-TK-02`** | `src/host/host_types.npk` | `Host`, `HostEvent`, `HostEvents`, `WindowWish`, `PopupWish`, `WaitFile` |
 | **`PORT-TK-03`** | `src/host/wayland_host.npk`, `src/host/x11_host.npk`, `src/host/console_host.npk` | `WaylandHost`, `X11Host`, `ConsoleHost`, `restore_terminal` |
-| **`PORT-TK-04`** | `src/ui/ui.npk` | `Ui`, `UiNode`, `Look`, `open_box`, `close_box`, `put_box`, `put_fixed`, `numbered`, `named`, `memo_of`, `keep`, `glide`, `wake_by`, `lines_are_told` |
+| **`PORT-TK-04`** | `src/ui/ui.npk` | `Ui`, `UiNode`, `Look`, `open_box`, `close_box`, `put_box`, `put_fixed`, `numbered`, `named`, `memo_of`, `keep`, `glide`, `wake_by`, `lines_are_told`, `close_window`, `stay_open`, `resize_window` |
 | **`PORT-TK-05`** | `src/ui/flex_layout.npk` | `LayoutNode`, `LayoutTree`, `add_node`, `lay_out_tree`, `natural_width`, `natural_height` |
 | **`PORT-TK-06`** | `src/ui/row_heights.npk` | `RowHeights`, `row_heights`, `set_height`, `row_at`, `top_of`, `change_rows` |
 | **`PORT-TK-07`** | `src/ui/ui.npk` | `UiLayer`, `UiPop`, `Opened`, `coming_key` |
 | **`PORT-TK-08`** | `src/host/transfers.npk` | `Transfer`, `PipeEnds`, `add_transfer`, `step_transfer`, `end_transfer`, `clean_text` |
 | **`PORT-TK-09`** | `src/ui/access_tree.npk`, `src/ui/access_changes.npk` | `AccessNode`, `access_tree`, `AccessUpdate`, `AccessPast`, `access_changes` |
 | **`PORT-TK-10`** | `src/ui/theme.npk`, `src/ui/motion.npk` | `Theme`, `Scheme`, `theme_of`, `with_accent`, `contrast_of`, `Motion`, `motion_at`, `send_to` |
-| **`PORT-TK-11`** | `src/ui/controls.npk`, `src/ui/shell.npk` | `row`, `column`, `panel`, `card`, `scroll_area`, `label`, `heading`, `button`, `check_box`, `slider`, `progress`, `tip`, `title_bar` |
+| **`PORT-TK-11`** | `src/ui/controls.npk`, `src/ui/shell.npk` | `row`, `column`, `panel`, `card`, `scroll_area`, `label`, `heading`, `button`, `check_box`, `slider`, `progress`, `tip`, `title_bar`, `draw_in`, `draw_glyphs_in`, `draw_outline_in` |
 | **`PORT-TK-12`** | `src/ui/menus.npk`, `src/ui/views.npk`, `src/ui/shell.npk` | `menu_bar`, `open_menu`, `menu_item`, `context_menu`, `choice`, `open_dialog`, `notify`, `tabs`, `splitter`, `open_rows`, `open_row`, `tree_row`, `table_header`, `command_palette` |
 | **`PORT-TK-13`** | `src/ui/rope.npk`, `src/ui/code_buffer.npk`, `src/ui/code_editor.npk` | `Rope`, `Snapshot`, `snapshot`, `CodeBuffer`, `apply_edits`, `EditDelta`, `CodeSource`, `CodeView`, `code_editor`, `editor_place` |
 | **`PORT-TK-14`** | `src/app/program.npk`, `src/app/application.npk`, `src/app/run_app.npk`, `src/ui/ui_paint.npk` | `Program`, `AppDesc`, `AppEnd`, `run_app`, `run_on`, `run_with` |
@@ -149,7 +149,7 @@ Every file of the toolkit belongs to one of them; `tests/check_npkgui_plan.py` c
 | **`WP-TK-23`** | The code editor | `src/ui/{code_editor,find_bar}.npk`, `src/app/nitpick_source.npk`, `tests/editor_player.npk`, `tests/tk23_editor.py` | `AT-TK-22`, `AT-TK-23` |
 | **`WP-TK-24`** | A million rows | (in `tests/tk23_editor.py`) | `AT-TK-13`, `AT-TK-26` |
 | **`WP-TK-25`** | From boxes to a scene | `src/ui/ui_paint.npk` | `AT-TK-24` |
-| **`WP-TK-26`** | Programs in windows | `src/app/{program,application}.npk`, `tests/window_player.npk`, `tests/tk26_windows.py` | `AT-TK-05`, `AT-TK-25` |
+| **`WP-TK-26`** | Programs in windows | `src/app/{program,application}.npk`, `tests/{window_player,drawer_player}.npk`, `tests/{tk26_windows,tk26_drawer}.py` | `AT-TK-05`, `AT-TK-25`, `AT-TK-34` |
 | **`WP-TK-27`** | The inspector | `src/ui/inspector.npk` | `AT-TK-18`, `AT-TK-24` |
 | **`WP-TK-28`** | The gallery | `src/app/{gallery,script_player}.npk`, `tests/ui_player.npk`, `tests/tk19_use.py`, `tests/golden_ui.json` | `AT-TK-24` |
 | **`WP-TK-29`** | An hour of work | `tests/tk29_dogfood.py` | `AT-TK-24`, `AT-TK-25`, `AT-TK-26` |
@@ -166,7 +166,7 @@ Every file of the toolkit belongs to one of them; `tests/check_npkgui_plan.py` c
 | **`WP-TK-40`** | Without waiting | `src/app/background.npk`, `tests/background_player.npk`, `tests/tk40_background.py` | `AT-TK-30` |
 | **`WP-TK-41`** | One way to edit | `src/ui/text_edit.npk`, `tests/typing_player.npk`, `tests/tk41_typing.py` | `AT-TK-32` |
 
-## 5. Acceptance Gates (`AT-TK-01..33`)
+## 5. Acceptance Gates (`AT-TK-01..34`)
 
 Each is checked by the tests of its work packages; [the milestones](../roadmap/MILESTONES.md) name them with what they measured. Times are for a build with `-O2`.
 
@@ -203,6 +203,7 @@ Each is checked by the tests of its work packages; [the milestones](../roadmap/M
 31. **`AT-TK-31`** Menus are windows of their own: they reach over the window's edge, turn round where there is no room, and go when somebody clicks elsewhere.
 32. **`AT-TK-32`** Fields, text areas and the editor edit the same way; a password is told to nobody.
 33. **`AT-TK-33`** After any changes the tree of heights finds the same rows as a plain list.
+34. **`AT-TK-34`** A program can draw by itself what the toolkit draws, to the same pixels; it is asked before its window goes, whoever closes it; it can change its window's size; and the fonts of the machine are found while it runs.
 
 ---
 

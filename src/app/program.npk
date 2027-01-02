@@ -28,6 +28,8 @@ fixed int64:MOST_VIEWS = 6i64;
 // Describes the window until nothing in it is used any more. Says how often that was
 pub func:describe<P: Program> = int64(P->:p, Ui->:ui) never fails {
     int64:n = 0i64;
+    // What the first view has said about the event is still so in those that come of it, which don't see it any more
+    ui.stays = false;
     while (n < MOST_VIEWS) decreases (MOST_VIEWS - n) {
         n = n + 1i64;
         bool:watched = ui.inspector.mode != 0i64;

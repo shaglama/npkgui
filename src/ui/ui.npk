@@ -4,6 +4,8 @@ mod:ui;
 // that what belongs to them - how far something is scrolled, what has the focus, a text that has been shaped - is still there the next time.
 use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
 use "../../../npkrender-scene/src/contracts/geometry.npk".{PointQ6, BoxQ6};
+use "../../../npkrender-scene/src/scene/scene_builder.npk".{RunGlyph};
+use "../fonts/fonts.npk".{fonts_epoch};
 use "../system/hash_index.npk".*;
 use "../system/os_files.npk".{add_all, same_text};
 use "../text/paragraph.npk".*;
@@ -92,18 +94,19 @@ pub struct:Memo = {
 };
 pub struct:KeptText = {
     Paragraph:p; int64:key; int64:hash; int64:used; bool:there;
-    int64:least; int64:most;                    // how wide it can be, or -1 when nobody has asked
+    int64:least; int64:most; int64:fonts;       // how wide it can be, or -1 when nobody has asked, and with which fonts that was
 };
 // Something that a widget draws by itself, from the upper left corner of its box
 #[derive(Copy)]
-pub enum:DrawnKind = { Quad; Text; Picture; Caret; Underline; };
+pub enum:DrawnKind = { Quad; Text; Picture; Caret; Underline; Glyphs; Outline; };
 #[derive(Copy)]
 pub struct:Drawn = {
     DrawnKind:kind; int64:node;
     BoxQ6:box; uint32:color; uint32:line; int64:radius;
     int64:text; int64:from; int64:to; uint32:mark;          // of `texts`, and the part that is chosen
-    int64:lines;                                // of a text only so many, or 0 for all
-    int64:picture; int64:picture_kind;
+    int64:lines;                                // of a text only so many, or 0 for all; of a Caret: so many of the next ones come and go with it
+    int64:picture; int64:picture_kind;          // of Glyphs: a font of `fonts`, and their size
+    BoxQ6:part;                                 // of a Picture of pixels: which of them, or nothing for all
 };
 #[derive(Copy)]
 pub enum:Side = { Below; Above; Right; Left; Over; Middle; };      // Over: on the place itself; Middle: of the window
@@ -152,7 +155,7 @@ pub struct:Ui = {
     int64:desk;                                 // what the desktop can do besides: the DESK_ bits
     List<uint8>:handle;                         // what other programs know it by, for a portal that puts a dialog in front of it
     // What is shown
-    LayoutTree:tree; List<UiNode>:nodes; List<uint8>:words; List<Drawn>:drawn; List<Content>:contents; List<UiLayer>:layers;
+    LayoutTree:tree; List<UiNode>:nodes; List<uint8>:words; List<Drawn>:drawn; List<RunGlyph>:glyphs; List<int32>:outlines; List<Content>:contents; List<UiLayer>:layers;
     List<Opened>:open; List<SaidLine>:said_lines;
     List<KnownShader>:known_shaders; List<ShownShader>:shown_shaders; List<ShadedPicture>:shaded;
     int64:given_key;
@@ -228,7 +231,7 @@ pub func:number_of_pictures = int64(Pictures->:k) never fails { HeldPictures:h =
 pub func:number_of_shaders = int64(Shaders->:k) never fails { HeldShaders:h = HeldShaders{ at: k =>! wild Shaders-> }; pass <-((@h) =>! wild int64->); };
 pub func:new_ui = Ui(UiTools:tools, Theme:theme) never fails {
     pass Ui{ tools: tools, theme: theme, scale_120: 120i64, width: 51200i64, height: 38400i64, now: 0i64,
-        tree: raw layout_tree(), nodes: raw list_init::<UiNode>(64i64), words: raw list_init::<uint8>(256i64), drawn: raw list_init::<Drawn>(16i64), contents: raw list_init::<Content>(32i64), layers: raw list_init::<UiLayer>(4i64),
+        tree: raw layout_tree(), nodes: raw list_init::<UiNode>(64i64), words: raw list_init::<uint8>(256i64), drawn: raw list_init::<Drawn>(16i64), glyphs: raw list_init::<RunGlyph>(16i64), outlines: raw list_init::<int32>(16i64), contents: raw list_init::<Content>(32i64), layers: raw list_init::<UiLayer>(4i64),
         open: raw list_init::<Opened>(16i64), said_lines: raw list_init::<SaidLine>(1i64), known_shaders: raw list_init::<KnownShader>(1i64), shown_shaders: raw list_init::<ShownShader>(1i64), shaded: raw list_init::<ShadedPicture>(1i64), given_key: 0i64, view: 0i64, memos: raw list_init::<Memo>(64i64), memo_index: raw hash_index(), texts: raw list_init::<KeptText>(32i64), text_index: raw hash_index(), free_texts: raw list_init::<int64>(16i64), body_style: 0i64,
         event: raw ui_event(UiEventKind.None), event_text: raw list_init::<uint8>(16i64), pointer_x: 0i64, pointer_y: 0i64, pointer_in: false, under: raw list_init::<int64>(16i64), pressed: 0i64, press_button: 0i64, press_x: 0i64, press_y: 0i64, press_time: -1000000000000i64,
         title_held: false, tab_leaves: false, presses: 0i64, press_mods: 0i64, went_down: 0i64, clicked: 0i64, clicked_button: 0i64, key_there: false, chord: KeyChord{ key: 0i64, mods: 0i64 }, next_chord: KeyChord{ key: 0i64, mods: 0i64 }, chord_time: 0i64, focus: 0i64, ring: false, active: true,
@@ -300,7 +303,7 @@ pub func:text_box_of = int64(Ui->:ui, int64:key) never fails {
     if (f.value >= 0i64) { ui.texts[f.value].used = ui.view; pass f.value; }
     int64:i = ui.texts.count;
     if (ui.free_texts.count > 0i64) { i = ui.free_texts[ui.free_texts.count - 1i64]; drop list_truncate(@ui.free_texts, ui.free_texts.count - 1i64); ui.texts[i].key = key; ui.texts[i].hash = 0i64; ui.texts[i].used = ui.view; ui.texts[i].there = true; }
-    else { drop list_push(@ui.texts, KeptText{ p: raw new_paragraph(), key: key, hash: 0i64, used: ui.view, there: true, least: -1i64, most: -1i64 }); }
+    else { drop list_push(@ui.texts, KeptText{ p: raw new_paragraph(), key: key, hash: 0i64, used: ui.view, there: true, least: -1i64, most: -1i64, fonts: 0i64 }); }
     drop remember(@ui.text_index, key, i);
     pass i;
 };
@@ -632,7 +635,11 @@ pub func:notify_outside = NIL(Ui->:ui, string:title, string:text, int64:number) 
 // Said at once to somebody who can't see the window
 pub func:say_aloud = NIL(Ui->:ui, string:text, bool:urgent) never fails { drop wish(ui, WishKind.Say, string_bytes(text), is (urgent) : 1i64 : 0i64); pass NIL; };
 
-// In the view that gets the event CloseAsked: the program asks first whether something should be saved
+// The window should be as large as this, in logical pixels: the event of its new size says whether it is. A desktop decides itself how large a window is that is maximized, tiled or the whole screen
+pub func:resize_window = NIL(Ui->:ui, int64:width, int64:height) never fails { drop wish(ui, WishKind.Size, string_bytes(""), 0i64); int64:k = ui.wishes.count - 1i64; ui.wishes[k].a = width; ui.wishes[k].b = height; pass NIL; };
+// The window goes away. With `asks` the program hears CloseAsked first, as from the title bar of a desktop, and can say stay_open
+pub func:close_window = NIL(Ui->:ui, bool:asks) never fails { drop wish(ui, WishKind.Close, string_bytes(""), is (asks) : 1i64 : 0i64); pass NIL; };
+// In the view that gets the event CloseAsked: the window stays, and the program may ask whether something should be saved
 pub func:stay_open = NIL(Ui->:ui) never fails { ui.stays = true; pass NIL; };
 // Somebody types here, and an input method may: `text` is what it may know of the text, with the caret at a byte of it
 pub fixed int64:MOST_AROUND = 4000i64;
@@ -1015,6 +1022,8 @@ pub func:begin_view = NIL(Ui->:ui) never fails {
     drop list_clear(@ui.said_lines);
     drop list_clear(@ui.shown_shaders);
     drop list_clear(@ui.drawn);
+    drop list_clear(@ui.glyphs);
+    drop list_clear(@ui.outlines);
     drop list_clear(@ui.contents);
     drop list_clear(@ui.layers);
     drop list_clear(@ui.open);
@@ -1024,7 +1033,6 @@ pub func:begin_view = NIL(Ui->:ui) never fails {
     drop list_clear(@ui.wakes);
     ui.caret_since = -1i64;
     ui.typing = false;
-    ui.stays = false;
     ui.keys_up = false;
     ui.pointer = Pointer.Arrow;
     Look:l = raw look(raw column_style(0i64));
@@ -1047,7 +1055,8 @@ func:contents_of = wild List<Content>->(Ui->:ui) never fails { pass ((@ui.conten
 struct:Measured = { UiTools:tools; wild List<KeptText>->:texts; wild List<Content>->:contents; };
 func:content_at = Content(Measured->:m, int64:c) never fails { List<Content>->:l = m.contents =>! List<Content>->; pass (<-l)[c]; };
 func:find_widths = NIL(TextEngine->:e, ShapeSession->:s, List<KeptText>->:l, int64:i) never fails {
-    if ((<-l)[i].most < 0i64) { NaturalWidths:w = raw natural_widths(e, s, (raw paragraph_at(l, i)) =>! Paragraph->); (<-l)[i].least = w.least; (<-l)[i].most = w.most; }
+    int64:fonts = raw fonts_epoch(@e.fonts);
+    if (((<-l)[i].most < 0i64) || ((<-l)[i].fonts != fonts)) { (<-l)[i].fonts = fonts; NaturalWidths:w = raw natural_widths(e, s, (raw paragraph_at(l, i)) =>! Paragraph->); (<-l)[i].least = w.least; (<-l)[i].most = w.most; }
     pass NIL;
 };
 func:width_of_text = int64(Measured->:m, int64:i, bool:least) never fails {

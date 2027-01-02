@@ -47,7 +47,7 @@ pub func:title_bar = NIL(Ui->:ui, string:title, FrameState:f) never fails {
     drop spring(ui);
     if (f.can_minimize) { if (raw frame_button(ui, "minimize", raw word(ui, "Minimize"), false)) { drop wish(ui, WishKind.Minimize, string_bytes(""), 0i64); } }
     if (f.can_maximize) { if (raw frame_button(ui, is (f.maximized) : "restore" : "maximize", is (f.maximized) : raw word(ui, "Restore") : raw word(ui, "Maximize"), false)) { drop wish(ui, WishKind.Maximize, string_bytes(""), 0i64); } }
-    if (raw frame_button(ui, "close", raw word(ui, "Close"), true)) { drop wish(ui, WishKind.Close, string_bytes(""), 0i64); }
+    if (raw frame_button(ui, "close", raw word(ui, "Close"), true)) { drop close_window(ui, true); }
     drop close_box(ui);
     if (raw menu_asked(ui, key)) { drop wish(ui, WishKind.WindowMenu, string_bytes(""), 0i64); }
     pass NIL;

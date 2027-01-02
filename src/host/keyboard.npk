@@ -41,7 +41,9 @@ func:send_key = NIL(Keyboard->:k, int64:code, bool:down, bool:again, int64:now, 
     e.time_ns = now;
     e.key = f.sym => int64;
     e.base_key = (raw shortcut_sym(@k.map, code, k.group)) => int64;
+    e.bare_key = (raw bare_sym(@k.map, code, k.group)) => int64;
     e.mods = raw event_mods(k);
+    e.locks = (is ((k.mods & REAL_LOCK) != 0u32) : LOCK_CAPS : 0i64) | (is ((k.mods & k.map.num) != 0u32) : LOCK_NUM : 0i64);
     e.repeat = again;
     e.dx = code;
     drop list_clear(@k.text);
@@ -52,7 +54,7 @@ func:send_key = NIL(Keyboard->:k, int64:code, bool:down, bool:again, int64:now, 
     else if (down && ((e.mods & (MOD_CTRL | MOD_ALT | MOD_SUPER)) == 0i64)) {
         ComposeEnd:c = raw compose_key(@k.compose, @k.working, f.sym, @k.text);
         if ((c == ComposeEnd.GoesOn) || (c == ComposeEnd.Dropped)) { if ((f.sym >= 65505u32) && (f.sym <= 65518u32)) { drop put_input(out, k.window, e, k.text[0i64...0i64]); } pass NIL; }
-        if (c == ComposeEnd.Written) { e.key = 16777216i64; e.base_key = 0i64; }
+        if (c == ComposeEnd.Written) { e.key = 16777216i64; e.base_key = 0i64; e.bare_key = 0i64; }
         else { uint32:w = raw written_by(f.sym); if (w >= 32u32) { drop put_char(@k.text, w); } }
     }
     drop put_input(out, k.window, e, k.text[0i64...k.text.count]);

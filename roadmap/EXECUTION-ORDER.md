@@ -63,7 +63,7 @@ Desktop services and media (`npkbus`, `npkaudio`, `npkvideo`):
 
 Applications (`npkterm`, `npkdocview`, `npktest-ui`, `npkforge`):
 
-- [x] The terminal starts its child through a small trampoline executable (`npkterm-ptyexec`), which needs no runtime change. Ask the compiler team for an opt-out of `NO_NEW_PRIVS` in `clone_exec` for terminal children; without it `sudo` and `su` fail inside the terminal.
+- [x] The terminal starts its child by a `fork` of its own, through a small executable (`npkterm-ptyexec`) that makes the session; nothing in the runtime changes. `clone_exec` always sets `NO_NEW_PRIVS`, with which `sudo` and `su` fail, and a terminal without them is of little use.
 - [x] `npkdocview` takes media through host hooks and no longer depends on `npkvideo`; `npktest-ui` depends on neither `npkvideo` nor `npkdocview`. Recommended: keep. This is why Step 8 can come before Step 9.
 - [x] Golden frames are stored from the framebuffer backend and compared exactly; the GPU backend is compared against the framebuffer, never stored. Recommended: keep.
 - [x] IDE proof data comes from `nitpickd` (the language server serves the proof methods), not from a second runner built into the IDE. Recommended: yes; it is a request to the `npkide` maintainers.
@@ -73,7 +73,7 @@ Applications (`npkterm`, `npkdocview`, `npktest-ui`, `npkforge`):
 
 Work in the stack waits on these. Each is named where it blocks something.
 
-- [ ] Compiler and runtime: `spawn_driver` cannot pass an environment; `recv_fd` does not set close-on-exec; no `clz`/`ctz` builtins; `simd` has no lane-wise min, max or select; `clone_exec` has no `setsid`/controlling-terminal step and always sets `NO_NEW_PRIVS`; no debug information is emitted (blocks source-level debugging and `WP-IDE-20`); `[dependencies]` in `nitpick.toml` resolves nothing yet, so packages import siblings by relative path; `nsys` has no `mmap` wrapper; a pointer to an `atomic<T>` cannot cross a spawn, which the audio ring design needs over shared memory; and `D-180` (borrows across a spawn) is open, which decides whether a renderer may lend a slice of its frame to band workers.
+- [ ] Compiler and runtime: `spawn_driver` cannot pass an environment; `recv_fd` does not set close-on-exec; no `clz`/`ctz` builtins; `simd` has no lane-wise min, max or select; no debug information is emitted (blocks source-level debugging and `WP-IDE-20`); `[dependencies]` in `nitpick.toml` resolves nothing yet, so packages import siblings by relative path; `nsys` has no `mmap` wrapper; a pointer to an `atomic<T>` cannot cross a spawn, which the audio ring design needs over shared memory; and `D-180` (borrows across a spawn) is open, which decides whether a renderer may lend a slice of its frame to band workers.
 - [ ] Toolchain: the twelve prerequisites `EXT-IDE-01..12` in the `npkforge` blueprint, section 1.1 (the linker, assembler and prover are research notes today; `npkmake` has one-job rules; the language server does not serve the proof methods).
 - [ ] CI image: `lavapipe`, `VK_LAYER_KHRONOS_validation`, `spirv-val`, a headless Wayland compositor, `Xvfb`, `vkms`, `uinput`, a D-Bus daemon, fontTools, a pinned HarfBuzz build and the reference C libraries the throughput gates compare against. Gates that need one print `SKIPPED` without it.
 

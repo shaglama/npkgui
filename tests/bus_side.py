@@ -51,6 +51,14 @@ class Played(services.Desktop):
             self.calls.append(m)
             bus.answer(m, "b", False, sender=m.destination)
             return True
+        if m.interface == P + "Settings" and m.member == "Read" and bus is self.session:
+            # Every portal has it, and packs the value twice; who doesn't know yet whether there is ReadOne asks like this
+            space, name = m.body
+            if name in self.settings.get(space, {}):
+                bus.answer(m, "v", Variant("v", self.settings[space][name]), sender=WHO[PORTAL])
+            else:
+                bus.refuse(m, "org.freedesktop.portal.Error.NotFound", "no such setting", sender=WHO[PORTAL])
+            return True
         self.met = self.met or m.member == "Embed"
         return atspi.Room.serve(self, bus, m) or (bus is self.session and super().serve(bus, m))
 

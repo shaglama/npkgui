@@ -18,7 +18,7 @@ pub func:role_name = string(Role:r) never fails {
         (Role.SearchBox) { pass "search box"; }, (Role.ComboBox) { pass "combo box"; }, (Role.ListBox) { pass "list box"; }, (Role.Option) { pass "option"; }, (Role.MenuBar) { pass "menu bar"; }, (Role.Menu) { pass "menu"; },
         (Role.MenuItem) { pass "menu item"; }, (Role.MenuItemCheckBox) { pass "menu item check box"; }, (Role.ToolBar) { pass "tool bar"; }, (Role.TabList) { pass "tab list"; }, (Role.Tab) { pass "tab"; }, (Role.TabPanel) { pass "tab panel"; },
         (Role.Tree) { pass "tree"; }, (Role.TreeItem) { pass "tree item"; }, (Role.Table) { pass "table"; }, (Role.Row) { pass "row"; }, (Role.Cell) { pass "cell"; }, (Role.ColumnHeader) { pass "column header"; }, (Role.Dialog) { pass "dialog"; },
-        (Role.Alert) { pass "alert"; }, (Role.Status) { pass "status"; }, (Role.ToolTip) { pass "tool tip"; }, (Role.ScrollBar) { pass "scroll bar"; }, (Role.Separator) { pass "separator"; }, (Role.Document) { pass "document"; }, (Role.Code) { pass "code"; },
+        (Role.Alert) { pass "alert"; }, (Role.Status) { pass "status"; }, (Role.ToolTip) { pass "tool tip"; }, (Role.ScrollBar) { pass "scroll bar"; }, (Role.Separator) { pass "separator"; }, (Role.Document) { pass "document"; }, (Role.Code) { pass "code"; }, (Role.Terminal) { pass "terminal"; },
         (Role.Canvas) { pass "canvas"; }
     }
 };

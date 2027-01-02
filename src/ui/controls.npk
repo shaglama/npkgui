@@ -1,6 +1,7 @@
 mod:controls;
 
 // What one presses, ticks and pulls. Each function puts a control where it is called and says whether somebody has used it. What it shows belongs to the program: it gives a pointer to it, and it is changed there.
+use "../../../npkrender-scene/src/scene/scene_builder.npk".{RunGlyph};
 use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6};
 use "../system/os_files.npk".{add_all};
 use "../text/paragraph.npk".{TextAlign, TextWrap, TextOverflow};
@@ -201,7 +202,7 @@ pub func:switch_box = bool(Ui->:ui, string:text, bool->:set) never fails {
     m.box.border = raw all_sides(1i64);
     int64:n = raw put_fixed(ui, m, 2176i64, 1152i64);
     int64:x = 192i64 + ((way * 1024i64) >> 8i64);
-    drop draw_in(ui, n, Drawn{ kind: DrawnKind.Quad, node: n, box: BoxQ6{ x0: x, y0: 256i64, x1: x + 768i64, y1: 1024i64 }, color: raw mix(t.soft, t.on_accent, way), line: 0u32, radius: 6i64, text: 0i64, from: 0i64, to: 0i64, mark: 0u32, lines: 0i64, picture: 0i64, picture_kind: 0i64 });
+    drop draw_in(ui, n, Drawn{ kind: DrawnKind.Quad, node: n, box: BoxQ6{ x0: x, y0: 256i64, x1: x + 768i64, y1: 1024i64 }, color: raw mix(t.soft, t.on_accent, way), line: 0u32, radius: 6i64, text: 0i64, from: 0i64, to: 0i64, mark: 0u32, lines: 0i64, picture: 0i64, picture_kind: 0i64, part: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 } });
     drop close_choice(ui, string_bytes(text));
     pass used;
 };
@@ -221,7 +222,7 @@ pub func:radio_button = bool(Ui->:ui, string:text, int64->:value, int64:mine) ne
     m.line = is (mine_is) : 0u32 : t.line_strong;
     m.box.border = raw all_sides(1i64);
     int64:n = raw put_fixed(ui, m, 1152i64, 1152i64);
-    if (mine_is) { drop draw_in(ui, n, Drawn{ kind: DrawnKind.Quad, node: n, box: BoxQ6{ x0: 384i64, y0: 384i64, x1: 896i64, y1: 896i64 }, color: t.on_accent, line: 0u32, radius: 4i64, text: 0i64, from: 0i64, to: 0i64, mark: 0u32, lines: 0i64, picture: 0i64, picture_kind: 0i64 }); }
+    if (mine_is) { drop draw_in(ui, n, Drawn{ kind: DrawnKind.Quad, node: n, box: BoxQ6{ x0: 384i64, y0: 384i64, x1: 896i64, y1: 896i64 }, color: t.on_accent, line: 0u32, radius: 4i64, text: 0i64, from: 0i64, to: 0i64, mark: 0u32, lines: 0i64, picture: 0i64, picture_kind: 0i64, part: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 } }); }
     drop close_choice(ui, string_bytes(text));
     pass used;
 };
@@ -234,7 +235,33 @@ pub func:draw_in = NIL(Ui->:ui, int64:n, Drawn:d) never fails {
     ui.nodes[n].ops = ui.nodes[n].ops + 1i64;
     pass NIL;
 };
-pub func:drawn_quad = Drawn(BoxQ6:b, uint32:color, int64:radius) pure never fails { pass Drawn{ kind: DrawnKind.Quad, node: 0i64, box: b, color: color, line: 0u32, radius: radius, text: 0i64, from: 0i64, to: 0i64, mark: 0u32, lines: 0i64, picture: 0i64, picture_kind: 0i64 }; };
+pub func:drawn_quad = Drawn(BoxQ6:b, uint32:color, int64:radius) pure never fails { pass Drawn{ kind: DrawnKind.Quad, node: 0i64, box: b, color: color, line: 0u32, radius: radius, text: 0i64, from: 0i64, to: 0i64, mark: 0u32, lines: 0i64, picture: 0i64, picture_kind: 0i64, part: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 } }; };
+// Glyphs of one font, a number of `instances` of the engine's fonts, at one size; their places are from `x` and `y` of the box, and the latter is their baseline. For who lays out text by himself, on a grid for example
+pub func:draw_glyphs_in = NIL(Ui->:ui, int64:n, int64:x, int64:y, int64:font, int64:size, uint32:color, fixed RunGlyph[]:glyphs) never fails {
+    if (glyphs.len == 0i64) { pass NIL; }
+    Drawn:d = raw drawn_quad(BoxQ6{ x0: x, y0: y, x1: x, y1: y }, color, 0i64);
+    d.kind = DrawnKind.Glyphs;
+    d.picture = font;
+    d.picture_kind = size;
+    d.from = ui.glyphs.count;
+    int64:i = 0i64;
+    while (i < glyphs.len) decreases (glyphs.len - i) { drop list_push(@ui.glyphs, glyphs[i]); i = i + 1i64; }
+    d.to = ui.glyphs.count;
+    drop draw_in(ui, n, d);
+    pass NIL;
+};
+// What an outline goes round, in the words of outline_words.npk and in 1024ths of a logical pixel from `x` and `y` of the box
+pub func:draw_outline_in = NIL(Ui->:ui, int64:n, int64:x, int64:y, uint32:color, fixed int32[]:outline) never fails {
+    if (outline.len == 0i64) { pass NIL; }
+    Drawn:d = raw drawn_quad(BoxQ6{ x0: x, y0: y, x1: x, y1: y }, color, 0i64);
+    d.kind = DrawnKind.Outline;
+    d.from = ui.outlines.count;
+    int64:i = 0i64;
+    while (i < outline.len) decreases (outline.len - i) { drop list_push(@ui.outlines, outline[i]); i = i + 1i64; }
+    d.to = ui.outlines.count;
+    drop draw_in(ui, n, d);
+    pass NIL;
+};
 
 // --- How much
 func:number_text = List<uint8>(int64:v) never fails {

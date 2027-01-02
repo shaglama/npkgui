@@ -61,6 +61,8 @@ pub func:look_for_fonts = bool(Fonts->:f, int64:until) never fails {
     discard(raw walk_on(@f.index, until));
     pass (f.index.epoch != before);
 };
+// Whether there may still be fonts that nobody has looked at
+pub func:more_fonts = bool(Fonts->:f) never fails { pass !f.index.walk.over; };
 pub func:fonts_epoch = int64(Fonts->:f) never fails { pass f.index.epoch; };
 // The families that the desktop's settings name, when they are known; "" for none
 pub func:set_desktop_fonts = NIL(Fonts->:f, string:sans, string:mono) never fails { f.desktop_sans = string_concat(sans, ""); f.desktop_mono = string_concat(mono, ""); f.index.epoch = f.index.epoch + 1i64; pass NIL; };

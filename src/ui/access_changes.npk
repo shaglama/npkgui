@@ -73,7 +73,7 @@ pub func:name_by_words = NIL(Ui->:ui, List<AccessNode>->:t) never fails {
 func:lines_of = NIL(Ui->:ui, int64:node, AccessUpdate->:out, AccessFacts->:f) never fails {
     f.lines_to = f.lines_from;
     UiNode:n = ui.nodes[node];
-    if ((n.role != Role.TextBox) && (n.role != Role.TextArea) && (n.role != Role.SearchBox) && (n.role != Role.Code)) { pass NIL; }
+    if ((n.role != Role.TextBox) && (n.role != Role.TextArea) && (n.role != Role.SearchBox) && (n.role != Role.Code) && (n.role != Role.Terminal)) { pass NIL; }
     int64:of = -1i64;
     int64:i = 0i64;
     while (i < ui.said_lines.count) decreases (ui.said_lines.count - i) {

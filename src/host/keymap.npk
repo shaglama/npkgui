@@ -668,6 +668,16 @@ pub func:shortcut_sym = uint32(Keymap->:k, int64:code, int64:group) never fails 
     pass own;
 };
 
+// And what it gives without modifiers in the layout that is used
+pub func:bare_sym = uint32(Keymap->:k, int64:code, int64:group) never fails {
+    if ((code < 0i64) || (code >= k.keys.count)) { pass NO_SYM; }
+    KeyRow:q = k.keys[code];
+    int64:n = raw group_of_key(@q, group);
+    if (n < 0i64) { pass NO_SYM; }
+    KeyGroup:g = k.groups[q.first + n];
+    pass (raw sym_in(k, @g, 0i64));
+};
+
 // --- From an X server
 func:byte_of = int64(fixed uint8[]:b, int64:at) never fails { pass is ((at >= 0i64) && (at < b.len)) : b[at] => int64 : 0i64; };
 func:word_of = int64(fixed uint8[]:b, int64:at) never fails { pass (raw byte_of(b, at)) | ((raw byte_of(b, at + 1i64)) << 8i64) | ((raw byte_of(b, at + 2i64)) << 16i64) | ((raw byte_of(b, at + 3i64)) << 24i64); };

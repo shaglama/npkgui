@@ -4,6 +4,8 @@
     tools/make_words.py            writes the .mo files
     tools/make_words.py --check    says whether they are up to date, and whether each language has every text that the sources ask for
     tools/make_words.py --new xx   begins a language
+
+With `--of FOLDER` in front of that it does the same for a program that is made with the toolkit: for the texts in FOLDER/src that the toolkit hasn't got, and the catalogues in FOLDER/assets/words.
 """
 
 import ast
@@ -13,13 +15,12 @@ import struct
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-WORDS = ROOT / "assets/words"
 
 
-def asked_for() -> dict[str, str | None]:
+def asked_for(sources: list[Path]) -> dict[str, str | None]:
     """Every text in the sources that goes through the catalogue, and how more of them are called"""
     found = {}
-    for path in sorted([*(ROOT / "src/ui").glob("*.npk"), ROOT / "src/app/file_chooser.npk"]):
+    for path in sorted(sources):
         text = "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("//"))
         for one in re.findall(r'raw word\(ui, ("(?:[^"\\]|\\.)*")\)', text):
             found.setdefault(ast.literal_eval(one), None)
@@ -69,26 +70,32 @@ def to_mo(words: dict[str, tuple[str | None, list[str]]]) -> bytes:
 
 
 def main() -> int:
-    wanted = asked_for()
-    if sys.argv[1:2] == ["--new"]:
-        lines = [f'# {sys.argv[2]}', 'msgid ""', 'msgstr ""', f'"Language: {sys.argv[2]}\\n"', '"Content-Type: text/plain; charset=UTF-8\\n"', '"Plural-Forms: nplurals=2; plural=(n != 1);\\n"', ""]
+    args = sys.argv[1:]
+    wanted, folder = asked_for([*(ROOT / "src/ui").glob("*.npk"), ROOT / "src/app/file_chooser.npk"]), ROOT
+    if args[:1] == ["--of"]:
+        folder, args = Path(args[1]), args[2:]
+        wanted = {one: more for one, more in asked_for([*(folder / "src").rglob("*.npk")]).items() if one not in wanted}
+    catalogues = folder / "assets/words"
+    if args[:1] == ["--new"]:
+        lines = [f'# {args[1]}', 'msgid ""', 'msgstr ""', f'"Language: {args[1]}\\n"', '"Content-Type: text/plain; charset=UTF-8\\n"', '"Plural-Forms: nplurals=2; plural=(n != 1);\\n"', ""]
         quote = lambda s: '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
         for one, more in wanted.items():
             lines += [f"msgid {quote(one)}", *(['msgstr ""'] if more is None else [f"msgid_plural {quote(more)}", 'msgstr[0] ""', 'msgstr[1] ""']), ""]
-        (WORDS / f"{sys.argv[2]}.po").write_text("\n".join(lines))
+        catalogues.mkdir(parents=True, exist_ok=True)
+        (catalogues / f"{args[1]}.po").write_text("\n".join(lines))
         return 0
     bad = []
-    for path in sorted(WORDS.glob("*.po")):
+    for path in sorted(catalogues.glob("*.po")):
         words = read_po(path.read_text())
         bad += [f"{path.name}: nothing for {t!r}" for t in wanted if not all(words.get(t, (None, [""]))[1])]
         bad += [f"{path.name}: {t!r} is asked for nowhere" for t in words if t and t not in wanted]
         bad += [f"{path.name}: {t!r} has lost its number" for t, (more, w) in words.items() if more is not None and not all("%d" in s for s in w)]
         target, data = path.with_suffix(".mo"), to_mo(words)
-        if "--check" not in sys.argv:
+        if args != ["--check"]:
             target.write_bytes(data)
         elif not target.exists() or target.read_bytes() != data:
             bad.append(f"{target.name} is not what {path.name} makes")
-    print("\n".join(bad) or f"{len(wanted)} texts in {len(list(WORDS.glob('*.po')))} languages")
+    print("\n".join(bad) or f"{len(wanted)} texts in {len(list(catalogues.glob('*.po')))} languages")
     return bool(bad)
 
 

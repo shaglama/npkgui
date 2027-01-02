@@ -33,6 +33,10 @@ pub use "../text/paragraph.npk".{TextAlign, TextWrap, TextOverflow};
 // What a program says about itself to the loop that runs it
 pub use "../host/host_types.npk".{WaitFile};
 pub use "../../../npkrender-scene/src/contracts/scene.npk".{PictureId, NO_PICTURE};
+// For a box that draws by itself: draw_in, draw_glyphs_in and draw_outline_in
+pub use "../../../npkrender-scene/src/contracts/geometry.npk".{BoxQ6, PointQ6};
+pub use "../../../npkrender-scene/src/scene/scene_builder.npk".{RunGlyph};
+pub use "../ui/ui_paint.npk".{PICTURE_PIXELS};
 pub use "../host/console_host.npk".{restore_terminal};
 // What can end a program, for its failsafe
 pub use "../contracts/app_errors.npk".*;

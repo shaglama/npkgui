@@ -32,6 +32,7 @@ struct:WlWindow = {
     bool:there; bool:popup;
     int64:surface; int64:shell; int64:role; int64:viewport; int64:fraction; int64:frame; int64:decoration; int64:exported;
     int64:width; int64:height; int64:wished_w; int64:wished_h; int64:most_w; int64:most_h;      // logical, without the shadow; the last are how much room there is, or 0
+    int64:least_w; int64:least_h;
     int64:next_w; int64:next_h; int64:at_x; int64:at_y; int64:next_states; int64:states; int64:can;
     int64:serial;                               // of a configure that isn't answered yet, or -1
     bool:ready; int64:scale_120; bool:own_frame; bool:server_frame_asked;
@@ -64,7 +65,7 @@ pub fixed int64:GRIP = 8i64;                     // so far outside a window its 
 fixed int64:FIRST_WAIT = 5000000000i64;
 
 func:no_window = WlWindow() pure never fails {
-    pass WlWindow{ there: false, popup: false, surface: 0i64, shell: 0i64, role: 0i64, viewport: 0i64, fraction: 0i64, frame: 0i64, decoration: 0i64, exported: 0i64, width: 1i64, height: 1i64, wished_w: 1i64, wished_h: 1i64, most_w: 0i64, most_h: 0i64, next_w: 0i64, next_h: 0i64, at_x: 0i64, at_y: 0i64, next_states: 0i64, states: 0i64,
+    pass WlWindow{ there: false, popup: false, surface: 0i64, shell: 0i64, role: 0i64, viewport: 0i64, fraction: 0i64, frame: 0i64, decoration: 0i64, exported: 0i64, width: 1i64, height: 1i64, wished_w: 1i64, wished_h: 1i64, most_w: 0i64, most_h: 0i64, least_w: 0i64, least_h: 0i64, next_w: 0i64, next_h: 0i64, at_x: 0i64, at_y: 0i64, next_states: 0i64, states: 0i64,
                    can: WINDOW_MAY_MINIMIZE | WINDOW_MAY_MAXIMIZE, serial: -1i64, ready: false, scale_120: 120i64, own_frame: true, server_frame_asked: false, shown_w: 0i64, shown_h: 0i64, shown_scale: 0i64, shown_margin: 0i64 };
 };
 func:empty_host = WaylandHost(int32:socket) never fails {
@@ -1062,6 +1063,8 @@ impl:WaylandHost:Host = {
         int64:i = raw surface_for(self, w.width, w.height);
         int64:role = raw new_object(@self.wire, OF_XDG_TOPLEVEL, i);
         self.windows[i].role = role;
+        self.windows[i].least_w = w.least_w;
+        self.windows[i].least_h = w.least_h;
         drop ask1(@self.wire, self.windows[i].shell, RQ_XDG_SURFACE_GET_TOPLEVEL, role);
         drop ask_text(@self.wire, role, RQ_XDG_TOPLEVEL_SET_TITLE, string_bytes(w.title));
         drop ask_text(@self.wire, role, RQ_XDG_TOPLEVEL_SET_APP_ID, string_bytes(w.name));
@@ -1213,6 +1216,18 @@ impl:WaylandHost:Host = {
             (WishKind.Minimize) { drop ask0(@self.wire, w.role, RQ_XDG_TOPLEVEL_SET_MINIMIZED); },
             (WishKind.Maximize) { drop ask0(@self.wire, w.role, is ((w.states & WINDOW_MAXIMIZED) != 0i64) : RQ_XDG_TOPLEVEL_UNSET_MAXIMIZED : RQ_XDG_TOPLEVEL_SET_MAXIMIZED); },
             (WishKind.FullScreen) { if ((w.states & WINDOW_FULL) != 0i64) { drop ask0(@self.wire, w.role, RQ_XDG_TOPLEVEL_UNSET_FULLSCREEN); } else { drop ask1(@self.wire, w.role, RQ_XDG_TOPLEVEL_SET_FULLSCREEN, 0i64); } },
+            // Nobody has to be asked: the next picture is as large as this, as if the compositor had said so
+            (WishKind.Size) {
+                if (w.ready && ((w.next_states & (WINDOW_MAXIMIZED | WINDOW_FULL | WINDOW_TILED)) == 0i64)) {
+                    int64:nw = raw sane_size(is (wish.a < w.least_w) : w.least_w : wish.a);
+                    int64:nh = raw sane_size(is (wish.b < w.least_h) : w.least_h : wish.b);
+                    if ((w.most_w > 0i64) && (nw > w.most_w)) { nw = w.most_w; }
+                    if ((w.most_h > 0i64) && (nh > w.most_h)) { nh = w.most_h; }
+                    self.windows[window].wished_w = nw;
+                    self.windows[window].wished_h = nh;
+                    if ((nw != w.width) || (nh != w.height)) { self.windows[window].width = nw; self.windows[window].height = nh; drop tell_size(self, window, out); drop may_draw(self, window, out); }
+                }
+            },
             (WishKind.Move) { if (self.seat != 0i64) { drop ask2(@self.wire, w.role, RQ_XDG_TOPLEVEL_MOVE, self.seat, self.press_serial); } },
             (WishKind.Resize) { if ((self.seat != 0i64) && (wish.n > 0i64) && (wish.n < 11i64)) { drop ask3(@self.wire, w.role, RQ_XDG_TOPLEVEL_RESIZE, self.seat, self.press_serial, wish.n); } },
             (WishKind.WindowMenu) { if (self.seat != 0i64) { drop ask4(@self.wire, w.role, RQ_XDG_TOPLEVEL_SHOW_WINDOW_MENU, self.seat, self.press_serial, self.x >> 6i64, self.y >> 6i64); } },

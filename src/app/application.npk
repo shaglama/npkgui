@@ -5,7 +5,7 @@ use "../../../npkrender-scene/src/api/npkrender_scene_api.npk".{SceneRenderer, s
 use "../../../npkrender-gpu/src/contracts/gpu_types.npk".{GpuDmaBufImage};
 use "../../../npkrender-scene/src/contracts/geometry.npk".{PixelBox};
 use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
-use "../fonts/fonts.npk".{FontPolicy};
+use "../fonts/fonts.npk".{FontPolicy, look_for_fonts, more_fonts, set_desktop_fonts};
 use "../system/os_files.npk".{add_all, own_value, same_text, close_it, open_to_read, own_folder};
 use "../text/paragraph.npk".{TextEngine, text_engine};
 use "../ui/theme.npk".*;
@@ -78,7 +78,7 @@ func:do_wishes<H: Host, D: Desk> = NIL(H->:h, D->:desktop, AppWindow->:w, int64:
     int64:i = 0i64;
     while (i < w.ui.wishes.count) decreases (w.ui.wishes.count - i) {
         UiWish:q = w.ui.wishes[i];
-        if (q.kind == WishKind.Close) { w.shut = true; }
+        if (q.kind == WishKind.Close) { if (q.n == 1i64) { drop put_host(out, raw host_event(HostEventKind.CloseAsked, w.host), w.ui.wish_bytes[0i64...0i64]); } else { w.shut = true; } }
         if (q.kind == WishKind.NewWindow) { int64:from = more.titles.count; drop add_all(@more.titles, w.ui.wish_bytes[q.from...q.to]); drop list_push(@more.list, AskedWindow{ number: q.n, width: q.a, height: q.b, from: from, to: more.titles.count }); }
         if (q.kind == WishKind.Title) { drop list_clear(@w.title); drop add_all(@w.title, w.ui.wish_bytes[q.from...q.to]); }
         bool:outside = (q.kind == WishKind.OpenLink) || (q.kind == WishKind.AskFile) || (q.kind == WishKind.Notify) || (q.kind == WishKind.Say);
@@ -153,6 +153,7 @@ pub async func:run_step<P: Program, H: Host, D: Desk> = int64(P->:p, H->:h, D->:
             HostEvent:e = raw take_host(@u.news);
             if (e.kind == HostEventKind.Lost) { u.lost = true; u.ended = true; }
             if (e.kind == HostEventKind.Look) { drop take_look(u, e); continue; }
+            if (e.kind == HostEventKind.Fonts) { drop take_fonts(u, e); continue; }
             int64:i = raw window_at(@u.windows, e.window);
             if (i < 0i64) {
                 // One of a window's menus
@@ -235,6 +236,19 @@ func:take_look = NIL(Running->:u, HostEvent:e) never fails {
     while (i < u.windows.count) decreases (u.windows.count - i) { u.windows[i].ui.theme = t; UiEvent:c = raw ui_event(UiEventKind.ThemeChanged); c.time_ns = u.windows[i].ui.now; drop put_event(@u.windows[i].events, c, string_bytes("")); i = i + 1i64; }
     pass NIL;
 };
+func:copied = string(fixed uint8[]:b) never fails { pass string_concat(string_from_bytes(b.ptr, b.len), ""); };
+// Texts that don't name a font of their own are in those that somebody has chosen for everything
+func:take_fonts = NIL(Running->:u, HostEvent:e) never fails {
+    int64:line = e.from;
+    while (line < e.to) decreases (e.to - line) { if (u.news.bytes[line] == 10u8) { break; } line = line + 1i64; }
+    string:text = raw copied(u.news.bytes[e.from...line]);
+    string:mono = raw copied(u.news.bytes[(is (line < e.to) : line + 1i64 : line)...e.to]);
+    if (u.windows.count > 0i64) { TextEngine->:g = raw engine_of(@u.windows[0i64].ui); drop set_desktop_fonts(@g.fonts, text, mono); }
+    drop fonts_differ(u);
+    pass NIL;
+};
+// Everything may look different everywhere
+func:fonts_differ = NIL(Running->:u) never fails { int64:i = 0i64; while (i < u.windows.count) decreases (u.windows.count - i) { u.windows[i].dirty = true; u.windows[i].stale = true; i = i + 1i64; } pass NIL; };
 func:tell_tree<D: Desk> = NIL(D->:desktop, AppWindow->:w, int64:now) never fails {
     drop access_changes(@w.ui, @w.told, @w.news);
     if ((w.news.nodes.count > 0i64) || (w.news.moved.count > 0i64) || (w.news.gone.count > 0i64) || w.news.refocused || !w.told_once) { drop desktop.desk_tree(w.host, w.title[0i64...w.title.count], @w.news, !w.told_once, now); w.told_once = true; }
@@ -559,6 +573,7 @@ pub async func:run_with<P: Program, H: Host, D: Desk> = AppEnd(P->:p, H->:h, D->
     pass move(e.value);
 };
 fixed int64:WORK_TURN = 4000000i64;
+fixed int64:FONT_TURN = 2000000i64;
 async func:run_windows<P: Program, H: Host, D: Desk> = AppEnd(P->:p, H->:h, D->:desktop, AppDesc->:d) {
     string:asked = raw own_value("NPKGUI_RENDERER");
     // NPKGUI_RENDERER: "processor", or "gpu" for one that is no faster, too
@@ -610,6 +625,11 @@ async func:run_windows<P: Program, H: Host, D: Desk> = AppEnd(P->:p, H->:h, D->:
         if (u.ended) { break; }
         bool:more = false;
         if (gpu) { more = relay (await work_ahead(@r, now)); }
+        // The system's fonts are looked for while the program already runs. When there are others than before, text may look different everywhere
+        if (raw more_fonts(@engine.fonts)) {
+            if (raw look_for_fonts(@engine.fonts, mono_now() + FONT_TURN)) { drop fonts_differ(@u); }
+            continue;
+        }
         if (more || ((u.next >= 0i64) && (u.next <= now))) { continue; }
         drop list_clear(@files);
         drop h.files_of(@files);

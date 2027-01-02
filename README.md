@@ -33,7 +33,8 @@ What it's meant to be good at:
 | [npkaudio](https://github.com/shaglama/npkaudio) | Sound: a mixer with PipeWire and ALSA, WAV, FLAC and Opus, and the clock for video | Done, but for AAC |
 | [npkvideo](https://github.com/shaglama/npkvideo) | Films: MP4, Matroska and WebM in step with their sound, subtitles, recordings of a screen | Done, but for the GPU's decoder |
 | **npkgui** | The toolkit: windows of Wayland and X11 and the bare console, layout, widgets, a code editor, screen readers, dialogs, input methods, drawings, shaders | Done |
-| [npkterm](https://github.com/shaglama/npkterm), [npkdocview](https://github.com/shaglama/npkdocview), [npktest-ui](https://github.com/shaglama/npktest-ui), [npkforge](https://github.com/shaglama/npkforge) | Terminal, documents, UI tests, IDE parts | Planned |
+| [npktest-ui](https://github.com/shaglama/npktest-ui) | Tests for windows without a screen: a clock of their own, golden pictures, rules of accessibility, random use | Done |
+| [npkterm](https://github.com/shaglama/npkterm), [npkdocview](https://github.com/shaglama/npkdocview), [npkforge](https://github.com/shaglama/npkforge) | Terminal, documents, IDE parts | Planned |
 
 ## The plan
 
@@ -106,7 +107,10 @@ whether there is Wayland, X11 or nothing but a console. `examples/show_gallery.n
 
 **A widget of your own** is a function that calls others. One that draws something else opens a box, asks with `is_hovered`, `is_pressed` and `was_clicked` what happens to it, and says with a `Role` what it is, as those in
 [`src/ui/controls.npk`](src/ui/controls.npk) do. Keys come as `ui.event`, and who has to know how long one is held, as in a game, says `hear_keys_up` in each view. **A shader of your own** is written in WGSL, and [npkshader](https://github.com/shaglama/npkshader) makes three modules of it: for the GPU, for the processor, and the structs of its parameters. A struct
-that implements `UiShader` brings them together, and `shade_node` puts it into a box: [`src/ui/instruments.npk`](src/ui/instruments.npk) has five.
+that implements `UiShader` brings them together, and `shade_node` puts it into a box: [`src/ui/instruments.npk`](src/ui/instruments.npk) has five. Glyphs at places that the program chooses itself, outlines and lines are drawn into a box with
+`draw_glyphs_in`, `draw_outline_in` and `draw_in`.
+
+**Tests of a program** are programs, too: with [npktest-ui](https://github.com/shaglama/npktest-ui) they find a button by its name, click on it, let time pass and compare pictures, without a screen and with the same result everywhere.
 
 ## Text
 
@@ -114,7 +118,7 @@ that implements `UiShader` brings them together, and `shade_node` puts it into a
 
 The toolkit's text can be used without the toolkit: everything between a string and glyphs at their places, for every script that [npktext-shape](https://github.com/shaglama/npktext-shape) knows, in both directions.
 
-- **Fonts without fontconfig.** The system's fonts are found while the program already runs; the next time they are known in 2 ms. Families, weights, widths and slopes are matched as CSS Fonts 4 says, variable fonts included.
+- **Fonts without fontconfig.** The system's fonts are found while the program already runs; the next time they are known in 2 ms. Texts are in the one that somebody has chosen for their desktop. Families, weights, widths and slopes are matched as CSS Fonts 4 says, variable fonts included.
 - **Somebody always has the letter.** What a font doesn't have comes from one for that script, a whole grapheme at a time; emoji from a font with colours. Without any font there is a small one in the program itself, and a character that
   no font has shows its number.
 - **Lines** break by Unicode 18 (UAX #14), go in both directions, and are made anew for another width in a tenth of the time, for only letters that touch a cut are shaped again.
@@ -160,6 +164,7 @@ func:heading = int64(TextEngine->:text, SceneRenderer->:r, Scene->:s, PointQ6:at
 | Typing | 98,000 events in 3,000 fields next to a model in Python, and everything taken back again |
 | Code | 82,000 keys in 3,000 texts, at up to 19 carets at once, next to an editor in Python; a file with a million rows, where a key takes under 2 ms |
 | Use | A gallery of all controls with the pointer and with the keyboard alone, ten pictures, and 30,000 random presses anywhere |
+| Programs | One that draws by itself, next to what the toolkit draws; it is asked before its window goes, and its window gets the size that it wants |
 | Windows | A compositor that checks each request against the protocol's own files, and Weston, sway and labwc; a real X server with and without a window manager; the bare console of a real kernel; 20,000 conversations that were spoiled |
 | The desktop | Portals, screen readers, two input methods and `logind`, each of which can be missing, late, or gone in the middle; real `systemd` in a virtual machine |
 | Drawings and shaders | 1,200 damaged files; the same from the GPU and from the processor, by 67 decibels or more |

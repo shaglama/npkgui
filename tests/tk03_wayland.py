@@ -98,6 +98,39 @@ def sizes(player):
         assert (b["width"], b["height"]) == tuple(((n + 2 * margin) * scale + 60) // 120 for n in size), (b, last, scale)
 
 
+def own_size(player):
+    """The size that a program asks for: where the compositor leaves that to it, and no smaller than it said itself"""
+    with Mock() as w:
+        s = begin(player, w)
+
+        def is_now(width, height, margin=24):
+            w.until(lambda: s.state["geometry"] == (margin, margin, width, height) and not s.configured, what=f"for {width} x {height}: {s.state['geometry']}")
+            w.settle()
+            assert s.shown == (width + 2 * margin, height + 2 * margin)
+            last = w.heard("Resized")
+            assert not last or (last[-1][2]["a"], last[-1][2]["b"]) == (width, height)
+        w.say("wish 0 size 640 360")
+        is_now(640, 360)
+        w.say("wish 0 size 20 10")
+        is_now(100, 80)
+        # The compositor leaves it to the program, and that is what it was before
+        w.configure(s, 0, 0, [4])
+        is_now(100, 80)
+        w.configure(s, 700, 500, [4])
+        is_now(700, 500)
+        # Maximized and tiled it belongs to the compositor
+        for states in ([1, 4], [2, 4], [5, 6, 4]):
+            w.configure(s, 900, 600, states)
+            is_now(900, 600, 0)
+            w.say("wish 0 size 300 200")
+            w.settle()
+            is_now(900, 600, 0)
+        w.configure(s, 0, 0, [4])
+        is_now(700, 500)
+        w.say("quit")
+        w.until(lambda: w.player.poll() is not None)
+
+
 def scales(player):
     for scale in (90, 120, 125, 150, 180, 200, 210, 240, 299, 480):
         with Mock() as w:
@@ -576,7 +609,7 @@ def ends(player):
         assert [k[0] for k in w.objects.all.values()].count("wl_seat") == 1
 
 
-PARTS = [opening, sizes, scales, unseen, pointing, fingers, typing, clipboard, copying, dragging, writing, popups, tokens, ends]
+PARTS = [opening, sizes, own_size, scales, unseen, pointing, fingers, typing, clipboard, copying, dragging, writing, popups, tokens, ends]
 
 
 def main():

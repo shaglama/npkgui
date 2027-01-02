@@ -1598,6 +1598,17 @@ impl:X11Host:Host = {
             (WishKind.Minimize) { drop x_to_root(self, window, self.atoms[A_CHANGE_STATE], 3i64, 0i64, 0i64, 0i64, 0i64); },
             (WishKind.Maximize) { drop x_to_root(self, window, self.atoms[A_STATE], 2i64, self.atoms[A_MAX_VERT], self.atoms[A_MAX_HORZ], 1i64, 0i64); },
             (WishKind.FullScreen) { drop x_to_root(self, window, self.atoms[A_STATE], 2i64, self.atoms[A_FULLSCREEN], 0i64, 1i64, 0i64); },
+            (WishKind.Size) {
+                XWindow:w = self.windows[window];
+                if (!w.popup && ((w.states & (WINDOW_MAXIMIZED | WINDOW_FULL | WINDOW_TILED)) == 0i64)) {
+                    drop begin_x(@self.wire, 12i64, 0i64);
+                    drop put32(@self.wire, w.id);
+                    drop put32(@self.wire, 4i64 | 8i64);        // its width and its height; a word of 16 bits that says what comes, and two bytes of nothing
+                    drop put32(@self.wire, raw sane_size(raw scaled(raw sane_size(wish.a), self.scale_120)));
+                    drop put32(@self.wire, raw sane_size(raw scaled(raw sane_size(wish.b), self.scale_120)));
+                    drop end_x(@self.wire);
+                }
+            },
             (WishKind.Move) { drop x1(@self.wire, 27i64, 0i64, 0i64); drop x_to_root(self, window, self.atoms[A_MOVERESIZE], self.root_x, self.root_y, 8i64, 1i64, 1i64); },
             (WishKind.Resize) {
                 if ((wish.n < 1i64) || (wish.n > 10i64)) { pass NIL; }

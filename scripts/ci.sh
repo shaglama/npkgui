@@ -64,6 +64,7 @@ step "WP-F1I-04 the shaders are what npkshader makes of their sources (AT-F1I-03
 step "WP-F1I-07 the icons are what npksvg makes of theirs (AT-F1I-03)" bash scripts/icons.sh --check
 step "WP-TK-30 what window systems say isn't trusted (AT-TK-03..07)" python3 -B tests/tk30_packets.py
 step "WP-TK-25, 26, 29 a program in windows, and a GPU that goes (AT-TK-05, 24, 25)" python3 -B tests/tk26_windows.py
+step "WP-TK-26 a program that draws by itself, and is asked before it goes (AT-TK-34)" python3 -B tests/tk26_drawer.py
 step "WP-TK-29 an hour of somebody's work (AT-TK-24, 25, 26)" python3 -B tests/tk29_dogfood.py
 step "WP-TK-15, 16 what a screen reader hears (AT-TK-17, 18)" python3 -B tests/tk15_access.py
 step "WP-TK-27, 39, 40 what a desktop has beside windows, and the inspector (AT-TK-18, 24, 29)" python3 -B tests/tk39_desk.py

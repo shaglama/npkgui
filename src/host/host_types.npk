@@ -21,6 +21,7 @@ pub enum:HostEventKind = {
     Look;                                       // how somebody wants everything to look: a: 1 dark, 2 light, 0 as the program likes; b: their colour for what matters, or 0; c: 1 for strong contrast; d: 1 when nothing should move by itself
     Deed;                                       // somebody who can't see the window does something with what has the key `a`: b: the AccessDeed as a number (deed_of), c and d: its two numbers, and the text
     DrawAll;                                    // the last picture is lost: a whole new one
+    Fonts;                                      // the families that somebody has chosen for everything: that for texts, a line end, and that whose letters are as wide as each other. Either may be missing
 };
 #[derive(Copy)]
 pub struct:HostEvent = { HostEventKind:kind; int64:window; UiEvent:e; int64:a; int64:b; int64:c; int64:d; int64:x; int64:y; int64:from; int64:to; };          // the last two: text of `bytes`

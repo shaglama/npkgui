@@ -38,6 +38,7 @@ keys. The X server and the kernel are real ones.
 | `AT-TK-31` | Menus are windows of their own, reach over the edge, turn round where there is no room, and go by a click elsewhere | `tk05_x11.py`, `tk26_windows.py`, `tk03_compositors.py` |
 | `AT-TK-32` | 97,826 events in 3,000 fields next to a model, 6,978 steps taken back and done again | `tk41_typing.py` |
 | `AT-TK-33` | 2,000 lists of rows that grow, shrink and change next to plain ones; a million are ready after 13 ms, and one more, or finding one, takes 7 µs | `tk11_rows.py` |
+| `AT-TK-34` | Glyphs that a program puts into a box are those of a label, pixel for pixel. Its window stays until it agrees, for the title bar's button, the window manager and a shortcut. A font of the machine is there without waiting for it | `tk26_drawer.py`, `tk03_wayland.py`, `tk05_x11.py` |
 
 ## Text
 
@@ -65,4 +66,7 @@ keys. The X server and the kernel are real ones.
 - The host for X asked for one paste at a time, so a clipboard that said nothing took away the paste after it. Each has a place of its own now.
 - The editor forgot the heights of all rows when only its colours changed, undid folds with another width, and moved the text. It keeps them, and the row at the top stays there.
 - A title bar asked the compositor for a move as soon as it was pressed, so mutter kept the second of two quick clicks for itself, and a finger couldn't move a window at all.
+- Nobody had called `look_for_fonts` in a program with windows, so only the two fonts of this repository were ever seen there: a terminal that showed Thai found it. The loop looks for them now, for 2 ms at a time.
+- Nobody asked the desktop for its fonts either. With them another fault was found: texts that were there already kept the room that they had needed in the font before, and were cut off.
+- A window whose program wanted to stay and opened a dialog to ask why went all the same, for the second look at the view had forgotten the answer.
 - Chrome and Firefox don't agree on every tree of boxes; where they differ, this library stands with one of them.

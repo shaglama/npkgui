@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WP-F1I-09, WP-F1I-10, WP-F1I-11 (AT-F1I-12 to AT-F1I-15): the gallery in a window of X on a desktop that speaks D-Bus. Its colours, its dialogs and its links come from the portal, a screen reader hears of everything in the window and uses it, and an
+"""WP-F1I-09, WP-F1I-10, WP-F1I-11 (AT-F1I-12 to AT-F1I-15): the gallery in a window of X on a desktop that speaks D-Bus. Its colours, its fonts, its dialogs and its links come from the portal, a screen reader hears of everything in the window and uses it, and an
 input method gets the keys first. Each of them may be missing, may come later, and may go: the window goes on."""
 
 import os
@@ -20,8 +20,9 @@ DARK, LIGHT = 1, 2
 class Window:
     """The gallery in a server of its own, on a desktop where `there` are"""
 
-    def __init__(self, server, *there: str, reader=False, address=None, **env):
+    def __init__(self, server, *there: str, reader=False, address=None, settings=None, **env):
         self.s, self.d = server, Played(*there, reader=reader)
+        self.d.settings |= settings or {}
         self.home = server.folder
         self.p = subprocess.Popen([path, "on"], env={**server.env, "NPKGUI_DATA_DIR": str(suite.ROOT / "assets"), "DBUS_SESSION_BUS_ADDRESS": self.d.session.address if address is None else address, "AT_SPI_BUS_ADDRESS": "",
                                                      "XMODIFIERS": "", **env})
@@ -103,6 +104,30 @@ def looks() -> str:
         w.d.until(lambda: max(page()) < 60, "for the dark page again")
         w.ends()
     return "the desktop's colours are there at the start, and as soon as they change"
+
+
+GNOME, KDE = "org.gnome.desktop.interface", "org.kde.kdeglobals.General"
+
+
+def fonts() -> str:
+    """Texts are in the font that somebody has chosen for everything, however the desktop writes it, and as always when that isn't there"""
+    def title(**settings) -> tuple:
+        with tk05_x11.Server() as s:
+            w = Window(s, PORTAL, settings={{"gnome": GNOME, "kde": KDE}[k]: {name: Variant("s", v) for name, v in rows.items()} for k, rows in settings.items()})
+            w.d.rest(0.3)
+            seen = tuple(w.at(x, y) for y in range(8, 28) for x in range(8, 140))
+            w.ends()
+        return seen
+    usual = title()
+    chosen = title(gnome={"font-name": "JetBrains Mono 11"})
+    assert chosen != usual
+    # The window was there before the desktop had answered: its title has as much room now as its wider letters need, and isn't cut off
+    assert any(min(chosen[132 * y + x]) > 120 for y in range(20) for x in range(110, 132)), "the title is cut off"
+    for same in ({"gnome": {"font-name": "JetBrains Mono, 11", "monospace-font-name": "Nowhere Mono 11"}}, {"gnome": {"font-name": "JetBrains Mono Semi-Bold Italic 10.5 @wght=600"}}, {"kde": {"font": "JetBrains Mono,10,-1,5,50,0,0,0,0,0", "fixed": "Inter,10,-1,5,50,0,0,0,0,0"}}):
+        assert title(**same) == chosen, same
+    for none in ({"gnome": {"font-name": "Nowhere Sans 11"}}, {"gnome": {"font-name": "11"}}, {"gnome": {"monospace-font-name": "JetBrains Mono 11"}}):
+        assert title(**none) == usual, none
+    return "texts are in the font that somebody has chosen in GNOME or KDE"
 
 
 def dialogs() -> str:
@@ -335,13 +360,13 @@ def without() -> str:
     return "without a bus, and after it has gone, the window goes on and costs nothing"
 
 
-PARTS = looks, dialogs, reader, lambda: typing(IBUS), lambda: typing(FCITX), without
+PARTS = looks, fonts, dialogs, reader, lambda: typing(IBUS), lambda: typing(FCITX), without
 
 
 def main() -> None:
     for said in suite.spread(lambda i: PARTS[i](), list(range(len(PARTS))), jobs=3):
         print(said)
-    print("WP-F1I-11 PASS: dialogs, colours, links, a screen reader and input methods of the desktop")
+    print("WP-F1I-11 PASS: dialogs, colours, fonts, links, a screen reader and input methods of the desktop")
 
 
 if __name__ == "__main__":
