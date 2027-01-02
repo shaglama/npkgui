@@ -1325,8 +1325,8 @@ pub func:code_editor<S: CodeSource> = EditorUsed(Ui->:ui, string:name, CodeView-
             b.selections[k] = s;
             drop tidy_selections(b);
             // Beyond the edge it goes on
-            if (ui.pointer_y < p.y) { drop scroll_to(ui, key, false, p.scroll_y - v.row_h, 0i64); drop wake_by(ui, ui.now); }
-            if (ui.pointer_y > p.y + room_h) { drop scroll_to(ui, key, false, p.scroll_y + v.row_h, 0i64); drop wake_by(ui, ui.now); }
+            if (ui.pointer_y < p.y) { drop scroll_to(ui, key, false, p.scroll_y - v.row_h, 0i64); drop wake_for(ui, key, ui.now, false); }
+            if (ui.pointer_y > p.y + room_h) { drop scroll_to(ui, key, false, p.scroll_y + v.row_h, 0i64); drop wake_for(ui, key, ui.now, false); }
         }
     }
     if (ui.clicked == key) { v.by = 0i64; Selection:m = raw main_selection(b); if (m.at != m.anchor) { List<uint8>:o = raw copy_chosen(b); drop wish(ui, WishKind.CopyChosen, o[0i64...o.count], 0i64); } }
@@ -1438,7 +1438,7 @@ pub func:code_editor<S: CodeSource> = EditorUsed(Ui->:ui, string:name, CodeView-
 
     // The box that scrolls, and the one in it that is as large as the text
     Look:l = raw look(raw fill_style(raw column_style(0i64)));
-    l.flags = CLICKS | DRAGS | FOCUSES | SCROLLS | BLOCKS | TAKES_TEXT | TAKES_TAB | TAKES_ENTER | WATCHES_SIZE;
+    l.flags = CLICKS | DRAGS | FOCUSES | SCROLLS | BLOCKS | TAKES_TEXT | (is (b.read_only) : 0i64 : TAKES_TAB) | TAKES_ENTER | WATCHES_SIZE;
     l.back = th.sunken;
     l.role = Role.Code;
     l.state = is (b.read_only) : STATE_READ_ONLY : 0i64;
@@ -1604,7 +1604,7 @@ pub func:code_editor<S: CodeSource> = EditorUsed(Ui->:ui, string:name, CodeView-
     if (used.focused && !b.read_only && (raw is_told(ui))) { drop typing_there(ui, v, b); }
     if (used.focused && ui.active) { ui.caret_since = raw kept(ui, key, 0i64); }
     if ((raw is_hovered(ui, key)) && (sx >= gutter) && (sx < room_w - mini_w) && (ui.now >= ui.hover_since + 450000000i64) && (v.seen.count > 0i64)) { TextPlace:q = raw byte_under(ui, v, b, px - gutter, py); used.hovered = q.at; }
-    else if (raw is_hovered(ui, key)) { drop wake_by(ui, ui.hover_since + 450000000i64); }
+    else if (raw is_hovered(ui, key)) { drop wake_for(ui, key, ui.hover_since + 450000000i64, false); }
     Selection:chosen = raw main_selection(b);
     drop text_menu(ui, key, !b.read_only, chosen.at != chosen.anchor, raw can_undo(b), raw can_redo(b));
     pass used;

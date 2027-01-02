@@ -3,7 +3,7 @@ mod:ui_paint;
 // A window as a scene: everything from the back to the front, and nothing that can't be seen.
 use "../../../npkrender-scene/src/contracts/geometry.npk".{PointQ6, BoxQ6, all_corners, Edges, NO_EDGES, all_edges, SQUARE, Corners};
 use "../../../npkrender-scene/src/contracts/scene.npk".{Scene, PictureId, NO_PICTURE, ShaderId, StreamId, SlotKind, SceneSlot, STAY, plain};
-use "../../../npkrender-scene/src/scene/scene_builder.npk".{begin_scene, set_origin, open_clip, close_clip, draw_quad, QuadStyle, filled, draw_shadow, ShadowStyle, draw_picture, draw_stream, draw_widget, PLAIN_PICTURE, PictureStyle, open_slot, close_slot, draw_text_line, LineStyle};
+use "../../../npkrender-scene/src/scene/scene_builder.npk".{begin_scene, set_origin, open_clip, close_clip, draw_quad, QuadStyle, filled, draw_shadow, ShadowStyle, draw_picture, draw_stream, draw_widget, PLAIN_PICTURE, PictureStyle, open_slot, close_slot, draw_text_line, LineStyle, set_node};
 use "../../../npktext-shape/src/session/shape_session.npk".{ShapeSession};
 use "../text/paragraph.npk".*;
 use "../text/paragraph_paint.npk".*;
@@ -20,6 +20,14 @@ pub fixed int64:PICTURE_VIDEO = 2i64;           // a StreamId
 pub fixed int64:PICTURE_SHADER = 3i64;          // of `shown_shaders`
 fixed int64:BLINK = 1060000000i64;
 pub fixed int64:BLINK_FOR = 10000000000i64;     // then the caret stays: nobody is looking, and the machine can sleep
+// When the caret is seen or not seen next, after `now`, or -1. At the end it stays
+pub func:next_blink = int64(Ui->:ui, int64:now) never fails {
+    if ((ui.caret_since < 0i64) || !ui.active || ui.theme.still || (now - ui.caret_since >= BLINK_FOR)) { pass -1i64; }
+    int64:k = (now - ui.caret_since) / (BLINK / 2i64);
+    // The last time that it would be gone is already after that
+    if (((k & 1i64) == 0i64) && ((k + 1i64) * (BLINK / 2i64) >= BLINK_FOR)) { pass -1i64; }
+    pass ui.caret_since + ((k + 1i64) * (BLINK / 2i64));
+};
 
 func:grown = BoxQ6(BoxQ6:b, int64:by) pure never fails { pass BoxQ6{ x0: b.x0 - by, y0: b.y0 - by, x1: b.x1 + by, y1: b.y1 + by }; };
 func:is_empty = bool(BoxQ6:b) pure never fails { pass (b.x1 <= b.x0) || (b.y1 <= b.y0); };
@@ -111,6 +119,7 @@ func:cut_round = int64(UiNode->:n, int64:edge) never fails { pass is (((n.flags 
 func:paint_node = NIL(Ui->:ui, Scene->:s, int64:i) never fails {
     UiNode:n = ui.nodes[i];
     BoxQ6:b = raw box_of(@n);
+    drop set_node(s, i + 1i64);                 // whose commands these are, for who looks a picture over
     drop paint_raise(s, b, n.radius, n.raise, ui.theme.shadow);
     Sides:edge = ui.tree.nodes[i].style.border;
     if ((n.back != 0u32) || (n.line != 0u32)) {

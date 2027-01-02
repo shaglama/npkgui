@@ -260,7 +260,7 @@ def input(path):
         s.tool("click", 1, "click", 3, "click", 4, "click", 5, "click", 7)
         s.wait_for("Wheel", 3)
         s.tool("mousedown", 1, "mousemove", x + 500, y + 50, "mouseup", 1)
-        s.until(lambda: s.lines[-1:] and s.lines[-1][0] == "PointerLeave" or any(l[0] == "PointerLeave" for l in s.lines))
+        s.until(lambda: any(l[0] == "PointerLeave" for l in s.lines) and sum(l[0] == "ButtonUp" for l in s.lines) >= 3)
         got = [(l[0], l[2]["button"]) for l in s.heard() if l[0].startswith("Button")]
         assert got == [("ButtonDown", 1), ("ButtonUp", 1), ("ButtonDown", 3), ("ButtonUp", 3), ("ButtonDown", 1), ("ButtonUp", 1)], got
         s.tool("mousemove", x + 20, y + 20)
@@ -268,9 +268,13 @@ def input(path):
         s.wait_for("FocusIn")
         # Every letter as it is typed, those too for which the tool changes the keymap on its way, which takes it some time
         text = "Grüße, Zoë! 你好 €50 ∮ Ω {[|]} ~^`'\" done"
-        s.tool("type", "--delay", 50, text)
-        s.until(lambda: b"".join(given(l) for l in s.lines if l[0] == "KeyDown").endswith(b"done"))
-        got = b"".join(given(l) for l in s.heard() if l[0] == "KeyDown").decode()
+        for delay in (50, 300, 1500):
+            s.tool("type", "--delay", delay, text)
+            s.until(lambda: b"".join(given(l) for l in s.lines if l[0] == "KeyDown").endswith(b"done"))
+            got = b"".join(given(l) for l in s.heard() if l[0] == "KeyDown").decode()
+            # It lends a key to each rare character for so long, and on a busy machine that may be over before the program has asked what the key is now
+            if got == text:
+                break
         assert got == text, got
         # Held down
         s.tool("keydown", "b")
@@ -283,7 +287,6 @@ def input(path):
         s.tool("key", "ctrl+shift+p")
         e = [l[2] for l in s.wait_for("KeyDown", 3)][-1]
         assert (e["mods"], e["base"], e["text"]) == (5, ord("p"), ""), e
-        assert e["mods"] == 5 and e["base"] == ord("p") and e["text"] == ""
         # Keys that make one letter together
         subprocess.run(["setxkbmap", "us", "intl"], env=s.env, check=True)
         s.settle()

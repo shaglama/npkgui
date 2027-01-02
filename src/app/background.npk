@@ -164,37 +164,46 @@ func:write_job = TaskEnd(fixed uint8[]:path, int64:from, int64:bytes) never fail
     if (b.count != bytes) { pass TaskEnd.Failed; }
     pass is (raw replace_file(path, b[0i64...b.count])) : TaskEnd.Done : TaskEnd.Failed;
 };
+// Takes one thing out of the pipe and does it. False when nobody has any more to do
+func:do_next = bool(int64:jobs, int64:done) never fails {
+    buffer:b = buffer_new(RECORD);
+    Result<int64>:r = sys(0i64, jobs, b[0i64...RECORD].ptr, RECORD);
+    if (r.is_error) { pass r.err == Interrupted; }
+    if (r.value == 0i64) { pass false; }
+    if (r.value < RECORD) { pass true; }
+    uint8[]:w = b[0i64...RECORD];
+    int64:kind = raw get_word(w, 0i64);
+    int64:id = raw get_word(w, 1i64);
+    int64:file = raw get_word(w, 2i64);
+    int64:most = raw get_word(w, 3i64);
+    int64:text = raw get_word(w, 4i64);
+    if ((text < 0i64) || (text > RECORD - HEAD)) { pass true; }
+    List<uint8>:path = raw list_init::<uint8>(text + 1i64);
+    int64:k = 0i64;
+    while (k < text) decreases (text - k) { drop list_push(@path, b[HEAD + k]); k = k + 1i64; }
+    TaskEnd:e = TaskEnd.Failed;
+    pick (kind) {
+        (READ_FILE) { e = raw read_job(path[0i64...path.count], file, most, id, done); },
+        (WRITE_FILE) { e = raw write_job(path[0i64...path.count], file, most); },
+        (LIST_FOLDER) { e = raw list_job(path[0i64...path.count], file); },
+        (READ_PICTURE) { e = raw picture_job(path[0i64...path.count], file, most); },
+        (*) { }
+    }
+    drop close_it(file);
+    drop say_done(done, id, ENDED, raw as_number(e));
+    pass true;
+};
 // A thread that does one thing after the other, until nobody has any more to do. A thread ends with the block that has started it, so that none can be started in a loop or an `if`: a program starts four of them side by side, with the numbers 0 to 3, and those that
 // it doesn't want are gone at once
 pub thread async func:background_worker = NIL(int64:jobs, int64:done, int64:number, int64:workers) joins END_IN {
     if (number >= workers) { pass NIL; }
-    buffer:b = buffer_new(RECORD);
-    while (true) unbounded {
-        Result<int64>:r = sys(0i64, jobs, b[0i64...RECORD].ptr, RECORD);
-        if (r.is_error) { if (r.err == Interrupted) { continue; } break; }
-        if (r.value == 0i64) { break; }
-        if (r.value < RECORD) { continue; }
-        uint8[]:w = b[0i64...RECORD];
-        int64:kind = raw get_word(w, 0i64);
-        int64:id = raw get_word(w, 1i64);
-        int64:file = raw get_word(w, 2i64);
-        int64:most = raw get_word(w, 3i64);
-        int64:text = raw get_word(w, 4i64);
-        if ((text < 0i64) || (text > RECORD - HEAD)) { continue; }
-        List<uint8>:path = raw list_init::<uint8>(text + 1i64);
-        int64:k = 0i64;
-        while (k < text) decreases (text - k) { drop list_push(@path, b[HEAD + k]); k = k + 1i64; }
-        TaskEnd:e = TaskEnd.Failed;
-        pick (kind) {
-            (READ_FILE) { e = raw read_job(path[0i64...path.count], file, most, id, done); },
-            (WRITE_FILE) { e = raw write_job(path[0i64...path.count], file, most); },
-            (LIST_FOLDER) { e = raw list_job(path[0i64...path.count], file); },
-            (READ_PICTURE) { e = raw picture_job(path[0i64...path.count], file, most); },
-            (*) { }
-        }
-        drop close_it(file);
-        drop say_done(done, id, ENDED, raw as_number(e));
-    }
+    while (raw do_next(jobs, done)) unbounded { }
+    pass NIL;
+};
+// One that does a single thing and then closes `bell`, for who wants to know when it is done: a test, in which everything has its order
+pub thread async func:background_turn = NIL(int64:jobs, int64:done, int64:bell) joins END_IN {
+    discard(raw do_next(jobs, done));
+    drop close_it(bell);
     pass NIL;
 };
 

@@ -31,7 +31,7 @@ What it's meant to be good at:
 | [npkrender-scene](https://github.com/shaglama/npkrender-scene) | Scenes, glyph and picture pages, the choice of a renderer, and a frame also when a driver dies | Done |
 | [npkbus](https://github.com/shaglama/npkbus) | Desktop services over D-Bus: screen readers, portals, notifications, media keys, input methods, logind | Done |
 | [npkaudio](https://github.com/shaglama/npkaudio) | Sound: a mixer with PipeWire and ALSA, WAV, FLAC and Opus, and the clock for video | Done, but for AAC |
-| [npkvideo](https://github.com/shaglama/npkvideo) | Video | Planned |
+| [npkvideo](https://github.com/shaglama/npkvideo) | Films: MP4, Matroska and WebM in step with their sound, subtitles, recordings of a screen | Done, but for the GPU's decoder |
 | **npkgui** | The toolkit: windows of Wayland and X11 and the bare console, layout, widgets, a code editor, screen readers, dialogs, input methods, drawings, shaders | Done |
 | [npkterm](https://github.com/shaglama/npkterm), [npkdocview](https://github.com/shaglama/npkdocview), [npktest-ui](https://github.com/shaglama/npktest-ui), [npkforge](https://github.com/shaglama/npkforge) | Terminal, documents, UI tests, IDE parts | Planned |
 
@@ -97,7 +97,7 @@ whether there is Wayland, X11 or nothing but a console. `examples/show_gallery.n
 | Boxes | `row`, `column`, `panel`, `card`, `scroll_area`, `splitter`, `tabs`, or `open_box` with a `BoxStyle`, which has flexbox and grid as CSS has them |
 | Controls | `button`, `check_box`, `switch_box`, `radio_button`, `slider`, `choice`, `text_field`, `text_area`, `progress`, `link`, `tip` |
 | Menus | `menu_bar`, `open_menu`, `menu_item`, `context_menu`, `open_dialog`, `notify`, `command_palette` |
-| Much of something | `open_rows`, `tree_row`, `table_header`, `table_cell`: a million rows, of which those are made that are seen |
+| Much of something | `open_rows`, `tree_row`, `table_header`, `table_cell`: a million rows, of which those are made that are seen. The titles of a table are used with the arrow keys, and with Shift they make a column wider |
 | Source code | `code_editor`, with many carets, folds, marks, hints, a map, and a `CodeSource` of the program that says what the colours are |
 | Pictures | `picture` for all that [npkimg](https://github.com/shaglama/npkimg) reads, `drawing` and `diagram` for SVG, whose parts can be pointed at, 76 icons, and `add_icon_pack` for more |
 | Instruments | `gauge`, `sparkline`, `color_picker`, `placeholder`, `open_canvas`, drawn by shaders, and by the processor where there is no GPU |

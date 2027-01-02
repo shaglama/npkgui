@@ -18,6 +18,7 @@ INDENT = 4
 class Editor:
     def __init__(self, text: str):
         self.text, self.sel, self.main = text, [[0, 0, -1]], 0
+        self.leaves = False     # After Escape the next Tab goes out of the editor, and nothing is written
 
     # Rows
     def row(self, at: int) -> int:
@@ -146,6 +147,7 @@ class Editor:
 
     # Commands
     def put(self, new: str):
+        self.leaves = False
         self.edit([(*sorted(s[:2]), new) for s in self.sel])
         self.collapse()
 
@@ -309,6 +311,7 @@ class Editor:
         self.collapse()
 
     def paste(self, text: str):
+        self.leaves = False
         lines = text.split("\n")
         if len(lines) > 1 and lines[-1] == "":
             lines.pop()
@@ -322,6 +325,7 @@ class Editor:
         """What goes to the clipboard, as a hash"""
         shift, ctrl, alt = mods & SHIFT, mods & CTRL, mods & ALT
         letter = chr(key) if key < 128 else ""
+        leaves, self.leaves = self.leaves, key == ESCAPE
         if key in (UP, DOWN):
             if ctrl and alt:
                 s = self.sel[0 if key == UP else -1]
@@ -342,7 +346,8 @@ class Editor:
         elif key == ENTER:
             self.new_rows((2 if shift else 1) if ctrl else 0)
         elif key == TAB:
-            self.tab(bool(shift))
+            if not leaves:
+                self.tab(bool(shift))
         elif key == ESCAPE:
             m = self.sel[self.main]
             if len(self.sel) > 1:

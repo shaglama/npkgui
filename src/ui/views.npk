@@ -191,13 +191,15 @@ pub func:tree_row = TreeUsed(Ui->:ui, int64:i, TreeEntry:e, string:picture, fixe
     }
     bool:turned = false;
     if (e.can_open) {
+        // Small to look at, and as large to hit as anything else: the row knows that it was pressed there
         Look:a = raw look(raw row_style(0i64));
-        a.flags = CLICKS | BLOCKS | KEEPS_FOCUS;
         a.box.shrink = 0i64;
         int64:own = raw open_box(ui, a);
         drop icon(ui, is (e.is_open) : "chevron-down" : "chevron-right", 16i64, t.soft);
         drop close_box(ui);
-        turned = raw went_down_on(ui, own);
+        discard(raw memo_of(ui, own));          // so that its place is kept
+        Placed:p = raw place_of(ui, own);
+        turned = r.clicked && (p.width >= 0i64) && (ui.pointer_x >= p.x - 256i64) && (ui.pointer_x < p.x + p.width + 256i64);
     }
     else { drop space(ui, 16i64); }
     if (string_bytes(picture).len > 0i64) { drop icon(ui, picture, 16i64, t.soft); }
@@ -209,24 +211,27 @@ pub func:tree_row = TreeUsed(Ui->:ui, int64:i, TreeEntry:e, string:picture, fixe
     int64:k = raw put_text(ui, text, x);
     ui.nodes[k].role = Role.None;
     drop close_box(ui);
+    bool:arrow = turned;
     if (chosen && e.can_open) {
         if (!e.is_open && (raw key_pressed(ui, list_key, KEY_RIGHT, 0i64))) { turned = true; }
         if (e.is_open && (raw key_pressed(ui, list_key, KEY_LEFT, 0i64))) { turned = true; }
     }
     if ((ui.asked.key == r.key) && (ui.asked.deed == AccessDeed.Open)) { turned = true; ui.again = true; }
     bool:entered = chosen && ((raw key_pressed(ui, list_key, KEY_ENTER, 0i64)) || (raw key_pressed(ui, list_key, KEY_SPACE, 0i64)));
-    pass TreeUsed{ clicked: r.clicked, twice: r.twice || entered, turned: turned, key: r.key };
+    pass TreeUsed{ clicked: r.clicked && !arrow, twice: (r.twice && !arrow) || entered, turned: turned, key: r.key };
 };
 
 // --- Tables: a header whose columns can be made wider, and rows with cells as wide
 #[derive(Copy)]
 pub struct:TableUsed = { int64:key; int64:sorted_by; };      // `sorted_by`: the column whose title was clicked, or -1
-// `columns` are lines "Title|width". Cells have the same width as the title above them
+// `columns` are lines "Title|width". Cells have the same width as the title above them. Tab comes to the header, where the arrow keys go from title to title, Enter does what a click does, and the arrow keys with Shift make a column narrower and wider
 pub func:table_header = TableUsed(Ui->:ui, string:name, string:columns, int64:sorted, bool:down) never fails {
     drop known_as(ui, name);
     Theme:t = ui.theme;
     Look:l = raw look(raw row_style(0i64));
     l.role = Role.Row;
+    l.flags = FOCUSES | TAKES_ENTER | RING;
+    l.radius = 4i64;
     l.back = t.panel;
     l.line = t.line;
     l.box.border = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: 64i64 };
@@ -237,6 +242,16 @@ pub func:table_header = TableUsed(Ui->:ui, string:name, string:columns, int64:so
     drop name_node(ui, raw open_node(ui), string_bytes(name));
     fixed uint8[]:all = string_bytes(columns);
     int64:used = -1i64;
+    int64:count = is (all.len > 0i64) : 1i64 : 0i64;
+    int64:j = 0i64;
+    while (j + 1i64 < all.len) decreases (all.len - j) { if (all[j] == 10u8) { count = count + 1i64; } j = j + 1i64; }
+    int64:here = raw lower(raw kept(ui, key, 0i64), count - 1i64);
+    if ((raw key_pressed(ui, key, KEY_RIGHT, 0i64)) && (here + 1i64 < count)) { here = here + 1i64; }
+    if ((raw key_pressed(ui, key, KEY_LEFT, 0i64)) && (here > 0i64)) { here = here - 1i64; }
+    drop keep(ui, key, 0i64, here);
+    int64:wider = is (raw key_pressed(ui, key, KEY_RIGHT, MOD_SHIFT)) : 16i64 : (is (raw key_pressed(ui, key, KEY_LEFT, MOD_SHIFT)) : -16i64 : 0i64);
+    if ((raw key_pressed(ui, key, KEY_ENTER, 0i64)) || (raw key_pressed(ui, key, KEY_SPACE, 0i64))) { used = here; }
+    bool:keyed = ui.ring && (ui.focus == key);
     int64:at = 0i64;
     int64:c = 0i64;
     while (at < all.len) decreases (all.len - at) {
@@ -248,11 +263,14 @@ pub func:table_header = TableUsed(Ui->:ui, string:name, string:columns, int64:so
         while (i < w.to) decreases (w.to - i) { width = (width * 10i64) + (all[i] => int64) - 48i64; i = i + 1i64; }
         int64:mine = raw width_key(key, c);
         int64:now = raw kept(ui, mine, 0i64);
-        if (now == 0i64) { now = raw higher(width, 24i64); drop keep(ui, mine, 0i64, now); }
+        if (now == 0i64) { now = raw higher(width, 31i64); drop keep(ui, mine, 0i64, now); }
+        if ((c == here) && (wider != 0i64)) { now = raw higher(now + wider, 31i64); drop keep(ui, mine, 0i64, now); }
         drop numbered(ui, c);
         Look:h = raw look(raw row_style(4i64));
         h.flags = CLICKS | BLOCKS;
         h.role = Role.ColumnHeader;
+        h.state = is (keyed && (c == here)) : STATE_CHOSEN : 0i64;
+        h.back = is (keyed && (c == here)) : t.chosen : 0u32;
         h.box.width = raw px(now - 7i64);
         h.box.shrink = 0i64;
         h.box.height = raw px(29i64);
@@ -270,20 +288,26 @@ pub func:table_header = TableUsed(Ui->:ui, string:name, string:columns, int64:so
         ui.nodes[k].role = Role.None;
         if (sorted == c) { drop icon(ui, is (down) : "chevron-down" : "chevron-up", 14i64, t.soft); }
         drop close_box(ui);
-        if (raw was_clicked(ui, own)) { used = c; }
+        if (raw was_clicked(ui, own)) { used = c; drop keep(ui, key, 0i64, c); }
         // Between two columns: pulled, it makes the left one wider
         drop numbered(ui, c + 1000i64);
         int64:grip = raw coming_key(ui);
         Look:g = raw look(raw row_style(0i64));
         g.flags = DRAGS | BLOCKS;
+        g.role = Role.Separator;
         g.pointer = Pointer.ResizeX;
         g.box.width = raw px(7i64);
         g.box.height = raw px(29i64);
         g.box.shrink = 0i64;
         g.box.along = Place.Center;
         if (raw went_down_on(ui, grip)) { drop keep(ui, mine, 1i64, now); }
-        if ((raw is_held(ui, grip)) && (ui.event.kind == UiEventKind.PointerMove)) { drop keep(ui, mine, 0i64, raw higher((raw kept(ui, mine, 1i64)) + ((ui.pointer_x - ui.press_x) / 64i64), 24i64)); ui.again = true; }
+        if ((raw is_held(ui, grip)) && (ui.event.kind == UiEventKind.PointerMove)) { drop keep(ui, mine, 0i64, raw higher((raw kept(ui, mine, 1i64)) + ((ui.pointer_x - ui.press_x) / 64i64), 31i64)); ui.again = true; }
         discard(raw open_box(ui, g));
+        int64:gn = raw open_node(ui);
+        drop name_node(ui, gn, all[w.from...bar]);
+        ui.nodes[gn].number = now;
+        ui.nodes[gn].least = 31i64;
+        ui.nodes[gn].most = 4096i64;
         Look:s = raw look(raw box_style());
         s.box.width = raw px(1i64);
         s.box.height = raw px(15i64);
@@ -315,8 +339,9 @@ pub func:table_cell = NIL(Ui->:ui, int64:table, int64:column, fixed uint8[]:text
     pass NIL;
 };
 
-// --- Tabs. `names` are lines of text. Says whether another one was chosen
-pub func:tabs = bool(Ui->:ui, string:names, int64->:value) never fails {
+// --- Tabs. `name` says what they are for, and `names` are lines of text. Says whether another one was chosen
+pub func:tabs = bool(Ui->:ui, string:name, string:names, int64->:value) never fails {
+    drop known_as(ui, name);
     Theme:t = ui.theme;
     Look:l = raw look(raw row_style(2i64));
     l.role = Role.TabList;
@@ -326,6 +351,7 @@ pub func:tabs = bool(Ui->:ui, string:names, int64->:value) never fails {
     l.box.border = Sides{ left: 0i64, top: 0i64, right: 0i64, bottom: 64i64 };
     l.box.shrink = 0i64;
     int64:key = raw open_box(ui, l);
+    drop name_node(ui, raw open_node(ui), string_bytes(name));
     fixed uint8[]:all = string_bytes(names);
     int64:was = <-value;
     int64:count = 0i64;

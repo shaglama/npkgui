@@ -385,7 +385,6 @@ def menus(path):
     with Mock() as w:
         s = start(w, path, size=(420, 200))
         us_keys(w, s)
-        press(w, s, 60, 194)
         over(w, s, 26 + 24, 51 + 24)
         w.until(lambda: w.popups and w.popups[0].commits, what="for a menu", seconds=10)
         q = w.popups[0]

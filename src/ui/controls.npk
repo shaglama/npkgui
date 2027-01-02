@@ -319,7 +319,7 @@ pub func:progress = NIL(Ui->:ui, string:name, int64:done, int64:all) never fails
         int64:turn = is (t.still) : 500000000i64 : ui.now % 1600000000i64;
         int64:x = ((w + (w / 3i64)) * (turn / 1000i64)) / 1600000i64;
         drop draw_in(ui, n, raw drawn_quad(BoxQ6{ x0: x - (w / 3i64), y0: 0i64, x1: x, y1: 384i64 }, t.accent, 3i64));
-        if (!t.still) { drop wake_by(ui, ui.now); }
+        if (!t.still) { drop wake_for(ui, key, ui.now, true); }
     }
     pass NIL;
 };
@@ -328,7 +328,7 @@ pub func:progress = NIL(Ui->:ui, string:name, int64:done, int64:all) never fails
 pub func:tip = NIL(Ui->:ui, int64:key, fixed uint8[]:text) never fails {
     if ((text.len == 0i64) || (ui.pressed != 0i64) || !(raw is_hovered(ui, key))) { pass NIL; }
     int64:at = ui.hover_since + 550000000i64;
-    if (ui.now < at) { drop wake_by(ui, at); pass NIL; }
+    if (ui.now < at) { drop wake_for(ui, key, at, false); pass NIL; }
     int64:n = raw node_of_key(ui, key);
     if (n < 0i64) { pass NIL; }
     ui.given_key = 104729i64;

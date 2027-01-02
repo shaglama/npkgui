@@ -58,10 +58,10 @@ pub func:shade_node<S: UiShader> = NIL(Ui->:ui, S->:s, int64:n, int64:width, int
     if (ui.known_shaders[k].ready) {
         show.id = ui.known_shaders[k].id;
         drop list_push(@ui.shown_shaders, show);
-        if (runs) { drop wake_by(ui, ui.now); }
+        if (runs) { drop wake_for(ui, ui.nodes[n].key, ui.now, true); }
         pass NIL;
     }
-    if (runs) { time_us = time_us - (time_us % (SLOW_TURN / 1000i64)); drop wake_by(ui, ui.now + SLOW_TURN); }
+    if (runs) { time_us = time_us - (time_us % (SLOW_TURN / 1000i64)); drop wake_for(ui, ui.nodes[n].key, ui.now + SLOW_TURN, true); }
     int64:hash = raw mixed(raw mixed(raw hash_of(ui.words[from...show.to], HASH_START), ui.known_shaders[k].name), time_us);
     int64:i = raw shaded_of(ui, ui.nodes[n].key);
     ui.shaded[i].used = ui.view;

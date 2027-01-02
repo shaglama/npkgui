@@ -89,6 +89,15 @@ def deeds():
     print("WP-TK-15 everything by its name")
 
 
+def rows():
+    """A row that one can choose is called what stands in it"""
+    a, b, c = listen(["do Lists press", "do A_table press", "do A_million_rows press"])
+    assert next(n for n in b.tree.values() if n["role"] == "row" and n["place"] == 1)["name"] == "engine-0.npk 12 kB 2026-10-10 Source", [n for n in b.tree.values() if n["role"] == "row"][:2]
+    for s in a, b, c:
+        assert all(n["name"] for n in s.tree.values() if n["role"] in ("row", "option", "tree item", "tab list")), [n for n in s.tree.values() if not n["name"]][:4]
+    print("WP-TK-15 rows have names")
+
+
 def more_deeds():
     """What needs more than a click: menus, trees, and the places of a text"""
     steps = listen(["do File press", "do New press", "do Lists press", "do A_tree press", "do Folder_2 press", "do Folder_2 open", "do Folder_1 open", "do Controls press", "do Name text 0 Grüße_an_alle", "do Name choose 5 3", "do Name insert 0 uu",
@@ -145,6 +154,7 @@ if __name__ == "__main__":
     held()
     focus()
     deeds()
+    rows()
     more_deeds()
     got = suite.spread(follows, list(range(suite.count(60))))
     took = min(s.took for s in listen(["key Tab"] * 40, timed=True)[1:])

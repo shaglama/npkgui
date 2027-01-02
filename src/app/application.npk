@@ -63,8 +63,6 @@ struct:AppWindow = {
 pub struct:AppEnd = { int64:frames; int64:views; bool:lost; string:trouble; };             // `lost`: the window system went away
 fixed int64:SHORTEST_FRAME = 4000000i64;
 fixed int64:LONGEST_TURN = 50000000i64;         // a screen has shown a picture after this, if it says nothing of it
-fixed int64:BLINK_HALF = 530000000i64;
-fixed int64:BLINK_LASTS = 10000000000i64;
 
 func:app_window = AppWindow(UiTools:tools, Theme:theme, int64:host, int64:number) never fails {
     AppWindow:w = AppWindow{ ui: raw new_ui(tools, theme), events: raw ui_events(), scene: raw new_scene(), pops: raw list_init::<AppPop>(2i64), unfocused: false, host: host, surface: NO_SURFACE, open: true, opened: false, dirty: true, stale: true, may_draw: false, asleep: false, late: false, lost_picture: false, width: 0i64, height: 0i64, painted_at: 0i64, not_before: 0i64, inspects: false, shut: false, title: raw list_init::<uint8>(32i64), told: raw access_past(), news: raw access_update(), told_once: false, screen: false, turning: false, paused: false, turned_by: 0i64, pixels_w: 0i64, pixels_h: 0i64 };
@@ -75,11 +73,6 @@ func:app_window = AppWindow(UiTools:tools, Theme:theme, int64:host, int64:number
 };
 func:window_at = int64(List<AppWindow>->:l, int64:host) never fails { int64:i = 0i64; while (i < (<-l).count) decreases ((<-l).count - i) { if ((<-l)[i].open && ((<-l)[i].host == host)) { pass i; } i = i + 1i64; } pass -1i64; };
 func:windows_open = int64(List<AppWindow>->:l) never fails { int64:n = 0i64; int64:i = 0i64; while (i < (<-l).count) decreases ((<-l).count - i) { if ((<-l)[i].open) { n = n + 1i64; } i = i + 1i64; } pass n; };
-// When the caret is seen or not seen next, after `now`, or -1. At the end it stays
-func:next_blink = int64(Ui->:ui, int64:now) never fails {
-    if ((ui.caret_since < 0i64) || !ui.active || ui.theme.still || (now - ui.caret_since >= BLINK_LASTS)) { pass -1i64; }
-    pass ui.caret_since + ((((now - ui.caret_since) / BLINK_HALF) + 1i64) * BLINK_HALF);
-};
 // What the window would like, one after the other
 func:do_wishes<H: Host, D: Desk> = NIL(H->:h, D->:desktop, AppWindow->:w, int64:now, HostEvents->:out, Asked->:more) never fails {
     int64:i = 0i64;

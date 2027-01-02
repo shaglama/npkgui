@@ -46,7 +46,7 @@ func:can_be_seen = bool(UiNode->:n) never fails { pass (n.x < n.seen.x1) && (n.x
 func:takes_words = bool(Role:r) pure never fails {
     pass (r == Role.Option) || (r == Role.TreeItem) || (r == Role.Row) || (r == Role.Cell) || (r == Role.MenuItem) || (r == Role.Button) || (r == Role.Tab) || (r == Role.Link) || (r == Role.ColumnHeader) || (r == Role.ToolTip) || (r == Role.Alert) || (r == Role.Status);
 };
-func:name_by_words = NIL(Ui->:ui, List<AccessNode>->:t) never fails {
+pub func:name_by_words = NIL(Ui->:ui, List<AccessNode>->:t) never fails {
     int64:i = 0i64;
     while (i < (<-t).count) decreases ((<-t).count - i) {
         int64:n = (<-t)[i].node;
@@ -60,7 +60,7 @@ func:name_by_words = NIL(Ui->:ui, List<AccessNode>->:t) never fails {
                 while (up > i) decreases up { up = (<-t)[up].parent; }
                 if (up != i) { break; }
                 UiNode:w = ui.nodes[(<-t)[k].node];
-                if (((w.role == Role.Label) || (w.role == Role.Image) || (w.role == Role.Heading)) && (w.name_to > w.name_from) && (o.count < 1000i64)) { if (o.count > 0i64) { drop list_push(@o, 32u8); } drop add_all(@o, ui.words[w.name_from...w.name_to]); }
+                if (((w.role == Role.Label) || (w.role == Role.Image) || (w.role == Role.Heading) || (w.role == Role.Cell)) && (w.name_to > w.name_from) && (o.count < 1000i64)) { if (o.count > 0i64) { drop list_push(@o, 32u8); } drop add_all(@o, ui.words[w.name_from...w.name_to]); }
                 k = k + 1i64;
             }
             if (o.count > 0i64) { drop name_node(ui, n, o[0i64...o.count]); }

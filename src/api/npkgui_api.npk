@@ -28,6 +28,8 @@ pub use "../ui/rope.npk".*;
 pub use "../ui/code_buffer.npk".*;
 pub use "../ui/code_editor.npk".*;
 pub use "../ui/find_bar.npk".*;
+// How a text stands: for a TextLook and the cells of a table
+pub use "../text/paragraph.npk".{TextAlign, TextWrap, TextOverflow};
 // What a program says about itself to the loop that runs it
 pub use "../host/host_types.npk".{WaitFile};
 pub use "../../../npkrender-scene/src/contracts/scene.npk".{PictureId, NO_PICTURE};

@@ -137,6 +137,9 @@ pub struct:ShownShader = { int64:id; int64:picture; int64:from; int64:to; int64:
 // What the processor has drawn instead of the GPU: for a thing of this key, with what went into it
 #[derive(Copy)]
 pub struct:ShadedPicture = { int64:key; int64:hash; int64:picture; int64:width; int64:height; int64:used; };
+// The thing of this key wants to be drawn again at some time. `always`: it never stops, like the bar of something that nobody knows the end of
+#[derive(Copy)]
+pub struct:UiWake = { int64:key; int64:at; bool:always; };
 pub struct:Ui = {
     UiTools:tools;
     Theme:theme;
@@ -161,6 +164,7 @@ pub struct:Ui = {
     UiEvent:event; List<uint8>:event_text;
     int64:pointer_x; int64:pointer_y; bool:pointer_in;
     List<int64>:under;                          // keys of what is under the pointer, from the front to the back
+    bool:tab_leaves;                            // Escape came last, in something that writes with Tab: the next Tab goes on to the next thing, so that nobody is caught in there
     bool:title_held;                            // the button went down on the title bar, and hasn't moved yet: then the window does, but a click or two do something else
     int64:pressed; int64:press_button; int64:press_x; int64:press_y; int64:press_time; int64:presses; int64:press_mods;
     int64:went_down; int64:clicked; int64:clicked_button;
@@ -180,6 +184,7 @@ pub struct:Ui = {
     bool:can_pop; List<UiPop>:pops;             // whether the window system has such surfaces, and those there are
     List<uint8>:around; int64:around_at; int64:around_anchor; bool:secret; bool:many_lines;      // for an input method: the text round the caret, at most 4,000 bytes, and where caret and other end of what is chosen are in it
     int64:wake_at;                              // when something has to be drawn again although nothing happens; -1 for never
+    List<UiWake>:wakes;                         // who has asked for that in this view, for tests that wait until nothing moves
     int64:caret_since;                          // when a caret began to blink, -1 when there is none
     Pointer:pointer; List<UiWish>:wishes; List<uint8>:wish_bytes;
     BoxQ6:caret; bool:typing;                   // where an input method puts its list, and whether there is somewhere to type
@@ -226,8 +231,8 @@ pub func:new_ui = Ui(UiTools:tools, Theme:theme) never fails {
         tree: raw layout_tree(), nodes: raw list_init::<UiNode>(64i64), words: raw list_init::<uint8>(256i64), drawn: raw list_init::<Drawn>(16i64), contents: raw list_init::<Content>(32i64), layers: raw list_init::<UiLayer>(4i64),
         open: raw list_init::<Opened>(16i64), said_lines: raw list_init::<SaidLine>(1i64), known_shaders: raw list_init::<KnownShader>(1i64), shown_shaders: raw list_init::<ShownShader>(1i64), shaded: raw list_init::<ShadedPicture>(1i64), given_key: 0i64, view: 0i64, memos: raw list_init::<Memo>(64i64), memo_index: raw hash_index(), texts: raw list_init::<KeptText>(32i64), text_index: raw hash_index(), free_texts: raw list_init::<int64>(16i64), body_style: 0i64,
         event: raw ui_event(UiEventKind.None), event_text: raw list_init::<uint8>(16i64), pointer_x: 0i64, pointer_y: 0i64, pointer_in: false, under: raw list_init::<int64>(16i64), pressed: 0i64, press_button: 0i64, press_x: 0i64, press_y: 0i64, press_time: -1000000000000i64,
-        title_held: false, presses: 0i64, press_mods: 0i64, went_down: 0i64, clicked: 0i64, clicked_button: 0i64, key_there: false, chord: KeyChord{ key: 0i64, mods: 0i64 }, next_chord: KeyChord{ key: 0i64, mods: 0i64 }, chord_time: 0i64, focus: 0i64, ring: false, active: true,
-        drag: 0i64, drag_kind: 0i64, dragged: raw list_init::<uint8>(16i64), dropped: false, drag_outside: false, shut: 0i64, bar: -1i64, bar_across: false, bar_from: 0i64, again: false, last_try: false, wake_at: -1i64, caret_since: -1i64, pointer: Pointer.Arrow,
+        title_held: false, tab_leaves: false, presses: 0i64, press_mods: 0i64, went_down: 0i64, clicked: 0i64, clicked_button: 0i64, key_there: false, chord: KeyChord{ key: 0i64, mods: 0i64 }, next_chord: KeyChord{ key: 0i64, mods: 0i64 }, chord_time: 0i64, focus: 0i64, ring: false, active: true,
+        drag: 0i64, drag_kind: 0i64, dragged: raw list_init::<uint8>(16i64), dropped: false, drag_outside: false, shut: 0i64, bar: -1i64, bar_across: false, bar_from: 0i64, again: false, last_try: false, wake_at: -1i64, wakes: raw list_init::<UiWake>(4i64), caret_since: -1i64, pointer: Pointer.Arrow,
         wishes: raw list_init::<UiWish>(4i64), wish_bytes: raw list_init::<uint8>(64i64), caret: BoxQ6{ x0: 0i64, y0: 0i64, x1: 0i64, y1: 0i64 }, typing: false, window: 0i64, states: 0i64, stays: false, keys_up: false, inspector: raw no_inspector(), own_words: raw no_catalog(), stock_words: raw no_catalog(), desk: 0i64, handle: raw list_init::<uint8>(16i64), around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, secret: false, many_lines: false, finger: Finger{ way: FingerWay.None, id: 0i64, x: 0i64, y: 0i64, last_x: 0i64, last_y: 0i64, began: 0i64 }, swipes: raw list_init::<Swipe>(32i64), swiped_x: 0i64, swiped_y: 0i64, later: AccessAsk{ key: 0i64, deed: AccessDeed.None, number: 0i64, other: 0i64 }, asked: AccessAsk{ key: 0i64, deed: AccessDeed.None, number: 0i64, other: 0i64 }, asked_text: raw list_init::<uint8>(16i64), round: 0i64, can_pop: false, pops: raw list_init::<UiPop>(2i64), focus_before: 0i64, hover_since: 0i64, steps: 0i64, menus: 1i64, menu_step: 0i64, focus_layers: raw list_init::<int64>(4i64), notes: raw list_init::<UiNote>(2i64), histories: raw list_init::<EditHistory>(4i64), shown: raw list_init::<uint8>(64i64), preedit: raw list_init::<uint8>(16i64), preedit_from: -1i64, preedit_to: -1i64, stripes: false };
 };
 // The same for a window of a list: what its program remembers is no address of the list, which the borrow checker can't see. Used at once, and never kept
@@ -322,12 +327,17 @@ pub func:glide = int64(Ui->:ui, int64:key, int64:which, int64:to, MotionKind:kin
     if (m.to != to) { m = raw send_to(@m, to, kind, is (ui.theme.still) : 0i64 : milliseconds * 1000000i64, ui.now); fresh = true; }
     if (fresh) { if (which == 0i64) { ui.memos[i].glide_a = m; } else if (which == 1i64) { ui.memos[i].glide_b = m; } else { ui.memos[i].glide_c = m; } }
     MotionNow:n = raw motion_at(@m, ui.now);
-    if (!n.done) { ui.wake_at = ui.now; }
+    if (!n.done) { drop wake_for(ui, key, ui.now, false); }
     pass n.value;
 };
 // For who wants to know when keys come up again, in each view: the next one finds the event of such a key. Without this nothing is described for them
 pub func:hear_keys_up = NIL(Ui->:ui) never fails { ui.keys_up = true; pass NIL; };
-pub func:wake_by = NIL(Ui->:ui, int64:at) never fails { if ((ui.wake_at < 0i64) || (at < ui.wake_at)) { ui.wake_at = at; } pass NIL; };
+pub func:wake_for = NIL(Ui->:ui, int64:key, int64:at, bool:always) never fails {
+    if ((ui.wake_at < 0i64) || (at < ui.wake_at)) { ui.wake_at = at; }
+    drop list_push(@ui.wakes, UiWake{ key: key, at: at, always: always });
+    pass NIL;
+};
+pub func:wake_by = NIL(Ui->:ui, int64:at) never fails { drop wake_for(ui, 0i64, at, false); pass NIL; };
 
 // --- Describing a window
 // The next thing that is opened has this name among its neighbours. Things in a list should have one, for without it they are known by how many come before them. Who wants to know the key of a field or a list beforehand names it, too
@@ -909,7 +919,9 @@ func:take_key = NIL(Ui->:ui, UiEvent->:e) never fails {
     ui.key_there = true;
     int64:f = raw node_of_key(ui, ui.focus);
     int64:flags = is (f >= 0i64) : raw flags_at(ui, f) : 0i64;
-    if ((k == KEY_TAB) && ((mods & ~MOD_SHIFT) == 0i64) && ((flags & TAKES_TAB) == 0i64)) { ui.key_there = false; drop move_focus(ui, (mods == MOD_SHIFT) || (e.key == 65056i64)); pass NIL; }
+    bool:leaves = ui.tab_leaves;
+    ui.tab_leaves = (k == KEY_ESCAPE) && ((flags & TAKES_TAB) != 0i64);
+    if ((k == KEY_TAB) && ((mods & ~MOD_SHIFT) == 0i64) && (((flags & TAKES_TAB) == 0i64) || leaves)) { ui.key_there = false; drop move_focus(ui, (mods == MOD_SHIFT) || (e.key == 65056i64)); pass NIL; }
     int64:l = raw top_layer(ui);
     if ((k == KEY_ESCAPE) && (mods == 0i64) && (ui.drag != 0i64)) { ui.drag = 0i64; ui.pressed = 0i64; ui.key_there = false; pass NIL; }
     if ((k == KEY_ESCAPE) && (mods == 0i64) && (l > 0i64)) { ui.shut = ui.layers[l].key; ui.key_there = false; pass NIL; }
@@ -923,6 +935,7 @@ pub func:feed = bool(Ui->:ui, UiEvents->:q, UiEvent:e) never fails {
     drop add_all(@ui.event_text, q.bytes[e.text_from...e.text_to]);
     bool:was_in = ui.pointer_in;
     bool:moves = false;
+    if ((e.kind == UiEventKind.ButtonDown) || (e.kind == UiEventKind.Text) || (e.kind == UiEventKind.Paste) || (e.kind == UiEventKind.Dropped) || (e.kind == UiEventKind.FocusOut)) { ui.tab_leaves = false; }
     pick (e.kind) {
         (UiEventKind.PointerMove) { moves = true; },
         (UiEventKind.ButtonDown) { moves = true; },
@@ -1008,6 +1021,7 @@ pub func:begin_view = NIL(Ui->:ui) never fails {
     if (ui.later.key != 0i64) { ui.asked = ui.later; ui.later.key = 0i64; }
     ui.again = false;
     ui.wake_at = -1i64;
+    drop list_clear(@ui.wakes);
     ui.caret_since = -1i64;
     ui.typing = false;
     ui.stays = false;
@@ -1192,7 +1206,7 @@ pub func:end_view = bool(Ui->:ui) never fails {
                 if (k.scroll_y.to > most_y) { k.scroll_y = raw at_rest(most_y); }
                 MotionNow:sx = raw motion_at(@k.scroll_x, ui.now);
                 MotionNow:sy = raw motion_at(@k.scroll_y, ui.now);
-                if (!sx.done || !sy.done) { ui.wake_at = ui.now; }
+                if (!sx.done || !sy.done) { drop wake_for(ui, n.key, ui.now, false); }
             }
             if (!sized && ((n.flags & WATCHES_SIZE) != 0i64)) { ui.again = true; }
             ui.memos[n.memo] = k;

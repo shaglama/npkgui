@@ -217,6 +217,58 @@ def lists() -> None:
     print("WP-TK-21 a million rows, a tree and a table")
 
 
+def keys_for_all() -> None:
+    """What a pointer can do the keyboard can, too: the titles of a table, a tree's arrow, a card on the canvas; and who has written code gets out of the editor again"""
+    (a, b, c, d, e, f, g, h), _ = play("""
+        click "Lists"
+        click "A table"
+        key Tab
+        tree
+        key Right
+        key Shift+Right
+        key Shift+Right
+        tree
+        key Left
+        key Enter
+        tree
+        click "A tree"
+        click 300 190
+        wait 800
+        tree
+        click 216 112
+        tree
+        click "Code"
+        click 700 200
+        key Tab
+        tree
+        key Escape
+        key Tab
+        tree
+        key Ctrl+Z
+        tree""")
+    titles = lambda t: [(r["name"], r["box"][0], r["box"][2], "chosen" in r["state"]) for r in t.rows if r["role"] == "column header"]
+    assert "focused" in a.find("row", "Files")["state"] and titles(a) == [("Name", 209, 233, True), ("Size", 449, 83, False), ("Changed", 539, 133, False), ("Kind", 679, 113, False)], titles(a)
+    assert titles(b) == [("Name", 209, 233, False), ("Size", 449, 115, True), ("Changed", 571, 133, False), ("Kind", 711, 113, False)], titles(b)
+    assert [r["name"] for r in c.rows if r["role"] == "cell"][0] == "engine-4999.npk" and a.has("tab list", "Ways to show a list")
+    assert [r["name"] for r in a.rows if r["role"] == "separator"][2:] == ["Name", "Size", "Changed", "Kind"]
+    # Somebody presses the arrow: it is turned, and what was chosen stays so
+    items = lambda t: [r for r in t.rows if r["role"] == "tree item"]
+    chosen = lambda t: [r["name"] for r in items(t) if "chosen" in r["state"]]
+    assert "open" in items(d)[0]["state"] and "shut" in items(e)[0]["state"] and len(items(e)) == 8 < len(items(d)) and chosen(d) == ["page-1.md"] and chosen(e) == ["Folder 1"], (items(d)[:4], items(e)[:3])
+    # Tab writes, and behind Escape it leaves
+    assert f.focused() == "scales.npk" and f.has("label", "Changed") and g.focused() not in ("scales.npk", "") and h.focused() == g.focused(), (f.focused(), g.focused())
+    # A window that is too low for the list of pages: all of them can be reached
+    (a, b), _ = play("""
+        tree
+        move 100 100
+        wheel 0 -400
+        wait 300
+        tree""", size="700 200")
+    pages = lambda t: [r for r in t.rows if r["role"] == "tab"]
+    assert {r["box"][3] for r in pages(a)} == {32} and pages(a)[-1]["box"][1] > 200 and pages(b)[-1]["box"][1] + 32 <= 200, (pages(a)[-1], pages(b)[-1])
+    print("WP-TK-21, 23 nothing needs a pointer")
+
+
 def frame() -> None:
     (a, b, c, d), _ = play("""
         move 197 300
@@ -481,6 +533,7 @@ if __name__ == "__main__":
     menus()
     text_menus()
     lists()
+    keys_for_all()
     frame()
     code()
     long_use()

@@ -70,6 +70,16 @@ func:put_entries = NIL(Shelf->:s, int64:above) never fails {
     pass NIL;
 };
 func:fill_shelf = NIL(Shelf->:s) never fails { drop list_clear(@s.entries); drop put_entries(s, 1i64); pass NIL; };
+// Where an entry is now, or the folder that it's in when that is shut
+func:entry_place = int64(Shelf->:s, int64:e) never fails {
+    int64:looked = e;
+    while (looked > 1i64) decreases looked {
+        int64:i = 0i64;
+        while (i < s.entries.count) decreases (s.entries.count - i) { if (s.entries[i] == looked) { pass i; } i = i + 1i64; }
+        looked = looked >> 3i64;
+    }
+    pass 0i64;
+};
 func:turn_entry = NIL(Shelf->:s, int64:e) never fails {
     int64:i = 0i64;
     bool:was = false;
@@ -269,7 +279,10 @@ func:pages = NIL(Gallery->:self, Ui->:ui) never fails {
     l.back = ui.theme.panel;
     l.box.width = raw px(self.side);
     l.box.shrink = 0i64;
+    // In a low window one scrolls
+    l.flags = SCROLLS;
     l.box.padding = raw all_sides(8i64);
+    l.box.overflow_x = Overflow.Hidden;
     discard(raw open_box(ui, l));
     fixed uint8[]:all = string_bytes("Controls\nLists\nCode\nColours\nPictures\nInstruments");
     int64:at = 0i64;
@@ -283,6 +296,7 @@ func:pages = NIL(Gallery->:self, Ui->:ui) never fails {
         r.state = is (self.page == i) : STATE_CHOSEN : 0i64;
         r.radius = 6i64;
         r.box.height = raw px(32i64);
+        r.box.shrink = 0i64;
         r.box.padding = raw sides(10i64, 0i64);
         r.back = is (self.page == i) : ui.theme.chosen : raw warmed(ui.theme.panel, ui.theme.hover, ui.theme.press, raw warmth(ui, own));
         discard(raw open_box(ui, r));
@@ -373,7 +387,7 @@ func:controls_page = NIL(Gallery->:self, Ui->:ui) never fails {
     pass NIL;
 };
 func:lists_page = NIL(Gallery->:self, Ui->:ui) never fails {
-    discard(raw tabs(ui, "A million rows\nA table\nA tree", @self.list_tab));
+    discard(raw tabs(ui, "Ways to show a list", "A million rows\nA table\nA tree", @self.list_tab));
     if (self.list_tab == 0i64) {
         RowsSeen:r = raw open_rows(ui, "Numbers", 1000000i64, 26i64, Role.ListBox);
         discard(raw row_keys(ui, r.key, 1000000i64, @self.row));
@@ -426,7 +440,8 @@ func:lists_page = NIL(Gallery->:self, Ui->:ui) never fails {
             i = i + 1i64;
         }
         drop close_rows(ui);
-        if (turn != 0i64) { drop turn_entry(@self.shelf, turn); }
+        // What is chosen stays so, also where a folder above it is opened or shut
+        if ((turn != 0i64) && (self.entry < count)) { int64:chosen = self.shelf.entries[self.entry]; drop turn_entry(@self.shelf, turn); self.entry = raw entry_place(@self.shelf, chosen); }
     }
     pass NIL;
 };
@@ -512,14 +527,21 @@ func:put_card = NIL(Gallery->:self, Ui->:ui, int64:x, int64:y, string:text, bool
     l.radius = 8i64;
     l.raise = 2i64;
     l.box.padding = raw all_sides(10i64);
-    l.flags = CUTS | (is (moves) : CLICKS | DRAGS : 0i64);
+    l.flags = CUTS | (is (moves) : CLICKS | DRAGS | FOCUSES | RING : 0i64);
+    l.role = Role.Group;
     drop named(ui, text);
     int64:key = raw coming_key(ui);
     if (moves) {
         if (raw went_down_on(ui, key)) { drop keep(ui, key, 0i64, x); drop keep(ui, key, 1i64, y); }
+        // What a pointer can do the keyboard can, too
+        if (raw key_pressed(ui, key, KEY_LEFT, 0i64)) { self.card[0i64] = self.card[0i64] - 24i64; }
+        if (raw key_pressed(ui, key, KEY_RIGHT, 0i64)) { self.card[0i64] = self.card[0i64] + 24i64; }
+        if (raw key_pressed(ui, key, KEY_UP, 0i64)) { self.card[1i64] = self.card[1i64] - 24i64; }
+        if (raw key_pressed(ui, key, KEY_DOWN, 0i64)) { self.card[1i64] = self.card[1i64] + 24i64; }
         if ((raw is_held(ui, key)) && (ui.press_button == BUTTON_LEFT)) { self.card = [(raw kept(ui, key, 0i64)) + ((ui.pointer_x - ui.press_x) * 16i64) / self.canvas.zoom, (raw kept(ui, key, 1i64)) + ((ui.pointer_y - ui.press_y) * 16i64) / self.canvas.zoom]; }
     }
     discard(raw open_on_canvas(ui, @self.canvas, l, is (moves) : self.card[0i64] : x, is (moves) : self.card[1i64] : y, 180i64, 76i64));
+    drop name_node(ui, raw open_node(ui), string_bytes(text));
     drop label(ui, text);
     drop hint(ui, is (moves) : "Pull me" : `&{(self.canvas.zoom * 100i64) / 1024i64} %`);
     drop close_box(ui);

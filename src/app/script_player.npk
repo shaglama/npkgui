@@ -60,16 +60,17 @@ func:number_in = int64(fixed uint8[]:l, int64:which) never fails {
 func:begins = bool(fixed uint8[]:l, string:w) never fails { fixed uint8[]:b = string_bytes(w); if (l.len < b.len) { pass false; } pass (raw same_text(l[0i64...b.len], b)); };
 func:rest_of = int64(fixed uint8[]:l) never fails { int64:i = 0i64; while (i < l.len) decreases (l.len - i) { if (l[i] == 32u8) { pass i + 1i64; } i = i + 1i64; } pass l.len; };
 func:button_event = UiEvent(Ui->:ui, UiEventKind:kind, int64:button) never fails { UiEvent:e = raw ui_event(kind); e.x = ui.pointer_x; e.y = ui.pointer_y; e.button = button; e.time_ns = ui.now; pass e; };
-// Where something can be used that has this name
-func:find_named = int64(Ui->:ui, fixed uint8[]:name) never fails {
+func:find_with = int64(Ui->:ui, fixed uint8[]:name, int64:flags) never fails {
     int64:i = ui.nodes.count;
     while (i > 0i64) decreases i {
         i = i - 1i64;
         UiNode:n = ui.nodes[i];
-        if (((n.flags & (CLICKS | FOCUSES | DRAGS)) != 0i64) && ((n.flags & OFF) == 0i64) && (raw same_text(ui.words[n.name_from...n.name_to], name))) { pass i; }
+        if (((n.flags & flags) != 0i64) && ((n.flags & OFF) == 0i64) && (raw same_text(ui.words[n.name_from...n.name_to], name))) { pass i; }
     }
     pass -1i64;
 };
+// Where something can be used that has this name. What one can only pull comes last: the edge of a column has the name of the column
+func:find_named = int64(Ui->:ui, fixed uint8[]:name) never fails { int64:i = raw find_with(ui, name, CLICKS | FOCUSES); pass is (i >= 0i64) : i : raw find_with(ui, name, DRAGS); };
 pub struct:Played = { int64:lines; int64:wrong; int64:views; int64:frames; };      // `wrong`: the first line that couldn't be done, from 1, or 0
 pub async func:play_script<P: Program> = Played(P->:p, fixed uint8[]:script) {
     WorkerEnds:w = raw p.workers();
