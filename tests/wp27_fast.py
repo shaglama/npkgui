@@ -44,7 +44,9 @@ if __name__ == "__main__":
     for family in "JetBrains Mono", "Inter":
         cases = [case(model.Paragraph(t, 10000, [model.Style((family,), 13)]), tell=8) for t in source]
         for name, each in ("the long way", [with_way(c, 1) for c in cases]), ("the short way", [with_way(c, 0) for c in cases]), ("again", cases + cases):
-            took[family, name] = min(sum(a[0] + a[1] for a in program.batch([], each)[-len(source):]) for _ in range(3)) / len(source) / 1000
+            # Of each line the shortest time of five runs: other programs on the same machine disturb some lines of every run
+            runs = [[a[0] + a[1] for a in program.batch([], each)[-len(source):]] for _ in range(5)]
+            took[family, name] = sum(map(min, zip(*runs))) / len(source) / 1000
         # It pays off: what was there before costs a small part
         assert took[family, "again"] < 0.5 * took[family, "the long way"], took
     print(f"WP-27 PASS: {n:,} texts are laid out the same on every way; a line of source code takes " + ", ".join(f"{t:.0f} µs {name} ({family})" for (family, name), t in took.items()))
