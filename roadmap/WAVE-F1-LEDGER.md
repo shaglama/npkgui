@@ -18,7 +18,7 @@ What was tested together, on 2027-01-01: desktop services, drawings and shaders 
 | `AT-F1I-12` | Without a bus, and after it has gone, the window goes on and costs nothing | `tests/f1_desktop.py` |
 | `AT-F1I-13` | A screen reader finds everything with its name, hears what changes, and uses all of it | `tests/f1_desktop.py`, `tests/tk15_access.py` |
 | `AT-F1I-14` | The desktop's colours are there at the start, and as soon as they change. Texts are in the font that somebody has chosen in GNOME or KDE, in five ways to write it | `tests/f1_desktop.py` |
-| `AT-F1I-15` | Files are chosen in the desktop's dialogs, over the right window, and in the toolkit's own where there are none. IBus and Fcitx get the keys first, and no key is lost or comes too early | `tests/f1_desktop.py` |
+| `AT-F1I-15` | Files are chosen in the desktop's dialogs, over the right window, and in the toolkit's own where there are none. IBus and Fcitx get the keys first, no key is lost or comes too early, and nothing that happens after a key overtakes it | `tests/f1_desktop.py` |
 | `AT-F1I-16` | A session from a `logind` that is played, with other sessions in between. On Linux 7.0 with the real `systemd` somebody without rights has the screen and the keys; three times to another terminal and back, and a gallery that is killed | `tests/f1_seat.py`, `tests/vm_logind.py` |
 | `AT-F1I-17` | 36 words while three drivers are shot, nine hostile clipboards answer, and the bus goes: every key arrives, and no file stays open | `tests/f1_chaos.py` |
 | `AT-F1I-18` | A key in a file of 100,000 lines takes 1.1 to 1.5 ms when nothing else wants the machine, with a screen reader that hears of everything | `tests/f1_chaos.py` |

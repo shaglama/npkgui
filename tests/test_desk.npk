@@ -62,7 +62,7 @@ impl:TestDesk:Desk = {
         pass (raw self.plain.desk_wish(window, wish, bytes, handle, now, out));
     };
     // An input method that makes a capital of each x, and lets everything else through
-    func:desk_key = bool(TestDesk->:self, int64:_~window, UiEvent:e, fixed uint8[]:_~text, int64:_~now) never fails { pass self.keys && (e.key == 120i64); };
+    func:desk_input = bool(TestDesk->:self, int64:_~window, UiEvent:e, fixed uint8[]:_~text, int64:_~now) never fails { pass self.keys && (e.key == 120i64) && ((e.kind == UiEventKind.KeyDown) || (e.kind == UiEventKind.KeyUp)); };
     func:desk_tree = NIL(TestDesk->:self, int64:window, fixed uint8[]:title, AccessUpdate->:update, bool:whole, int64:_~now) never fails {
         if (!self.used) { pass NIL; }
         List<uint8>:o = raw list_init::<uint8>(4096i64);

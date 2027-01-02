@@ -313,6 +313,22 @@ def typing(engine: str) -> str:
         # A key of its own, and one that is pressed
         say("ForwardKey", "uub", 0xFF08, 0, False) if fcitx else say("ForwardKeyEvent", "uuu", 0xFF08, 14, 0)
         d.until(lambda: written() == "", "for the key backwards")
+        # Nothing overtakes a key that the input method still has: neither a click, which puts the caret in front of both, nor what is typed then
+        box, = d.ask(mail, "Component", "GetExtents", "u", 1)
+        d.hold = {"ProcessKeyEvent"}
+        w.key("a", "b")
+        s.tool("mousemove", "--window", w.w, box[0] + 3, box[1] + box[3] // 2, "click", 1)
+        w.key("c")
+        d.until(lambda: len(d.held) == 6, "for three keys, down and up")
+        for m in d.held:
+            d.session.answer(m, "b", False, sender=WHO[engine])
+        d.held.clear()
+        d.until(lambda: len(written()) == 3, "for all three")
+        assert written() == "cab", written()
+        d.hold, d.wants_keys = set(), False
+        w.key("BackSpace", "Delete", "Delete")
+        d.until(lambda: written() == "", "until it is empty again")
+        d.wants_keys = True
         # A password is nobody's business
         d.calls.clear()
         d.ask(Seen(d).find("Password"), "Component", "GrabFocus")
@@ -331,7 +347,7 @@ def typing(engine: str) -> str:
         w.key("b")
         d.until(lambda: written() == "ab", "for the next one")
         w.ends()
-    return f"{'Fcitx' if fcitx else 'IBus'} gets the keys first, knows where the caret is, and no key is lost or comes too early"
+    return f"{'Fcitx' if fcitx else 'IBus'} gets the keys first, knows where the caret is, and no key is lost or comes too early; nor does anything else overtake one"
 
 
 def without() -> str:

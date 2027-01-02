@@ -16,8 +16,8 @@ pub trait:Desk = {
     func:desk_can = int64(Self->:self) never fails { pass 0i64; };
     // A wish of a window: a dialog, a link, a notification, something to be said. Whether it was taken. `handle` is how other programs know the window
     func:desk_wish = bool(Self->:self, int64:window, UiWish:wish, fixed uint8[]:bytes, fixed uint8[]:handle, int64:now, HostEvents->:out) never fails { pass false; };
-    // A key before the window gets it, for an input method that is asked through the desktop. Whether it keeps it; what it gives back comes as Input with a 1 in `a`
-    func:desk_key = bool(Self->:self, int64:window, UiEvent:e, fixed uint8[]:text, int64:now) never fails { pass false; };
+    // What happens in a window before that gets it: a key, for an input method that is asked through the desktop, and whatever comes behind a key that the input method still has. Whether it is kept; what is given back comes as Input with a 1 in `a`
+    func:desk_input = bool(Self->:self, int64:window, UiEvent:e, fixed uint8[]:text, int64:now) never fails { pass false; };
     // Somebody types in this window, or nobody does any more
     func:desk_typing = NIL(Self->:self, int64:window, TypingState:t, fixed uint8[]:around) never fails { pass NIL; };
     // What is different in a window, while DESK_READER is there. With `whole` it is all that there is

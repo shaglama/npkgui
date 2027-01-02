@@ -24,10 +24,10 @@ struct:BusNode = { bool:there; int64:window; AccessFacts:f; int64:id; };        
 struct:BusWords = { List<uint8>:name; List<uint8>:value; List<int64>:children; List<AccessLine>:lines; };                  // of the node with the same number in the list; the children by their keys
 struct:BusWindow = { int64:number; List<uint8>:title; int64:focus; bool:active; bool:told; int64:root; };
 struct:BusAsked = { int64:id; int64:number; int64:window; };          // a dialog of the portal, and how the program knows it
-struct:HeldKey = { int64:ticket; int64:window; UiEvent:e; List<uint8>:text; };          // the input method has it and hasn't said yet whether it wants it
+struct:HeldInput = { int64:ticket; bool:used; int64:window; UiEvent:e; List<uint8>:text; };          // a key that the input method hasn't decided about yet, and then `ticket` isn't 0; or something that has come behind one
 pub struct:BusDesk = {
     PlainDesk:plain; DesktopBusHub:hub; bool:input_methods;
-    List<BusAsked>:asked; List<HeldKey>:held; int64:typing_window; bool:typing; List<uint8>:around; int64:around_at; int64:around_anchor; PixelBox:caret;
+    List<BusAsked>:asked; List<HeldInput>:held; int64:held_from; int64:typing_window; bool:typing; List<uint8>:around; int64:around_at; int64:around_anchor; PixelBox:caret;
     List<BusNode>:nodes; List<BusWords>:words; List<int64>:free; HashIndex:index; int64:next; List<BusWindow>:windows; bool:read;      // `read`: somebody wants the tree
     int64:focus; BusFonts:fonts;
 };
@@ -38,7 +38,7 @@ pub func:bus_desk = BusDesk(string:name, string:entry, bool:input_methods, int64
     DesktopAppDesc:a = raw desktop_app(name, "npkgui", "1.0");
     a.desktop_entry = string_concat(entry, "");
     a.with_input_methods = input_methods;
-    pass BusDesk{ plain: raw plain_desk(), hub: raw hub_open(@a, DEFAULT_BUS_LIMITS, now), input_methods: input_methods, asked: raw list_init::<BusAsked>(2i64), held: raw list_init::<HeldKey>(4i64), typing_window: -1i64, typing: false, around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, caret: NOWHERE_BOX,
+    pass BusDesk{ plain: raw plain_desk(), hub: raw hub_open(@a, DEFAULT_BUS_LIMITS, now), input_methods: input_methods, asked: raw list_init::<BusAsked>(2i64), held: raw list_init::<HeldInput>(4i64), held_from: 0i64, typing_window: -1i64, typing: false, around: raw list_init::<uint8>(64i64), around_at: 0i64, around_anchor: 0i64, caret: NOWHERE_BOX,
                   nodes: raw list_init::<BusNode>(64i64), words: raw list_init::<BusWords>(64i64), free: raw list_init::<int64>(16i64), index: raw hash_index(), next: 1i64, windows: raw list_init::<BusWindow>(2i64), read: false, focus: 0i64, fonts: BusFonts{ asked: false, sans: 0i64, mono: 0i64, sans_kde: false, mono_kde: false, text: "", fixed_text: "" } };
 };
 func:text_of = string(fixed uint8[]:b) never fails { pass string_concat(string_from_bytes(b.ptr, b.len), ""); };
@@ -80,12 +80,15 @@ impl:BusDesk:Desk = {
             (*) { pass false; }
         }
     };
-    func:desk_key = bool(BusDesk->:self, int64:window, UiEvent:e, fixed uint8[]:text, int64:now) never fails {
-        if (!self.input_methods || !self.typing || (self.typing_window != window) || (e.key <= 0i64) || (e.key > 4294967295i64)) { pass false; }
-        if ((raw hub_can(@self.hub, DesktopAbility.InputMethod)) != Chance.Yes) { pass false; }
-        int64:t = raw hub_ime_key(@self.hub, e.key =>! uint32, (e.dx & 4294967295i64) =>! uint32, (e.mods & MOD_ALL) =>! uint32, e.kind == UiEventKind.KeyUp, ((e.time_ns / 1000000i64) & 4294967295i64) =>! uint32, now);
-        if (t <= 0i64) { pass false; }
-        drop list_push(@self.held, HeldKey{ ticket: t, window: window, e: e, text: raw bytes_of(text) });
+    func:desk_input = bool(BusDesk->:self, int64:window, UiEvent:e, fixed uint8[]:text, int64:now) never fails {
+        int64:t = 0i64;
+        bool:key = (e.kind == UiEventKind.KeyDown) || (e.kind == UiEventKind.KeyUp);
+        if (key && self.input_methods && self.typing && (self.typing_window == window) && (e.key > 0i64) && (e.key <= 4294967295i64) && ((raw hub_can(@self.hub, DesktopAbility.InputMethod)) == Chance.Yes)) {
+            t = raw more_than_0(raw hub_ime_key(@self.hub, e.key =>! uint32, (e.dx & 4294967295i64) =>! uint32, (e.mods & MOD_ALL) =>! uint32, e.kind == UiEventKind.KeyUp, ((e.time_ns / 1000000i64) & 4294967295i64) =>! uint32, now));
+        }
+        // Nothing overtakes a key: who types something and then clicks elsewhere means it to be there before the click
+        if ((t == 0i64) && (self.held.count == 0i64)) { pass false; }
+        drop list_push(@self.held, HeldInput{ ticket: t, used: false, window: window, e: e, text: raw bytes_of(text) });
         pass true;
     };
     func:desk_typing = NIL(BusDesk->:self, int64:window, TypingState:t, fixed uint8[]:around) never fails {
@@ -189,18 +192,29 @@ func:ask_file = NIL(BusDesk->:d, int64:window, UiWish:wish, fixed uint8[]:bytes,
     drop list_push(@d.asked, BusAsked{ id: r.value, number: wish.n, window: window });
     pass NIL;
 };
-func:give_back = NIL(HeldKey->:h, HostEvents->:out) never fails {
+func:more_than_0 = int64(int64:v) pure never fails { pass is (v > 0i64) : v : 0i64; };
+func:give_back = NIL(HeldInput->:h, HostEvents->:out) never fails {
     HostEvent:e = raw host_event(HostEventKind.Input, h.window);
     e.e = h.e;
     e.a = 1i64;
     drop put_host(out, e, h.text[0i64...h.text.count]);
     pass NIL;
 };
-// Keys are given back in the order in which they came
-func:give_all_back = NIL(BusDesk->:d, HostEvents->:out) never fails {
-    int64:i = 0i64;
-    while (i < d.held.count) decreases (d.held.count - i) { if (d.held[i].ticket != 0i64) { drop give_back(@d.held[i], out); } i = i + 1i64; }
+// What nobody decides about any more, up to the next key that somebody does, in the order in which it came
+func:give_decided = NIL(BusDesk->:d, HostEvents->:out) never fails {
+    while (d.held_from < d.held.count) decreases (d.held.count - d.held_from) {
+        if (d.held[d.held_from].ticket != 0i64) { pass NIL; }
+        if (!d.held[d.held_from].used) { drop give_back(@d.held[d.held_from], out); }
+        d.held_from = d.held_from + 1i64;
+    }
     drop list_clear(@d.held);
+    d.held_from = 0i64;
+    pass NIL;
+};
+func:give_all_back = NIL(BusDesk->:d, HostEvents->:out) never fails {
+    int64:i = d.held_from;
+    while (i < d.held.count) decreases (d.held.count - i) { d.held[i].ticket = 0i64; i = i + 1i64; }
+    drop give_decided(d, out);
     pass NIL;
 };
 func:byte_255 = int64(int64:millionths) pure never fails { int64:v = is (millionths < 0i64) : 0i64 : (is (millionths > 1000000i64) : 1000000i64 : millionths); pass ((v * 255i64) + 500000i64) / 1000000i64; };
@@ -303,13 +317,9 @@ func:take_news = NIL(BusDesk->:d, DesktopBusEvent->:e, int64:now, HostEvents->:o
             }
         },
         (DesktopNews.ImeKeyVerdict) {
-            int64:i = 0i64;
-            while (i < d.held.count) decreases (d.held.count - i) { if (d.held[i].ticket == e.id) { if (e.b == 0i64) { drop give_back(@d.held[i], out); } d.held[i].ticket = 0i64; } i = i + 1i64; }
-            // Nobody waits any more
-            bool:empty = true;
-            i = 0i64;
-            while (i < d.held.count) decreases (d.held.count - i) { if (d.held[i].ticket != 0i64) { empty = false; } i = i + 1i64; }
-            if (empty) { drop list_clear(@d.held); }
+            int64:i = d.held_from;
+            while (i < d.held.count) decreases (d.held.count - i) { if (d.held[i].ticket == e.id) { d.held[i].ticket = 0i64; d.held[i].used = e.b != 0i64; } i = i + 1i64; }
+            drop give_decided(d, out);
         },
         (*) { }
     }

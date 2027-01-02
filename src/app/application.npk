@@ -172,7 +172,7 @@ pub async func:run_step<P: Program, H: Host, D: Desk> = int64(P->:p, H->:h, D->:
             if (((e.kind == HostEventKind.Input) && (e.e.kind == UiEventKind.FocusOut)) && (u.windows[i].pops.count > 0i64)) { u.windows[i].unfocused = true; continue; }
             if ((e.kind == HostEventKind.Input) && (e.e.kind == UiEventKind.FocusIn)) { u.windows[i].unfocused = false; }
             if (e.kind == HostEventKind.Released) { FrameBuffer:b = NO_BUFFER; b.kind = is (e.c == 1i64) : BufferKind.Handed : BufferKind.Shared; b.slot = e.a; b.turn = e.b; drop surface_released(r, u.windows[i].surface, b); u.windows[i].late = false; }
-            if ((e.kind == HostEventKind.Input) && (e.a == 0i64) && ((e.e.kind == UiEventKind.KeyDown) || (e.e.kind == UiEventKind.KeyUp))) { if (raw desktop.desk_key(e.window, e.e, u.news.bytes[e.from...e.to], now)) { continue; } }
+            if ((e.kind == HostEventKind.Input) && (e.a == 0i64)) { if (raw desktop.desk_input(e.window, e.e, u.news.bytes[e.from...e.to], now)) { continue; } }
             drop took(@u.windows[i], e, @u.news);
         }
         int64:i = 0i64;
