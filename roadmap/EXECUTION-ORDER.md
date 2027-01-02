@@ -1039,58 +1039,58 @@ Round 13:
 ### npkterm
 
 Round 1:
-- [ ] `WP-TRM-01` Skeleton Init & `16`-Byte `TermCell` Contracts — `AT-TRM-01`
+- [x] `WP-TRM-01` Skeleton Init & `16`-Byte `TermCell` Contracts — `AT-TRM-01`
 
 Round 2 (these can run side by side):
-- [ ] `WP-TRM-05` Total-Function 14-State VT500 + UTF-8 DFA — `AT-TRM-04`
-- [ ] `WP-TRM-20` Procedural Pixel-Exact Box-Drawing, Block, Braille & Powerline Synthesizer — `AT-TRM-16`
-- [ ] `WP-TRM-27` PTY Exec Trampoline `npkterm-ptyexec` — `AT-TRM-23`
+- [x] `WP-TRM-05` Total-Function 14-State VT500 + UTF-8 DFA — `AT-TRM-04`
+- [x] `WP-TRM-20` Procedural Pixel-Exact Box-Drawing, Block, Braille & Powerline Synthesizer — `AT-TRM-16`
+- [x] `WP-TRM-27` PTY Exec Trampoline `npkterm-ptyexec` — `AT-TRM-23`
 
 Round 3 (these can run side by side):
-- [ ] `WP-TRM-02` Zero-Libc Linux `/dev/ptmx` + `TIOCGPTPEER` Spawner — `AT-TRM-02`, `AT-TRM-23`
-- [ ] `WP-TRM-06` Bounded `CsiParams32` (`:` Subparams) & `64 KiB` OSC/DCS/APC Framing — `AT-TRM-04`
-- [ ] `WP-TRM-07` `CVE-2026-26982` Paste/Drop Sanitizer & Multiline Confirm — `AT-TRM-05`
+- [x] `WP-TRM-02` Zero-Libc Linux `/dev/ptmx` + `TIOCGPTPEER` Spawner — `AT-TRM-02`, `AT-TRM-23`
+- [x] `WP-TRM-06` Bounded `CsiParams32` (`:` Subparams) & `64 KiB` OSC/DCS/APC Framing — `AT-TRM-04`
+- [x] `WP-TRM-07` `CVE-2026-26982` Paste/Drop Sanitizer & Multiline Confirm — `AT-TRM-05`
 
 Round 4 (these can run side by side):
-- [ ] `WP-TRM-03` pidfd Child Monitor, Session Teardown & `TIOCSWINSZ` Pixel/Cell Resizer — `AT-TRM-02`
-- [ ] `WP-TRM-08` Zero-Reflection Query Firewall & `OSC 52` Write-Only Toast Policy — `AT-TRM-06`
-- [ ] `WP-TRM-09` `CSI n b` (`REP`) Clamper & `DECSET 2026` `100 ms` Sync Watchdog — `AT-TRM-07`
-- [ ] `WP-TRM-10` Primary + Alternate (`DECSET 1049`) Grids & Cursor/Scroll-Region Engine — `AT-TRM-08`
+- [x] `WP-TRM-03` pidfd Child Monitor, Session Teardown & `TIOCSWINSZ` Pixel/Cell Resizer — `AT-TRM-02`
+- [x] `WP-TRM-08` Zero-Reflection Query Firewall & `OSC 52` Write-Only Toast Policy — `AT-TRM-06`
+- [x] `WP-TRM-09` `CSI n b` (`REP`) Clamper & `DECSET 2026` `100 ms` Sync Watchdog — `AT-TRM-07`
+- [x] `WP-TRM-10` Primary + Alternate (`DECSET 1049`) Grids & Cursor/Scroll-Region Engine — `AT-TRM-08`
 
 Round 5 (these can run side by side):
-- [ ] `WP-TRM-04` `256 KiB` Coalesced Non-Blocking PTY Reader & Write Ring — `AT-TRM-03`
-- [ ] `WP-TRM-11` Unicode 18 `wcwidth` & `RowClusterPool` UAX #29 Grapheme Side-Table — `AT-TRM-09`
-- [ ] `WP-TRM-15` Kitty Keyboard Protocol (`CSI > flags u`) & Dual 16-Deep Stacks — `AT-TRM-12`
-- [ ] `WP-TRM-17` `GHSA-mhff-mv4q-fp63` Pre-Alloc Kitty Graphics Validator & `npkimg` Atlas — `AT-TRM-13`
-- [ ] `WP-TRM-18` `OSC 133` (`A/B/C/D`) Semantic Prompts & Zero-DNS `OSC 7` CWD — `AT-TRM-14`
+- [x] `WP-TRM-04` `256 KiB` Coalesced Non-Blocking PTY Reader & Write Ring — `AT-TRM-03`
+- [x] `WP-TRM-11` Unicode 18 `wcwidth` & `RowClusterPool` UAX #29 Grapheme Side-Table — `AT-TRM-09`
+- [x] `WP-TRM-15` Kitty Keyboard Protocol (`CSI > flags u`) & Dual 16-Deep Stacks — `AT-TRM-12`
+- [x] `WP-TRM-17` `GHSA-mhff-mv4q-fp63` Pre-Alloc Kitty Graphics Validator & `npkimg` Atlas — `AT-TRM-13`
+- [x] `WP-TRM-18` `OSC 133` (`A/B/C/D`) Semantic Prompts & Zero-DNS `OSC 7` CWD — `AT-TRM-14`
 
 Round 6 (these can run side by side):
-- [ ] `WP-TRM-12` Logical-Line Soft-Wrap Reflow & Selection Anchor Preservation — `AT-TRM-10`
-- [ ] `WP-TRM-16` SGR `1006` Cell/Pixel (`1016`) Mouse, `DECSET 2004` & `2048` In-Band Resize — `AT-TRM-12`
-- [ ] `WP-TRM-19` Unspoofed `OSC 8` Hyperlinks & `npkc`/`NIKOS`/`npkprove` Diagnostic Scanner — `AT-TRM-15`
-- [ ] `WP-TRM-21` Row-Dirty `npkrender-scene` Renderer & Cell Glyph Mapper — `AT-TRM-17`
+- [x] `WP-TRM-12` Logical-Line Soft-Wrap Reflow & Selection Anchor Preservation — `AT-TRM-10`
+- [x] `WP-TRM-16` SGR `1006` Cell/Pixel (`1016`) Mouse, `DECSET 2004` & `2048` In-Band Resize — `AT-TRM-12`
+- [x] `WP-TRM-19` Unspoofed `OSC 8` Hyperlinks & `npkc`/`NIKOS`/`npkprove` Diagnostic Scanner — `AT-TRM-15`
+- [x] `WP-TRM-21` Row-Dirty `npkrender-scene` Renderer & Cell Glyph Mapper — `AT-TRM-17`
 
 Round 7 (these can run side by side):
-- [ ] `WP-TRM-13` `Lz4ScrollbackRing` (`2,048` Hot + `100,000` `npkcompress` Cold Rows, `PORT-TRM-07`) — `AT-TRM-11`
-- [ ] `WP-TRM-28` Selection Model & Copy-Text Extraction — `AT-TRM-10`, `AT-TRM-24`
+- [x] `WP-TRM-13` `Lz4ScrollbackRing` (`2,048` Hot + `100,000` `npkcompress` Cold Rows, `PORT-TRM-07`) — `AT-TRM-11`
+- [x] `WP-TRM-28` Selection Model & Copy-Text Extraction — `AT-TRM-10`, `AT-TRM-24`
 
 Round 8:
-- [ ] `WP-TRM-14` Incremental Scrollback Substring Search & Match Highlighter — `AT-TRM-11`
+- [x] `WP-TRM-14` Incremental Scrollback Substring Search & Match Highlighter — `AT-TRM-11`
 
 Round 9:
-- [ ] `WP-TRM-22` `TerminalAnvil` (`npkgui` Widget, `PORT-TRM-11`), `TermEvent` & Accessibility Tree — `AT-TRM-18`, `AT-TRM-19`
+- [x] `WP-TRM-22` `TerminalAnvil` (`npkgui` Widget, `PORT-TRM-11`), `TermEvent` & Accessibility Tree — `AT-TRM-18`, `AT-TRM-19`
 
 Round 10:
-- [ ] `WP-TRM-23` Standalone `npkterm-app` Binary & Live `npkrender-gpu -> npkrender-fb` Failover — `AT-TRM-20`
+- [x] `WP-TRM-23` Standalone `npkterm-app` Binary & Live `npkrender-gpu -> npkrender-fb` Failover — `AT-TRM-20`
 
 Round 11:
-- [ ] `WP-TRM-24` NIKOS & `npkprove` Formal Soundness Gate Across All 11 Ports — `AT-TRM-21`
+- [x] `WP-TRM-24` NIKOS & `npkprove` Formal Soundness Gate Across All 11 Ports — `AT-TRM-21`
 
 Round 12:
-- [ ] `WP-TRM-25` `10,000,000`-Byte Adversarial Fuzz, Recorded `vttest` Replays & `-O0 == -O2` Gate — `AT-TRM-04`, `AT-TRM-08`, `AT-TRM-21`
+- [x] `WP-TRM-25` `10,000,000`-Byte Adversarial Fuzz, Recorded `vttest` Replays & `-O0 == -O2` Gate — `AT-TRM-04`, `AT-TRM-08`, `AT-TRM-21`
 
 Round 13:
-- [ ] `WP-TRM-26` Release Packaging, `npkforge` Integration Guide & `run_headless_term_ci.sh` — `AT-TRM-14`, `AT-TRM-22`
+- [x] `WP-TRM-26` Release Packaging, `npkforge` Integration Guide & `run_headless_term_ci.sh` — `AT-TRM-14`, `AT-TRM-22`
 
 
 ### npkdocview
